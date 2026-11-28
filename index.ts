@@ -17,6 +17,7 @@ import swaggerSpec from "./src/swagger";
 import routes from "./src/routes";
 import { db } from "./src/config/database";
 import { renewWebhookChannelIfNeeded } from "./src/services/googleCalendar";
+import * as meetingRoomScheduler from "./src/services/meetingRoomScheduler";
 import * as weeklyReminder from "./src/services/weeklyReminder";
 import * as shiftAutoClose from "./src/services/shiftAutoClose";
 import * as logPartitions from "./src/pkg/maintainLogPartitions";
@@ -171,6 +172,7 @@ async function start() {
   /* Attach Socket.IO for Inbox real-time events */
   const io = attachInboxSocket(httpServer);
   app.set('io', io);
+  meetingRoomScheduler.setIo(io);
   console.log(`✔ Inbox WebSocket     →  ws://localhost:${ENV.PORT}/ws/inbox`);
 
   httpServer.listen(ENV.PORT, () => {
@@ -195,6 +197,7 @@ async function start() {
   weeklyReminder.start();
   shiftAutoClose.start();
   logPartitions.start();
+  meetingRoomScheduler.start();
 }
 
 start();

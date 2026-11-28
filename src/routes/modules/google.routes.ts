@@ -16,4 +16,8 @@ router.get('/meetings', authenticate, meetingsCtrl.list);
 router.post('/meetings', authenticate, meetingsCtrl.create);
 router.delete('/meetings/:id', authenticate, meetingsCtrl.remove);
 
+router.get('/meetings/:id/join', authenticate, meetingsCtrl.join);
+router.post('/meetings/:id/end', authenticate, meetingsCtrl.end);
+router.get('/meetings/:id/status', authenticate, meetingsCtrl.status);
+
 export default router;

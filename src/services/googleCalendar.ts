@@ -97,26 +97,22 @@ export async function createMeetingEvent({
   const auth = await getAuthenticatedClient();
   const calendar = google.calendar({ version: 'v3', auth });
 
+  const joinNote = process.env.FRONTEND_URL
+    ? `\n\nJoin via HR Platform: ${process.env.FRONTEND_URL}/meetings`
+    : '\n\nJoin via the HR Platform.';
+
   const { data } = await calendar.events.insert({
     calendarId: 'primary',
-    conferenceDataVersion: 1,
     requestBody: {
       summary: title,
-      description: description || '',
+      description: (description || '') + joinNote,
       start: { dateTime: startDateTime, timeZone: process.env.APP_TIMEZONE || 'UTC' },
       end: { dateTime: endDateTime, timeZone: process.env.APP_TIMEZONE || 'UTC' },
       attendees: (attendees || []).map((email) => ({ email })),
-      conferenceData: {
-        createRequest: {
-          requestId: `meet-${Date.now()}`,
-          conferenceSolutionKey: { type: 'hangoutsMeet' },
-        },
-      },
     },
   });
 
-  const meetLink = data.conferenceData?.entryPoints?.find((e: any) => e.entryPointType === 'video')?.uri || null;
-  return { googleEventId: data.id, meetLink };
+  return { googleEventId: data.id, meetLink: null };
 }
 
 export async function listUpcomingEvents(maxResults = 100) {

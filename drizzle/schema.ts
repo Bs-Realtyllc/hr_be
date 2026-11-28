@@ -705,6 +705,8 @@ export const meetings = mysqlTable("meetings", {
 	attendees: json().$type<string[]>(),
 	googleEventId: varchar("google_event_id", { length: 255 }),
 	meetLink: varchar("meet_link", { length: 500 }),
+	livekitRoomName: varchar("livekit_room_name", { length: 255 }),
+	livekitRoomStatus: mysqlEnum("livekit_room_status", ['pending','active','closed']).default('pending').notNull(),
 	status: mysqlEnum(['scheduled','cancelled']).default('scheduled').notNull(),
 	createdBy: int("created_by").references(() => employees.id, { onDelete: "set null" } ),
 	updatedBy: int("updated_by").references(() => employees.id, { onDelete: "set null" } ),
