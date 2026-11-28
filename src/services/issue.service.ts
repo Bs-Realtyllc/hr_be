@@ -17,7 +17,6 @@ const DIFF_FIELDS: { key: string; label: string }[] = [
   { key: 'priority', label: 'priority' },
   { key: 'type', label: 'type' },
   { key: 'parent_issue_id', label: 'parent' },
-  { key: 'story_points', label: 'story_points' },
   { key: 'assignee_id', label: 'assignee' },
   { key: 'module_id', label: 'module' },
   { key: 'due_date', label: 'due_date' },
@@ -106,6 +105,22 @@ async function assertAssigneeValid(assigneeId: number | null | undefined) {
 function assertValidDateRange(startDate: string | null | undefined, dueDate: string | null | undefined) {
   if (startDate && dueDate && startDate > dueDate) {
     throw new AppError('start_date cannot be after due_date', 400);
+  }
+}
+
+// Two guardrails on marking something "done", matching Jira's transition
+// validators without a configurable workflow engine — every other status
+// stays freely draggable in any order, same as a Kanban board always was.
+// issueId is null when called from create() — a brand-new issue can't
+// have sub-issues yet, so only the assignee half applies there.
+async function assertValidDoneTransition(issueId: number | string | null, resolvedAssigneeId: number | null | undefined) {
+  if (!resolvedAssigneeId) {
+    throw new AppError('Cannot mark as done without an assignee', 400);
+  }
+  if (issueId == null) return;
+  const openChildren = await issueRepo.countOpenChildren(issueId);
+  if (openChildren > 0) {
+    throw new AppError(`Cannot mark as done while ${openChildren} sub-issue${openChildren > 1 ? 's' : ''} still open`, 400);
   }
 }
 
@@ -233,6 +248,21 @@ export async function list(projectId: number | string) {
   return withCounts(labeled);
 }
 
+// Cross-project "my work" — every open issue assigned to the requester,
+// across every project they're on, not scoped to one board.
+export async function listMine(employeeId: number) {
+  const rows = await issueRepo.findByAssignee(employeeId);
+  const withKeys = rows.map((r: any) => ({ ...r, issue_key: `${r.project_code ?? 'ISSUE'}-${r.sequence_number}` }));
+  const labeled = await withLabels(withKeys);
+  return withCounts(labeled);
+}
+
+// Lets the frontend tell whether findByProjectId's 500-row safety cap was
+// hit, since the list response itself can never carry more than the cap.
+export async function count(projectId: number | string) {
+  return issueRepo.countByProjectId(projectId);
+}
+
 export async function create(
   projectId: number | string,
   input: {
@@ -242,7 +272,6 @@ export async function create(
     priority?: string;
     type?: string;
     parent_issue_id?: number | null;
-    story_points?: number | null;
     assignee_id?: number | null;
     module_id?: number | null;
     due_date?: string | null;
@@ -256,6 +285,9 @@ export async function create(
   await assertValidHierarchy(projectId, input.type ?? 'task', input.parent_issue_id ?? null);
   await assertAssigneeValid(input.assignee_id);
   assertValidDateRange(input.start_date, input.due_date);
+  // A brand-new issue can't have sub-issues yet, so this only ever checks
+  // the assignee half — kept as one function so create/update can't drift.
+  if (input.status === 'done') await assertValidDoneTransition(null, input.assignee_id);
   const id = await issueRepo.create(projectId, input, requester.id);
   if (input.label_ids?.length) await issueRepo.setIssueLabels(id, input.label_ids);
   await issueRepo.logActivity(id, requester.id, 'created');
@@ -272,7 +304,6 @@ export async function update(
     priority?: string;
     type?: string;
     parent_issue_id?: number | null;
-    story_points?: number | null;
     assignee_id?: number | null;
     module_id?: number | null;
     due_date?: string | null;
@@ -292,6 +323,11 @@ export async function update(
     'start_date' in input ? input.start_date : existing.startDate,
     'due_date' in input ? input.due_date : existing.dueDate,
   );
+
+  if ('status' in input && input.status === 'done' && existing.status !== 'done') {
+    const resolvedAssigneeId = 'assignee_id' in input ? input.assignee_id : existing.assigneeId;
+    await assertValidDoneTransition(issueId, resolvedAssigneeId);
+  }
 
   if ('type' in input || 'parent_issue_id' in input) {
     const resolvedType = input.type ?? existing.type;
@@ -362,6 +398,10 @@ export async function remove(issueId: number | string, requester: Requester) {
   const existing = await issueRepo.findRawById(issueId);
   if (!existing) throw new AppError('Issue not found', 404);
   await assertCanWrite(existing.projectId, requester);
+  // issue_attachments rows cascade-delete with the issue, but the actual
+  // files in MinIO don't — clean those up first or they leak forever.
+  const attachments = await issueRepo.findAttachmentsByIssueId(issueId);
+  await Promise.all(attachments.map((a: any) => deleteIssueAttachmentFromMinio(a.object_key).catch(() => {})));
   await issueRepo.remove(issueId);
 }
 

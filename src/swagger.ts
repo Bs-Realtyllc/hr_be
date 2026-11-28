@@ -764,6 +764,7 @@ const options = {
           properties: {
             id: { type: "integer" },
             project_id: { type: "integer" },
+            project_name: { type: "string", description: "Only present on GET /issues/mine, which spans multiple projects." },
             sequence_number: { type: "integer", description: "Per-project counter, assigned atomically at creation." },
             issue_key: { type: "string", example: "QA-1", description: "project.code + '-' + sequence_number. Only present on GET /issues (list), not create/update responses." },
             title: { type: "string" },
@@ -783,11 +784,6 @@ const options = {
                 "Epics never have a parent_issue_id; subtasks always require one pointing at a story/task/bug; story/task/bug may optionally point at an epic.",
             },
             parent_issue_id: { type: "integer", nullable: true },
-            story_points: {
-              type: "number",
-              nullable: true,
-              description: "Unconstrained estimate — no Fibonacci enforcement.",
-            },
             assignee_id: { type: "integer", nullable: true },
             assignee_name: { type: "string", nullable: true },
             module_id: { type: "integer", nullable: true },
@@ -5148,6 +5144,21 @@ const options = {
         },
       },
 
+      "/api/issues/mine": {
+        get: {
+          tags: ["Issues"],
+          summary: "My work across every project",
+          description: "Every open (not done/cancelled) issue assigned to the caller, across every project they're on — unlike every other issue endpoint, not scoped to one project. Each issue carries project_name since the caller's own board context doesn't apply here.",
+          security: [{ bearerAuth: [] }],
+          responses: {
+            200: {
+              description: "Array of the caller's open issues across all projects",
+              content: { "application/json": { schema: { type: "array", items: { $ref: "#/components/schemas/Issue" } } } },
+            },
+            401: ERR401,
+          },
+        },
+      },
       "/api/projects/{id}/issues": {
         get: {
           tags: ["Issues"],
@@ -5156,7 +5167,7 @@ const options = {
           parameters: [{ name: "id", in: "path", required: true, schema: { type: "integer" }, description: "Project id" }],
           responses: {
             200: {
-              description: "Array of issues, each with its resolved labels",
+              description: "Array of issues, each with its resolved labels. Capped at 500 rows as a safety limit, not pagination — use GET .../issues/count to detect when a project has more than that.",
               content: { "application/json": { schema: { type: "array", items: { $ref: "#/components/schemas/Issue" } } } },
             },
             401: ERR401,
@@ -5166,7 +5177,7 @@ const options = {
           tags: ["Issues"],
           summary: "Create an issue",
           description:
-            "Caller must be a project member, or admin/lead. Hierarchy rules are enforced server-side: epics cannot have a parent_issue_id; subtasks require one pointing at a story/task/bug; story/task/bug may optionally point at an epic. assignee_id must be an existing, non-terminated employee. start_date cannot be after due_date when both are set. Assigning the issue sends the assignee an issue_assigned notification (subject to their notification preference), skipped if they're also the creator.",
+            "Caller must be a project member, or admin/lead. Hierarchy rules are enforced server-side: epics cannot have a parent_issue_id; subtasks require one pointing at a story/task/bug; story/task/bug may optionally point at an epic. assignee_id must be an existing, non-terminated employee. start_date cannot be after due_date when both are set. Creating an issue already set to status 'done' requires an assignee_id. Assigning the issue sends the assignee an issue_assigned notification (subject to their notification preference), skipped if they're also the creator.",
           security: [{ bearerAuth: [] }],
           parameters: [{ name: "id", in: "path", required: true, schema: { type: "integer" }, description: "Project id" }],
           requestBody: {
@@ -5183,7 +5194,6 @@ const options = {
                     priority: { type: "string", enum: ["urgent", "high", "medium", "low", "none"], default: "none" },
                     type: { type: "string", enum: ["epic", "story", "task", "bug", "subtask"], default: "task" },
                     parent_issue_id: { type: "integer" },
-                    story_points: { type: "number" },
                     assignee_id: { type: "integer" },
                     module_id: { type: "integer" },
                     due_date: { type: "string", format: "date" },
@@ -5197,11 +5207,27 @@ const options = {
           responses: {
             201: { description: "Created", content: { "application/json": { schema: { $ref: "#/components/schemas/Created" } } } },
             400: {
-              description: "Validation failure, an invalid hierarchy, an unknown/terminated assignee, or start_date after due_date",
+              description: "Validation failure, an invalid hierarchy, an unknown/terminated assignee, start_date after due_date, or status 'done' with no assignee",
               content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } },
             },
             401: ERR401,
             403: { description: "Not a project member and not admin/lead", content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } } },
+          },
+        },
+      },
+      "/api/projects/{id}/issues/count": {
+        get: {
+          tags: ["Issues"],
+          summary: "Total issue count for a project",
+          description: "Lets the frontend tell whether GET .../issues (capped at 500 rows) is actually showing everything.",
+          security: [{ bearerAuth: [] }],
+          parameters: [{ name: "id", in: "path", required: true, schema: { type: "integer" }, description: "Project id" }],
+          responses: {
+            200: {
+              description: "Total number of issues in the project",
+              content: { "application/json": { schema: { type: "object", properties: { total: { type: "integer" } } } } },
+            },
+            401: ERR401,
           },
         },
       },
@@ -5210,7 +5236,7 @@ const options = {
           tags: ["Issues"],
           summary: "Update an issue",
           description:
-            "All fields optional — only supplied fields are changed. Every changed field is recorded to the activity log. completed_at is never settable here; it's derived automatically from a status change into/out of done. assignee_id (if sent) must be an existing, non-terminated employee, and start_date cannot end up after due_date given the resolved combination of this update and the issue's current values. Changing the assignee or the status notifies the (new) assignee (issue_assigned / issue_status_changed preferences), skipped when the assignee is also the one making the change.",
+            "All fields optional — only supplied fields are changed. Every changed field is recorded to the activity log. completed_at is never settable here; it's derived automatically from a status change into/out of done. assignee_id (if sent) must be an existing, non-terminated employee, and start_date cannot end up after due_date given the resolved combination of this update and the issue's current values. Transitioning status into 'done' requires the issue to already have (or be given in the same request) an assignee, and requires every sub-issue to already be done or cancelled — every other status transition is unrestricted. Changing the assignee or the status notifies the (new) assignee (issue_assigned / issue_status_changed preferences), skipped when the assignee is also the one making the change.",
           security: [{ bearerAuth: [] }],
           parameters: [
             { name: "id", in: "path", required: true, schema: { type: "integer" }, description: "Project id" },
@@ -5229,7 +5255,6 @@ const options = {
                     priority: { type: "string", enum: ["urgent", "high", "medium", "low", "none"] },
                     type: { type: "string", enum: ["epic", "story", "task", "bug", "subtask"] },
                     parent_issue_id: { type: "integer", nullable: true },
-                    story_points: { type: "number", nullable: true },
                     assignee_id: { type: "integer", nullable: true },
                     module_id: { type: "integer", nullable: true },
                     due_date: { type: "string", format: "date", nullable: true },
@@ -5242,7 +5267,7 @@ const options = {
           },
           responses: {
             200: { description: "Updated", content: { "application/json": { schema: { $ref: "#/components/schemas/Success" } } } },
-            400: { description: "Validation failure, an invalid hierarchy, an unknown/terminated assignee, or start_date after due_date", content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } } },
+            400: { description: "Validation failure, an invalid hierarchy, an unknown/terminated assignee, start_date after due_date, or an invalid 'done' transition (no assignee, or open sub-issues remain)", content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } } },
             401: ERR401,
             404: { description: "Issue not found", content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } } },
           },
