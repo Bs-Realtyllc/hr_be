@@ -1,5 +1,7 @@
 import * as projectRepo from '../repositories/project.repository';
 import * as employeeRepo from '../repositories/employee.repository';
+import * as issueRepo from '../repositories/issue.repository';
+import { deleteIssueAttachmentFromMinio } from './minio.service';
 import AppError from '../pkg/AppError';
 import type {
   ProjectCreateInput,
@@ -54,6 +56,11 @@ export async function update(id: string, updates: ProjectUpdateInput, actorId: n
 }
 
 export async function remove(id: string) {
+  // issue_attachments cascade-deletes with the project (through its issues),
+  // but the actual files in MinIO don't — clean those up first or every
+  // deleted project leaks its attachments' storage forever.
+  const attachments = await issueRepo.findAttachmentsByProjectId(id);
+  await Promise.all(attachments.map((a) => deleteIssueAttachmentFromMinio(a.object_key).catch(() => {})));
   await projectRepo.remove(id);
 }
 

@@ -1,4 +1,4 @@
-import { eq, and, inArray, asc, desc, sql, count } from 'drizzle-orm';
+import { eq, and, inArray, notInArray, asc, desc, sql, count } from 'drizzle-orm';
 import { db } from '../config/database';
 import { DEFAULT_COMPANY_ID } from '../config/company';
 import { issues, issueLabels, issueLabelLinks, issueComments, issueActivity, issueLinks, issueAttachments, projects, employees } from '../../drizzle/schema';
@@ -40,7 +40,24 @@ export async function findByProjectId(projectId: number | string) {
     .orderBy(asc(issues.sortOrder), asc(issues.createdAt))
     // Safety cap, not pagination — a board UI isn't built to page through
     // results, this just stops one project's query from becoming unbounded.
+    // countByProjectId lets the frontend detect when this cap was hit.
     .limit(500);
+}
+
+export async function countByProjectId(projectId: number | string): Promise<number> {
+  const [row] = await db
+    .select({ total: count() })
+    .from(issues)
+    .where(eq(issues.projectId, Number(projectId)));
+  return row?.total ?? 0;
+}
+
+export async function countOpenChildren(issueId: number | string): Promise<number> {
+  const [row] = await db
+    .select({ total: count() })
+    .from(issues)
+    .where(and(eq(issues.parentIssueId, Number(issueId)), notInArray(issues.status, ['done', 'cancelled'])));
+  return row?.total ?? 0;
 }
 
 // Links are stored on whichever side created them (see findLinksByIssueId's
@@ -376,6 +393,17 @@ export async function findAttachmentsByIssueId(issueId: number | string) {
     .leftJoin(employees, eq(issueAttachments.uploadedBy, employees.id))
     .where(eq(issueAttachments.issueId, Number(issueId)))
     .orderBy(desc(issueAttachments.createdAt));
+}
+
+// Deleting a whole project cascades through its issues to their
+// attachment rows too — this lets the caller clean up the MinIO files
+// for all of them in one query instead of N+1-ing per issue.
+export async function findAttachmentsByProjectId(projectId: number | string) {
+  return db
+    .select({ object_key: issueAttachments.objectKey })
+    .from(issueAttachments)
+    .innerJoin(issues, eq(issueAttachments.issueId, issues.id))
+    .where(eq(issues.projectId, Number(projectId)));
 }
 
 export async function createAttachment(
