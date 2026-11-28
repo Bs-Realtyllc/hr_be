@@ -7,6 +7,7 @@ import projectRoutes from './project.routes';
 import issueRoutes from './issue.routes';
 import cultureEventRoutes from './cultureEvent.routes';
 import holidayRoutes from './holiday.routes';
+import calendarEventRoutes from './calendarEvent.routes';
 import serverRoutes from './server.routes';
 import payrollRoutes from './payroll.routes';
 import overtimeRoutes from './overtime.routes';
@@ -45,6 +46,7 @@ const modules: Array<{ path: string; router: Router }> = [
   { path: '/issues', router: issueRoutes },
   { path: '/events', router: cultureEventRoutes },
   { path: '/holidays', router: holidayRoutes },
+  { path: '/calendar-events', router: calendarEventRoutes },
   { path: '/servers', router: serverRoutes },
   { path: '/payroll', router: payrollRoutes },
   { path: '/overtime', router: overtimeRoutes },
