@@ -17,7 +17,6 @@ const DIFF_FIELDS: { key: string; label: string }[] = [
   { key: 'priority', label: 'priority' },
   { key: 'type', label: 'type' },
   { key: 'parent_issue_id', label: 'parent' },
-  { key: 'story_points', label: 'story_points' },
   { key: 'assignee_id', label: 'assignee' },
   { key: 'module_id', label: 'module' },
   { key: 'due_date', label: 'due_date' },
@@ -249,6 +248,15 @@ export async function list(projectId: number | string) {
   return withCounts(labeled);
 }
 
+// Cross-project "my work" — every open issue assigned to the requester,
+// across every project they're on, not scoped to one board.
+export async function listMine(employeeId: number) {
+  const rows = await issueRepo.findByAssignee(employeeId);
+  const withKeys = rows.map((r: any) => ({ ...r, issue_key: `${r.project_code ?? 'ISSUE'}-${r.sequence_number}` }));
+  const labeled = await withLabels(withKeys);
+  return withCounts(labeled);
+}
+
 // Lets the frontend tell whether findByProjectId's 500-row safety cap was
 // hit, since the list response itself can never carry more than the cap.
 export async function count(projectId: number | string) {
@@ -264,7 +272,6 @@ export async function create(
     priority?: string;
     type?: string;
     parent_issue_id?: number | null;
-    story_points?: number | null;
     assignee_id?: number | null;
     module_id?: number | null;
     due_date?: string | null;
@@ -297,7 +304,6 @@ export async function update(
     priority?: string;
     type?: string;
     parent_issue_id?: number | null;
-    story_points?: number | null;
     assignee_id?: number | null;
     module_id?: number | null;
     due_date?: string | null;
