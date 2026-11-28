@@ -14,6 +14,11 @@ export const count = asyncHandler(async (req: Request, res: Response) => {
   res.json({ total });
 });
 
+export const mine = asyncHandler(async (req: any, res: Response) => {
+  const rows = await issueService.listMine(req.user.id);
+  res.json(issueDto.toResponseList(rows));
+});
+
 export const create = asyncHandler(async (req: any, res: Response) => {
   const input = issueDto.toCreateInput(req.body);
   const id = await issueService.create(req.params.id, input, req.user);

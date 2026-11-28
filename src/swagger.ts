@@ -764,6 +764,7 @@ const options = {
           properties: {
             id: { type: "integer" },
             project_id: { type: "integer" },
+            project_name: { type: "string", description: "Only present on GET /issues/mine, which spans multiple projects." },
             sequence_number: { type: "integer", description: "Per-project counter, assigned atomically at creation." },
             issue_key: { type: "string", example: "QA-1", description: "project.code + '-' + sequence_number. Only present on GET /issues (list), not create/update responses." },
             title: { type: "string" },
@@ -783,11 +784,6 @@ const options = {
                 "Epics never have a parent_issue_id; subtasks always require one pointing at a story/task/bug; story/task/bug may optionally point at an epic.",
             },
             parent_issue_id: { type: "integer", nullable: true },
-            story_points: {
-              type: "number",
-              nullable: true,
-              description: "Unconstrained estimate — no Fibonacci enforcement.",
-            },
             assignee_id: { type: "integer", nullable: true },
             assignee_name: { type: "string", nullable: true },
             module_id: { type: "integer", nullable: true },
@@ -5148,6 +5144,21 @@ const options = {
         },
       },
 
+      "/api/issues/mine": {
+        get: {
+          tags: ["Issues"],
+          summary: "My work across every project",
+          description: "Every open (not done/cancelled) issue assigned to the caller, across every project they're on — unlike every other issue endpoint, not scoped to one project. Each issue carries project_name since the caller's own board context doesn't apply here.",
+          security: [{ bearerAuth: [] }],
+          responses: {
+            200: {
+              description: "Array of the caller's open issues across all projects",
+              content: { "application/json": { schema: { type: "array", items: { $ref: "#/components/schemas/Issue" } } } },
+            },
+            401: ERR401,
+          },
+        },
+      },
       "/api/projects/{id}/issues": {
         get: {
           tags: ["Issues"],
@@ -5183,7 +5194,6 @@ const options = {
                     priority: { type: "string", enum: ["urgent", "high", "medium", "low", "none"], default: "none" },
                     type: { type: "string", enum: ["epic", "story", "task", "bug", "subtask"], default: "task" },
                     parent_issue_id: { type: "integer" },
-                    story_points: { type: "number" },
                     assignee_id: { type: "integer" },
                     module_id: { type: "integer" },
                     due_date: { type: "string", format: "date" },
@@ -5245,7 +5255,6 @@ const options = {
                     priority: { type: "string", enum: ["urgent", "high", "medium", "low", "none"] },
                     type: { type: "string", enum: ["epic", "story", "task", "bug", "subtask"] },
                     parent_issue_id: { type: "integer", nullable: true },
-                    story_points: { type: "number", nullable: true },
                     assignee_id: { type: "integer", nullable: true },
                     module_id: { type: "integer", nullable: true },
                     due_date: { type: "string", format: "date", nullable: true },

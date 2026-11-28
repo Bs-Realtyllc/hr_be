@@ -12,7 +12,6 @@ const issuesColumns = {
   priority: issues.priority,
   type: issues.type,
   parent_issue_id: issues.parentIssueId,
-  story_points: issues.storyPoints,
   sequence_number: issues.sequenceNumber,
   assignee_id: issues.assigneeId,
   assignee_name: employees.name,
@@ -58,6 +57,23 @@ export async function countOpenChildren(issueId: number | string): Promise<numbe
     .from(issues)
     .where(and(eq(issues.parentIssueId, Number(issueId)), notInArray(issues.status, ['done', 'cancelled'])));
   return row?.total ?? 0;
+}
+
+// Cross-project — unlike every other query here, deliberately not scoped to
+// one project.id. Only open work: a "my work" view is about what still
+// needs attention, not a full history of everything ever assigned to you.
+export async function findByAssignee(employeeId: number | string) {
+  return db
+    .select({
+      ...issuesColumns,
+      project_name: projects.name,
+      project_code: projects.code,
+    })
+    .from(issues)
+    .leftJoin(employees, eq(issues.assigneeId, employees.id))
+    .innerJoin(projects, eq(issues.projectId, projects.id))
+    .where(and(eq(issues.assigneeId, Number(employeeId)), notInArray(issues.status, ['done', 'cancelled'])))
+    .orderBy(asc(issues.dueDate));
 }
 
 // Links are stored on whichever side created them (see findLinksByIssueId's
@@ -125,7 +141,6 @@ export async function create(
     priority?: string;
     type?: string;
     parent_issue_id?: number | null;
-    story_points?: number | null;
     assignee_id?: number | null;
     module_id?: number | null;
     due_date?: string | null;
@@ -155,7 +170,6 @@ export async function create(
       priority: (data.priority as any) ?? 'none',
       type: (data.type as any) ?? 'task',
       parentIssueId: data.parent_issue_id ?? null,
-      storyPoints: data.story_points ?? null,
       sequenceNumber: proj.issueCounter,
       assigneeId: data.assignee_id ?? null,
       moduleId: data.module_id ?? null,
@@ -178,7 +192,6 @@ export async function update(
     priority?: string;
     type?: string;
     parent_issue_id?: number | null;
-    story_points?: number | null;
     assignee_id?: number | null;
     module_id?: number | null;
     due_date?: string | null;
@@ -196,7 +209,6 @@ export async function update(
       priority: data.priority as any,
       type: data.type as any,
       parentIssueId: data.parent_issue_id,
-      storyPoints: data.story_points,
       assigneeId: data.assignee_id,
       moduleId: data.module_id,
       dueDate: data.due_date,

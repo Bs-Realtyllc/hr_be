@@ -13,7 +13,6 @@ const issueFields = {
   priority: z.enum(PRIORITIES),
   type: z.enum(TYPES),
   parent_issue_id: z.coerce.number().int().positive(),
-  story_points: z.coerce.number().nonnegative(),
   assignee_id: z.coerce.number().int().positive(),
   module_id: z.coerce.number().int().positive(),
   due_date: dateString,
@@ -29,7 +28,6 @@ const createBodySchema = z.object({
   priority: optionalNullable(issueFields.priority),
   type: optionalNullable(issueFields.type),
   parent_issue_id: optionalNullable(issueFields.parent_issue_id),
-  story_points: optionalNullable(issueFields.story_points),
   assignee_id: optionalNullable(issueFields.assignee_id),
   module_id: optionalNullable(issueFields.module_id),
   due_date: optionalNullable(issueFields.due_date),
@@ -44,7 +42,6 @@ const updateBodySchema = z.object({
   priority: optionalNullable(issueFields.priority),
   type: optionalNullable(issueFields.type),
   parent_issue_id: optionalNullable(issueFields.parent_issue_id),
-  story_points: optionalNullable(issueFields.story_points),
   assignee_id: optionalNullable(issueFields.assignee_id),
   module_id: optionalNullable(issueFields.module_id),
   due_date: optionalNullable(issueFields.due_date),
@@ -61,7 +58,6 @@ export interface IssueCreateInput {
   priority?: (typeof PRIORITIES)[number] | null;
   type?: (typeof TYPES)[number] | null;
   parent_issue_id?: number | null;
-  story_points?: number | null;
   assignee_id?: number | null;
   module_id?: number | null;
   due_date?: string | null;
@@ -76,7 +72,6 @@ export interface IssueUpdateInput {
   priority?: (typeof PRIORITIES)[number];
   type?: (typeof TYPES)[number];
   parent_issue_id?: number | null;
-  story_points?: number | null;
   assignee_id?: number | null;
   module_id?: number | null;
   due_date?: string | null;
@@ -103,13 +98,15 @@ export function toUpdateInput(body: unknown): IssueUpdateInput {
 export interface IssueResponse {
   id: number;
   project_id: number;
+  // Only present on GET /issues/mine (cross-project) — undefined on every
+  // project-scoped list, which already implies the project from the URL.
+  project_name?: string;
   title: string;
   description: string | null;
   status: string;
   priority: string;
   type: string;
   parent_issue_id: number | null;
-  story_points: number | null;
   sequence_number: number;
   issue_key: string;
   assignee_id: number | null;
@@ -131,13 +128,13 @@ export function toResponse(row: Record<string, any>): IssueResponse {
   return {
     id: row.id,
     project_id: row.project_id,
+    project_name: row.project_name,
     title: row.title,
     description: row.description,
     status: row.status,
     priority: row.priority,
     type: row.type,
     parent_issue_id: row.parent_issue_id,
-    story_points: row.story_points,
     sequence_number: row.sequence_number,
     issue_key: row.issue_key,
     assignee_id: row.assignee_id,
