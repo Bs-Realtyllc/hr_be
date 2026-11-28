@@ -4,7 +4,7 @@ import fs from "fs";
 import AppError from "../pkg/AppError";
 
 // Make sure the 'uploads/' directory exists
-const FIELD_DESTINATIONS: Record<string, string> = {
+export const FIELD_DESTINATIONS: Record<string, string> = {
   passportPhoto: "uploads/profile/photo",
   idFront: "uploads/profile/id",
   idBack: "uploads/profile/id",
@@ -128,4 +128,46 @@ export const uploadAudioMemory = multer({
   storage: multer.memoryStorage(),
   fileFilter: audioFileFilter,
   limits: { fileSize: 25 * 1024 * 1024 },
+});
+
+/* ── Screenshot upload (desktop tracker) ────────────────────── */
+
+const screenshotFileFilter: multer.Options['fileFilter'] = (_req, file, cb) => {
+  const allowed = ['image/jpeg', 'image/png', 'image/webp'];
+  const baseMime = file.mimetype.split(';')[0].trim();
+  if (allowed.includes(baseMime)) cb(null, true);
+  else cb(new Error('Only JPEG, PNG or WEBP screenshots are allowed'));
+};
+
+/* Memory storage — streams directly to MinIO, no local disk write.
+   Compressed screenshots run well under 1MB, so 5MB is a generous ceiling. */
+export const uploadScreenshotMemory = multer({
+  storage: multer.memoryStorage(),
+  fileFilter: screenshotFileFilter,
+  limits: { fileSize: 5 * 1024 * 1024 },
+});
+
+/* ── Issue attachments (project management tool) ───────────── */
+
+const ATTACHMENT_ALLOWED_TYPES = [
+  'image/jpeg', 'image/png', 'image/webp', 'image/gif',
+  'application/pdf',
+  'text/plain', 'text/csv',
+  'application/msword',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/vnd.ms-excel',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'application/zip', 'application/x-zip-compressed',
+];
+
+const attachmentFileFilter: multer.Options['fileFilter'] = (_req, file, cb) => {
+  if (ATTACHMENT_ALLOWED_TYPES.includes(file.mimetype)) cb(null, true);
+  else cb(new AppError('File type not allowed for attachments', 400));
+};
+
+/* Memory storage — streams directly to MinIO, no local disk write. */
+export const uploadAttachmentMemory = multer({
+  storage: multer.memoryStorage(),
+  fileFilter: attachmentFileFilter,
+  limits: { fileSize: 20 * 1024 * 1024 }, // 20 MB
 });

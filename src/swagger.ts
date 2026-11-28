@@ -1,5 +1,14 @@
 import swaggerJsdoc from "swagger-jsdoc";
 
+const ERR401 = {
+  description: "Missing or invalid Bearer token",
+  content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } },
+};
+const ERR403 = {
+  description: "Caller's role is not allowed (admin only)",
+  content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } },
+};
+
 const options = {
   definition: {
     openapi: "3.0.0",
@@ -23,7 +32,12 @@ const options = {
       { name: "Standups", description: "Async daily standup feed" },
       {
         name: "Projects",
-        description: "Projects, assignments, milestones, and services",
+        description: "Projects, assignments, modules, and services",
+      },
+      {
+        name: "Issues",
+        description:
+          "Native in-house issue tracker scoped to a project: issues, labels, comments, activity log, links, and attachments.",
       },
       { name: "Servers", description: "Server and environment configs" },
       {
@@ -52,8 +66,13 @@ const options = {
         description: "Peer, manager, and public recognition feedback notes",
       },
       { name: "Profile", description: "The logged-in employee's own profile" },
+      {
+        name: "Documents",
+        description: "Company documents page: files (PDF) and folders, organised as a tree via parentId",
+      },
       { name: "Departments", description: "Active departments" },
       { name: "Designations", description: "Active designations" },
+      { name: "Org Chart", description: "Reporting structure for the org chart page" },
       { name: "Reports", description: "Monthly report file submissions" },
       { name: "Dashboard", description: "Aggregate stats and trends" },
       {
@@ -144,6 +163,66 @@ const options = {
             policy_title: { type: "string", example: "Code of Conduct" },
             policy_type: { type: "string", example: "company" },
             policy_category: { type: "string", example: "HR" },
+          },
+        },
+
+        Document: {
+          type: "object",
+          description:
+            "A row on the /documents page: either a PDF file or a folder. Items form a tree through parentId (null = top level).",
+          properties: {
+            id: { type: "integer", example: 12 },
+            type: { type: "string", enum: ["file", "folder"], example: "file" },
+            title: { type: "string", example: "Code of Conduct" },
+            filePath: {
+              type: "string",
+              nullable: true,
+              description: "Stored file name; null for folders.",
+              example: "Code_of_Conduct-1794713986605-124611939.pdf",
+            },
+            uploadedBy: { type: "integer", nullable: true, example: 1 },
+            isActive: { type: "boolean", example: true },
+            category: { type: "string", nullable: true, example: "HR" },
+            sizeBytes: { type: "integer", nullable: true, example: 183204 },
+            isPinned: { type: "boolean", example: false },
+            parentId: {
+              type: "integer",
+              nullable: true,
+              description: "Id of the containing folder, or null at the top level.",
+              example: null,
+            },
+            createdAt: { type: "string", format: "date-time" },
+            updatedAt: { type: "string", format: "date-time" },
+            uploaded_by_name: {
+              type: "string",
+              nullable: true,
+              description: "Name of the uploader (only in the list response).",
+              example: "Sita Sharma",
+            },
+          },
+        },
+        EmployeeDocument: {
+          type: "object",
+          description:
+            "One uploaded employee document (ID, PAN, certificate, contract, ...) from employee_documents.",
+          properties: {
+            id: { type: "integer", example: 41 },
+            empId: { type: "integer", example: 7 },
+            url: {
+              type: "string",
+              nullable: true,
+              description:
+                "Signed preview link valid for 15 minutes. Omitted when the document name is not a known upload type.",
+              example:
+                "http://localhost:6002/api/profile/employee-docs/41/file?token=eyJhbGciOi...",
+            },
+            name: {
+              type: "string",
+              description:
+                "Field name without the underscore, e.g. idFront, panBack, educationCertificate0, experienceLetter1, contract, otherDocument2.",
+              example: "idFront",
+            },
+            filename: { type: "string", example: "idFront-1794713986605-124611939.jpeg" },
           },
         },
 
@@ -513,34 +592,6 @@ const options = {
           },
         },
 
-        LeaveMailRequest: {
-          type: "object",
-          required: ["from", "leave_type", "start_date", "end_date"],
-          description:
-            "Fields other than `from` are inferred and passed straight to the leave insert. Confirm against leave.dto.ts.",
-          properties: {
-            from: {
-              type: "string",
-              format: "email",
-              description:
-                "Sender's email. Must match an existing employee's primary email.",
-              example: "sita@example.com",
-            },
-            leave_type: { type: "string", example: "sick" },
-            start_date: {
-              type: "string",
-              format: "date",
-              example: "2026-10-25",
-            },
-            end_date: { type: "string", format: "date", example: "2026-10-26" },
-            reason: { type: "string", nullable: true, example: "Fever" },
-          },
-        },
-
-        LeaveCreatedResponse: {
-          type: "object",
-          properties: { id: { type: "integer", example: 42 } },
-        },
         StandupCreateRequest: {
           type: "object",
           required: [
@@ -631,6 +682,13 @@ const options = {
               items: { type: "string", format: "uri" },
             },
             status: { type: "string", enum: ["active", "archived", "on_hold"] },
+            code: {
+              type: "string",
+              nullable: true,
+              example: "QA",
+              description:
+                "Short uppercase code used to build human-readable issue keys (e.g. QA-1). Auto-derived from the name if not supplied at creation; immutable afterward.",
+            },
             start_date: { type: "string", format: "date", nullable: true },
             expected_end_date: {
               type: "string",
@@ -648,34 +706,32 @@ const options = {
               properties: {
                 assigned_role: {
                   type: "string",
-                  enum: [
-                    "lead",
-                    "backend",
-                    "frontend",
-                    "ui_ux",
-                    "qa",
-                    "devops",
-                  ],
+                  enum: ["admin", "member", "viewer"],
                 },
-                milestones: {
+                modules: {
                   type: "array",
-                  items: { $ref: "#/components/schemas/Milestone" },
+                  items: { $ref: "#/components/schemas/Module" },
                 },
               },
             },
           ],
         },
-        Milestone: {
+        Module: {
           type: "object",
+          description: "Replaces the old Milestone — a module has real ownership (lead_id) and its own subset of the team (see /projects/{id}/modules/{mid}/members), not just a label with a deadline.",
           properties: {
             id: { type: "integer" },
             project_id: { type: "integer" },
-            title: { type: "string" },
-            due_date: { type: "string", format: "date" },
+            name: { type: "string" },
+            description: { type: "string", nullable: true },
+            start_date: { type: "string", format: "date", nullable: true },
+            target_date: { type: "string", format: "date" },
             status: {
               type: "string",
-              enum: ["pending", "in_progress", "completed"],
+              enum: ["backlog", "planned", "in_progress", "completed", "cancelled"],
             },
+            lead_id: { type: "integer", nullable: true },
+            lead_name: { type: "string", nullable: true },
           },
         },
         Assignment: {
@@ -689,9 +745,122 @@ const options = {
             profile_picture: { type: "string", nullable: true },
             role: {
               type: "string",
-              enum: ["lead", "backend", "frontend", "ui_ux", "qa", "devops"],
+              description: "Permission tier (not the person's HR-wide role) — admin can manage this project's team/modules without a global HR admin; viewer cannot write issues.",
+              enum: ["admin", "member", "viewer"],
             },
             timezone: { type: "string" },
+          },
+        },
+        IssueLabel: {
+          type: "object",
+          properties: {
+            id: { type: "integer" },
+            name: { type: "string" },
+            color: { type: "string", example: "#6b7280" },
+          },
+        },
+        Issue: {
+          type: "object",
+          properties: {
+            id: { type: "integer" },
+            project_id: { type: "integer" },
+            project_name: { type: "string", description: "Only present on GET /issues/mine, which spans multiple projects." },
+            sequence_number: { type: "integer", description: "Per-project counter, assigned atomically at creation." },
+            issue_key: { type: "string", example: "QA-1", description: "project.code + '-' + sequence_number. Only present on GET /issues (list), not create/update responses." },
+            title: { type: "string" },
+            description: { type: "string", nullable: true },
+            status: {
+              type: "string",
+              enum: ["backlog", "todo", "in_progress", "done", "cancelled"],
+            },
+            priority: {
+              type: "string",
+              enum: ["urgent", "high", "medium", "low", "none"],
+            },
+            type: {
+              type: "string",
+              enum: ["epic", "story", "task", "bug", "subtask"],
+              description:
+                "Epics never have a parent_issue_id; subtasks always require one pointing at a story/task/bug; story/task/bug may optionally point at an epic.",
+            },
+            parent_issue_id: { type: "integer", nullable: true },
+            assignee_id: { type: "integer", nullable: true },
+            assignee_name: { type: "string", nullable: true },
+            module_id: { type: "integer", nullable: true },
+            due_date: { type: "string", format: "date", nullable: true },
+            start_date: { type: "string", format: "date", nullable: true },
+            completed_at: {
+              type: "string",
+              format: "date-time",
+              nullable: true,
+              description:
+                "Read-only. Set automatically when status transitions to done, cleared when reopened — never settable via the request body.",
+            },
+            sort_order: { type: "integer" },
+            created_at: { type: "string", format: "date-time" },
+            updated_at: { type: "string", format: "date-time" },
+            labels: {
+              type: "array",
+              items: { $ref: "#/components/schemas/IssueLabel" },
+            },
+          },
+        },
+        IssueComment: {
+          type: "object",
+          properties: {
+            id: { type: "integer" },
+            issue_id: { type: "integer" },
+            body: { type: "string" },
+            created_by: { type: "integer", nullable: true },
+            created_by_name: { type: "string", nullable: true },
+            created_at: { type: "string", format: "date-time" },
+          },
+        },
+        IssueActivity: {
+          type: "object",
+          properties: {
+            id: { type: "integer" },
+            issue_id: { type: "integer" },
+            actor_id: { type: "integer", nullable: true },
+            actor_name: { type: "string", nullable: true },
+            verb: { type: "string", example: "updated" },
+            field: { type: "string", nullable: true },
+            old_value: { type: "string", nullable: true },
+            new_value: { type: "string", nullable: true },
+            created_at: { type: "string", format: "date-time" },
+          },
+        },
+        IssueLink: {
+          type: "object",
+          properties: {
+            id: { type: "integer" },
+            link_type: {
+              type: "string",
+              enum: ["blocks", "relates_to", "duplicates"],
+            },
+            label: {
+              type: "string",
+              description:
+                "Human-readable label resolved for whichever side this issue is on, e.g. 'blocks' vs 'is blocked by'.",
+              example: "is blocked by",
+            },
+            other_issue_id: { type: "integer" },
+            other_issue_title: { type: "string" },
+            other_issue_status: { type: "string" },
+            created_at: { type: "string", format: "date-time" },
+          },
+        },
+        IssueAttachment: {
+          type: "object",
+          properties: {
+            id: { type: "integer" },
+            issue_id: { type: "integer" },
+            file_name: { type: "string" },
+            mime_type: { type: "string" },
+            file_size: { type: "integer", description: "Bytes" },
+            uploaded_by: { type: "integer", nullable: true },
+            uploaded_by_name: { type: "string", nullable: true },
+            created_at: { type: "string", format: "date-time" },
           },
         },
         Server: {
@@ -4305,49 +4474,6 @@ const options = {
         },
       },
 
-      "/leaves/mail": {
-        post: {
-          tags: ["Leaves"],
-          summary: "Create a leave request from an email",
-          description:
-            "No authentication. The employee is looked up by the `from` email and the leave is created on their behalf. No notification email is sent from this path.",
-          requestBody: {
-            required: true,
-            content: {
-              "application/json": {
-                schema: { $ref: "#/components/schemas/LeaveMailRequest" },
-              },
-            },
-          },
-          responses: {
-            201: {
-              description: "Leave request created",
-              content: {
-                "application/json": {
-                  schema: { $ref: "#/components/schemas/LeaveCreatedResponse" },
-                },
-              },
-            },
-            400: {
-              description: "Invalid body (DTO validation)",
-              content: {
-                "application/json": {
-                  schema: { $ref: "#/components/schemas/Error" },
-                },
-              },
-            },
-            404: {
-              description: "No employee with that email",
-              content: {
-                "application/json": {
-                  schema: { $ref: "#/components/schemas/Error" },
-                },
-              },
-            },
-          },
-        },
-      },
-
       "/api/standups": {
         get: {
           tags: ["Standups"],
@@ -4441,7 +4567,7 @@ const options = {
         get: {
           tags: ["Projects"],
           summary:
-            "Projects an employee is assigned to (with role and milestones)",
+            "Projects an employee is assigned to (with role and modules)",
           parameters: [
             {
               name: "empId",
@@ -4496,6 +4622,8 @@ const options = {
         post: {
           tags: ["Projects"],
           summary: "Create a project",
+          description:
+            "code is optional — if omitted, it's auto-derived from name (mirrors how Jira suggests a project key) and guaranteed unique. If supplied, it must itself be unique or the request is rejected rather than silently modified. Immutable once set.",
           requestBody: {
             required: true,
             content: {
@@ -4519,6 +4647,7 @@ const options = {
                       enum: ["active", "archived", "on_hold"],
                       default: "active",
                     },
+                    code: { type: "string", example: "QA", description: "2-10 uppercase letters/digits; auto-derived from name if omitted" },
                     start_date: { type: "string", format: "date" },
                     expected_end_date: { type: "string", format: "date" },
                   },
@@ -4534,6 +4663,10 @@ const options = {
                   schema: { $ref: "#/components/schemas/Created" },
                 },
               },
+            },
+            400: {
+              description: "An explicitly supplied code is already in use",
+              content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } },
             },
           },
         },
@@ -4684,10 +4817,10 @@ const options = {
           },
         },
       },
-      "/api/projects/{id}/milestones": {
+      "/api/projects/{id}/modules": {
         get: {
           tags: ["Projects"],
-          summary: "Get milestones for a project",
+          summary: "Get modules for a project",
           parameters: [
             {
               name: "id",
@@ -4698,12 +4831,12 @@ const options = {
           ],
           responses: {
             200: {
-              description: "Array of milestones",
+              description: "Array of modules",
               content: {
                 "application/json": {
                   schema: {
                     type: "array",
-                    items: { $ref: "#/components/schemas/Milestone" },
+                    items: { $ref: "#/components/schemas/Module" },
                   },
                 },
               },
@@ -4712,7 +4845,8 @@ const options = {
         },
         post: {
           tags: ["Projects"],
-          summary: "Add a milestone to a project",
+          summary: "Create a module in a project",
+          description: "Requires a project admin or global HR admin/lead.",
           parameters: [
             {
               name: "id",
@@ -4727,15 +4861,18 @@ const options = {
               "application/json": {
                 schema: {
                   type: "object",
-                  required: ["title", "due_date"],
+                  required: ["name", "target_date"],
                   properties: {
-                    title: { type: "string" },
-                    due_date: { type: "string", format: "date" },
+                    name: { type: "string" },
+                    description: { type: "string", nullable: true },
+                    start_date: { type: "string", format: "date", nullable: true },
+                    target_date: { type: "string", format: "date" },
                     status: {
                       type: "string",
-                      enum: ["pending", "in_progress", "completed"],
-                      default: "pending",
+                      enum: ["backlog", "planned", "in_progress", "completed", "cancelled"],
+                      default: "backlog",
                     },
+                    lead_id: { type: "integer", nullable: true },
                   },
                 },
               },
@@ -4750,15 +4887,16 @@ const options = {
                 },
               },
             },
+            403: ERR403,
           },
         },
       },
-      "/api/projects/{id}/milestones/{mid}": {
+      "/api/projects/{id}/modules/{mid}": {
         put: {
           tags: ["Projects"],
-          summary: "Update a milestone",
+          summary: "Update a module",
           description:
-            "Fields are updated only if provided (COALESCE against existing values).",
+            "Fields are updated only if provided (COALESCE against existing values). Requires a project admin or global HR admin/lead.",
           parameters: [
             {
               name: "id",
@@ -4779,12 +4917,15 @@ const options = {
                 schema: {
                   type: "object",
                   properties: {
-                    title: { type: "string" },
-                    due_date: { type: "string", format: "date" },
+                    name: { type: "string" },
+                    description: { type: "string", nullable: true },
+                    start_date: { type: "string", format: "date", nullable: true },
+                    target_date: { type: "string", format: "date" },
                     status: {
                       type: "string",
-                      enum: ["pending", "in_progress", "completed"],
+                      enum: ["backlog", "planned", "in_progress", "completed", "cancelled"],
                     },
+                    lead_id: { type: "integer", nullable: true },
                   },
                 },
               },
@@ -4799,6 +4940,110 @@ const options = {
                 },
               },
             },
+            403: ERR403,
+          },
+        },
+      },
+      "/api/projects/{id}/modules/{mid}/members": {
+        get: {
+          tags: ["Projects"],
+          summary: "List a module's members",
+          parameters: [
+            {
+              name: "id",
+              in: "path",
+              required: true,
+              schema: { type: "integer" },
+            },
+            {
+              name: "mid",
+              in: "path",
+              required: true,
+              schema: { type: "integer" },
+            },
+          ],
+          responses: {
+            200: { description: "Array of module members" },
+          },
+        },
+        post: {
+          tags: ["Projects"],
+          summary: "Add a member to a module",
+          description: "Requires a project admin or global HR admin/lead.",
+          parameters: [
+            {
+              name: "id",
+              in: "path",
+              required: true,
+              schema: { type: "integer" },
+            },
+            {
+              name: "mid",
+              in: "path",
+              required: true,
+              schema: { type: "integer" },
+            },
+          ],
+          requestBody: {
+            required: true,
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  required: ["employee_id"],
+                  properties: { employee_id: { type: "integer" } },
+                },
+              },
+            },
+          },
+          responses: {
+            201: {
+              description: "Added",
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/Success" },
+                },
+              },
+            },
+            403: ERR403,
+          },
+        },
+      },
+      "/api/projects/{id}/modules/{mid}/members/{empId}": {
+        delete: {
+          tags: ["Projects"],
+          summary: "Remove a member from a module",
+          description: "Requires a project admin or global HR admin/lead.",
+          parameters: [
+            {
+              name: "id",
+              in: "path",
+              required: true,
+              schema: { type: "integer" },
+            },
+            {
+              name: "mid",
+              in: "path",
+              required: true,
+              schema: { type: "integer" },
+            },
+            {
+              name: "empId",
+              in: "path",
+              required: true,
+              schema: { type: "integer" },
+            },
+          ],
+          responses: {
+            200: {
+              description: "Removed",
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/Success" },
+                },
+              },
+            },
+            403: ERR403,
           },
         },
       },
@@ -4895,6 +5140,414 @@ const options = {
                 },
               },
             },
+          },
+        },
+      },
+
+      "/api/issues/mine": {
+        get: {
+          tags: ["Issues"],
+          summary: "My work across every project",
+          description: "Every open (not done/cancelled) issue assigned to the caller, across every project they're on — unlike every other issue endpoint, not scoped to one project. Each issue carries project_name since the caller's own board context doesn't apply here.",
+          security: [{ bearerAuth: [] }],
+          responses: {
+            200: {
+              description: "Array of the caller's open issues across all projects",
+              content: { "application/json": { schema: { type: "array", items: { $ref: "#/components/schemas/Issue" } } } },
+            },
+            401: ERR401,
+          },
+        },
+      },
+      "/api/projects/{id}/issues": {
+        get: {
+          tags: ["Issues"],
+          summary: "List issues in a project",
+          security: [{ bearerAuth: [] }],
+          parameters: [{ name: "id", in: "path", required: true, schema: { type: "integer" }, description: "Project id" }],
+          responses: {
+            200: {
+              description: "Array of issues, each with its resolved labels. Capped at 500 rows as a safety limit, not pagination — use GET .../issues/count to detect when a project has more than that.",
+              content: { "application/json": { schema: { type: "array", items: { $ref: "#/components/schemas/Issue" } } } },
+            },
+            401: ERR401,
+          },
+        },
+        post: {
+          tags: ["Issues"],
+          summary: "Create an issue",
+          description:
+            "Caller must be a project member, or admin/lead. Hierarchy rules are enforced server-side: epics cannot have a parent_issue_id; subtasks require one pointing at a story/task/bug; story/task/bug may optionally point at an epic. assignee_id must be an existing, non-terminated employee. start_date cannot be after due_date when both are set. Creating an issue already set to status 'done' requires an assignee_id. Assigning the issue sends the assignee an issue_assigned notification (subject to their notification preference), skipped if they're also the creator.",
+          security: [{ bearerAuth: [] }],
+          parameters: [{ name: "id", in: "path", required: true, schema: { type: "integer" }, description: "Project id" }],
+          requestBody: {
+            required: true,
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  required: ["title"],
+                  properties: {
+                    title: { type: "string", maxLength: 200 },
+                    description: { type: "string" },
+                    status: { type: "string", enum: ["backlog", "todo", "in_progress", "done", "cancelled"], default: "backlog" },
+                    priority: { type: "string", enum: ["urgent", "high", "medium", "low", "none"], default: "none" },
+                    type: { type: "string", enum: ["epic", "story", "task", "bug", "subtask"], default: "task" },
+                    parent_issue_id: { type: "integer" },
+                    assignee_id: { type: "integer" },
+                    module_id: { type: "integer" },
+                    due_date: { type: "string", format: "date" },
+                    start_date: { type: "string", format: "date" },
+                    label_ids: { type: "array", items: { type: "integer" } },
+                  },
+                },
+              },
+            },
+          },
+          responses: {
+            201: { description: "Created", content: { "application/json": { schema: { $ref: "#/components/schemas/Created" } } } },
+            400: {
+              description: "Validation failure, an invalid hierarchy, an unknown/terminated assignee, start_date after due_date, or status 'done' with no assignee",
+              content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } },
+            },
+            401: ERR401,
+            403: { description: "Not a project member and not admin/lead", content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } } },
+          },
+        },
+      },
+      "/api/projects/{id}/issues/count": {
+        get: {
+          tags: ["Issues"],
+          summary: "Total issue count for a project",
+          description: "Lets the frontend tell whether GET .../issues (capped at 500 rows) is actually showing everything.",
+          security: [{ bearerAuth: [] }],
+          parameters: [{ name: "id", in: "path", required: true, schema: { type: "integer" }, description: "Project id" }],
+          responses: {
+            200: {
+              description: "Total number of issues in the project",
+              content: { "application/json": { schema: { type: "object", properties: { total: { type: "integer" } } } } },
+            },
+            401: ERR401,
+          },
+        },
+      },
+      "/api/projects/{id}/issues/{iid}": {
+        put: {
+          tags: ["Issues"],
+          summary: "Update an issue",
+          description:
+            "All fields optional — only supplied fields are changed. Every changed field is recorded to the activity log. completed_at is never settable here; it's derived automatically from a status change into/out of done. assignee_id (if sent) must be an existing, non-terminated employee, and start_date cannot end up after due_date given the resolved combination of this update and the issue's current values. Transitioning status into 'done' requires the issue to already have (or be given in the same request) an assignee, and requires every sub-issue to already be done or cancelled — every other status transition is unrestricted. Changing the assignee or the status notifies the (new) assignee (issue_assigned / issue_status_changed preferences), skipped when the assignee is also the one making the change.",
+          security: [{ bearerAuth: [] }],
+          parameters: [
+            { name: "id", in: "path", required: true, schema: { type: "integer" }, description: "Project id" },
+            { name: "iid", in: "path", required: true, schema: { type: "integer" }, description: "Issue id" },
+          ],
+          requestBody: {
+            required: true,
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  properties: {
+                    title: { type: "string", maxLength: 200 },
+                    description: { type: "string", nullable: true },
+                    status: { type: "string", enum: ["backlog", "todo", "in_progress", "done", "cancelled"] },
+                    priority: { type: "string", enum: ["urgent", "high", "medium", "low", "none"] },
+                    type: { type: "string", enum: ["epic", "story", "task", "bug", "subtask"] },
+                    parent_issue_id: { type: "integer", nullable: true },
+                    assignee_id: { type: "integer", nullable: true },
+                    module_id: { type: "integer", nullable: true },
+                    due_date: { type: "string", format: "date", nullable: true },
+                    start_date: { type: "string", format: "date", nullable: true },
+                    label_ids: { type: "array", items: { type: "integer" } },
+                  },
+                },
+              },
+            },
+          },
+          responses: {
+            200: { description: "Updated", content: { "application/json": { schema: { $ref: "#/components/schemas/Success" } } } },
+            400: { description: "Validation failure, an invalid hierarchy, an unknown/terminated assignee, start_date after due_date, or an invalid 'done' transition (no assignee, or open sub-issues remain)", content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } } },
+            401: ERR401,
+            404: { description: "Issue not found", content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } } },
+          },
+        },
+        delete: {
+          tags: ["Issues"],
+          summary: "Delete an issue",
+          description: "Cascades to its comments, activity log, label links, and attachments.",
+          security: [{ bearerAuth: [] }],
+          parameters: [
+            { name: "id", in: "path", required: true, schema: { type: "integer" }, description: "Project id" },
+            { name: "iid", in: "path", required: true, schema: { type: "integer" }, description: "Issue id" },
+          ],
+          responses: {
+            200: { description: "Deleted", content: { "application/json": { schema: { $ref: "#/components/schemas/Success" } } } },
+            401: ERR401,
+            404: { description: "Issue not found", content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } } },
+          },
+        },
+      },
+      "/api/projects/{id}/issues/{iid}/comments": {
+        get: {
+          tags: ["Issues"],
+          summary: "List comments on an issue",
+          security: [{ bearerAuth: [] }],
+          parameters: [
+            { name: "id", in: "path", required: true, schema: { type: "integer" }, description: "Project id" },
+            { name: "iid", in: "path", required: true, schema: { type: "integer" }, description: "Issue id" },
+          ],
+          responses: {
+            200: { description: "Array of comments, oldest first", content: { "application/json": { schema: { type: "array", items: { $ref: "#/components/schemas/IssueComment" } } } } },
+            401: ERR401,
+          },
+        },
+        post: {
+          tags: ["Issues"],
+          summary: "Add a comment",
+          description:
+            "mentioned_employee_ids (optional) sends each listed employee an issue_mentioned notification, subject to their own preference — every id must be an existing employee or the whole request is rejected. The issue's current assignee also gets an issue_commented notification if they didn't write the comment themselves.",
+          security: [{ bearerAuth: [] }],
+          parameters: [
+            { name: "id", in: "path", required: true, schema: { type: "integer" }, description: "Project id" },
+            { name: "iid", in: "path", required: true, schema: { type: "integer" }, description: "Issue id" },
+          ],
+          requestBody: {
+            required: true,
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  required: ["body"],
+                  properties: {
+                    body: { type: "string" },
+                    mentioned_employee_ids: { type: "array", items: { type: "integer" } },
+                  },
+                },
+              },
+            },
+          },
+          responses: {
+            201: { description: "Created", content: { "application/json": { schema: { $ref: "#/components/schemas/Created" } } } },
+            400: { description: "Comment body is required, or one or more mentioned_employee_ids don't exist", content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } } },
+            401: ERR401,
+          },
+        },
+      },
+      "/api/projects/{id}/issues/{iid}/activity": {
+        get: {
+          tags: ["Issues"],
+          summary: "Get the change/activity log for an issue",
+          description: "Newest first. Every create, field update, comment, link, and label change is recorded.",
+          security: [{ bearerAuth: [] }],
+          parameters: [
+            { name: "id", in: "path", required: true, schema: { type: "integer" }, description: "Project id" },
+            { name: "iid", in: "path", required: true, schema: { type: "integer" }, description: "Issue id" },
+          ],
+          responses: {
+            200: { description: "Array of activity entries", content: { "application/json": { schema: { type: "array", items: { $ref: "#/components/schemas/IssueActivity" } } } } },
+            401: ERR401,
+          },
+        },
+      },
+      "/api/projects/{id}/issues/{iid}/links": {
+        get: {
+          tags: ["Issues"],
+          summary: "List an issue's links (both directions)",
+          description: "Includes links where this issue is the source and links where it's the target — the label is resolved for whichever side this issue is on, e.g. 'blocks' vs 'is blocked by'.",
+          security: [{ bearerAuth: [] }],
+          parameters: [
+            { name: "id", in: "path", required: true, schema: { type: "integer" }, description: "Project id" },
+            { name: "iid", in: "path", required: true, schema: { type: "integer" }, description: "Issue id" },
+          ],
+          responses: {
+            200: { description: "Array of links", content: { "application/json": { schema: { type: "array", items: { $ref: "#/components/schemas/IssueLink" } } } } },
+            401: ERR401,
+            404: { description: "Issue not found", content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } } },
+          },
+        },
+        post: {
+          tags: ["Issues"],
+          summary: "Link this issue to another",
+          description: "Cross-project links are allowed. An issue cannot be linked to itself, and the same (issue, linked issue, link_type) triple cannot be created twice.",
+          security: [{ bearerAuth: [] }],
+          parameters: [
+            { name: "id", in: "path", required: true, schema: { type: "integer" }, description: "Project id" },
+            { name: "iid", in: "path", required: true, schema: { type: "integer" }, description: "Issue id" },
+          ],
+          requestBody: {
+            required: true,
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  required: ["linked_issue_id", "link_type"],
+                  properties: {
+                    linked_issue_id: { type: "integer" },
+                    link_type: { type: "string", enum: ["blocks", "relates_to", "duplicates"] },
+                  },
+                },
+              },
+            },
+          },
+          responses: {
+            201: { description: "Created", content: { "application/json": { schema: { $ref: "#/components/schemas/Created" } } } },
+            400: { description: "Self-link, or the linked issue doesn't exist", content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } } },
+            401: ERR401,
+            409: { description: "That exact link already exists", content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } } },
+          },
+        },
+      },
+      "/api/projects/{id}/issues/{iid}/links/{lid}": {
+        delete: {
+          tags: ["Issues"],
+          summary: "Remove a link",
+          description: "Can be called from either side of the link (the issue in the URL just has to be one end of it).",
+          security: [{ bearerAuth: [] }],
+          parameters: [
+            { name: "id", in: "path", required: true, schema: { type: "integer" }, description: "Project id" },
+            { name: "iid", in: "path", required: true, schema: { type: "integer" }, description: "Issue id" },
+            { name: "lid", in: "path", required: true, schema: { type: "integer" }, description: "Link id" },
+          ],
+          responses: {
+            200: { description: "Removed", content: { "application/json": { schema: { $ref: "#/components/schemas/Success" } } } },
+            401: ERR401,
+            404: { description: "Link not found on this issue", content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } } },
+          },
+        },
+      },
+      "/api/projects/{id}/issues/{iid}/attachments": {
+        get: {
+          tags: ["Issues"],
+          summary: "List attachments on an issue",
+          security: [{ bearerAuth: [] }],
+          parameters: [
+            { name: "id", in: "path", required: true, schema: { type: "integer" }, description: "Project id" },
+            { name: "iid", in: "path", required: true, schema: { type: "integer" }, description: "Issue id" },
+          ],
+          responses: {
+            200: { description: "Array of attachments, newest first", content: { "application/json": { schema: { type: "array", items: { $ref: "#/components/schemas/IssueAttachment" } } } } },
+            401: ERR401,
+          },
+        },
+        post: {
+          tags: ["Issues"],
+          summary: "Upload an attachment",
+          description:
+            "Stored in MinIO, not on local disk — only a pointer + metadata is kept in MySQL. Allowed types: images, PDF, text/CSV, Word/Excel, zip. Max 20 MB.",
+          security: [{ bearerAuth: [] }],
+          parameters: [
+            { name: "id", in: "path", required: true, schema: { type: "integer" }, description: "Project id" },
+            { name: "iid", in: "path", required: true, schema: { type: "integer" }, description: "Issue id" },
+          ],
+          requestBody: {
+            required: true,
+            content: {
+              "multipart/form-data": {
+                schema: {
+                  type: "object",
+                  required: ["file"],
+                  properties: { file: { type: "string", format: "binary" } },
+                },
+              },
+            },
+          },
+          responses: {
+            201: { description: "Created", content: { "application/json": { schema: { $ref: "#/components/schemas/Created" } } } },
+            400: { description: "No file sent, file type not allowed, or file too large", content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } } },
+            401: ERR401,
+          },
+        },
+      },
+      "/api/projects/{id}/issues/{iid}/attachments/{aid}/download": {
+        get: {
+          tags: ["Issues"],
+          summary: "Download an attachment",
+          description: "Streams the file straight from MinIO with its original Content-Type and filename.",
+          security: [{ bearerAuth: [] }],
+          parameters: [
+            { name: "id", in: "path", required: true, schema: { type: "integer" }, description: "Project id" },
+            { name: "iid", in: "path", required: true, schema: { type: "integer" }, description: "Issue id" },
+            { name: "aid", in: "path", required: true, schema: { type: "integer" }, description: "Attachment id" },
+          ],
+          responses: {
+            200: { description: "File stream", content: { "application/octet-stream": { schema: { type: "string", format: "binary" } } } },
+            401: ERR401,
+            404: { description: "Attachment not found on this issue", content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } } },
+          },
+        },
+      },
+      "/api/projects/{id}/issues/{iid}/attachments/{aid}": {
+        delete: {
+          tags: ["Issues"],
+          summary: "Delete an attachment",
+          description: "Removes both the DB row and the underlying MinIO object.",
+          security: [{ bearerAuth: [] }],
+          parameters: [
+            { name: "id", in: "path", required: true, schema: { type: "integer" }, description: "Project id" },
+            { name: "iid", in: "path", required: true, schema: { type: "integer" }, description: "Issue id" },
+            { name: "aid", in: "path", required: true, schema: { type: "integer" }, description: "Attachment id" },
+          ],
+          responses: {
+            200: { description: "Deleted", content: { "application/json": { schema: { $ref: "#/components/schemas/Success" } } } },
+            401: ERR401,
+            404: { description: "Attachment not found on this issue", content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } } },
+          },
+        },
+      },
+      "/api/projects/{id}/labels": {
+        get: {
+          tags: ["Issues"],
+          summary: "List labels available in a project",
+          security: [{ bearerAuth: [] }],
+          parameters: [{ name: "id", in: "path", required: true, schema: { type: "integer" }, description: "Project id" }],
+          responses: {
+            200: { description: "Array of labels", content: { "application/json": { schema: { type: "array", items: { $ref: "#/components/schemas/IssueLabel" } } } } },
+            401: ERR401,
+          },
+        },
+        post: {
+          tags: ["Issues"],
+          summary: "Create a label (admin)",
+          security: [{ bearerAuth: [] }],
+          parameters: [{ name: "id", in: "path", required: true, schema: { type: "integer" }, description: "Project id" }],
+          requestBody: {
+            required: true,
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  required: ["name"],
+                  properties: {
+                    name: { type: "string", maxLength: 50 },
+                    color: { type: "string", example: "#6b7280", description: "Hex color, defaults to #6b7280" },
+                  },
+                },
+              },
+            },
+          },
+          responses: {
+            201: { description: "Created", content: { "application/json": { schema: { $ref: "#/components/schemas/Created" } } } },
+            400: { description: "Name is required", content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } } },
+            401: ERR401,
+            403: ERR403,
+          },
+        },
+      },
+      "/api/projects/{id}/labels/{lid}": {
+        delete: {
+          tags: ["Issues"],
+          summary: "Delete a label (admin)",
+          security: [{ bearerAuth: [] }],
+          parameters: [
+            { name: "id", in: "path", required: true, schema: { type: "integer" }, description: "Project id" },
+            { name: "lid", in: "path", required: true, schema: { type: "integer" }, description: "Label id" },
+          ],
+          responses: {
+            200: { description: "Deleted", content: { "application/json": { schema: { $ref: "#/components/schemas/Success" } } } },
+            401: ERR401,
+            403: ERR403,
+            404: { description: "Label not found on this project", content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } } },
           },
         },
       },
@@ -5986,6 +6639,66 @@ const options = {
           },
         },
       },
+      "/api/org-chart": {
+        get: {
+          tags: ["Org Chart"],
+          summary: "List everyone on the org chart",
+          description:
+            "Any logged-in user. Returns a flat list; the client builds the tree from manager_id. " +
+            "Excludes terminated and onboarding employees, and returns only non-sensitive fields. " +
+            "manager_id is cleaned so the list always forms a valid tree: it is null when the " +
+            "manager is not on the chart, and a reporting cycle in old data is broken.",
+          security: [{ bearerAuth: [] }],
+          responses: {
+            200: {
+              description: "People on the org chart, sorted by name",
+              content: {
+                "application/json": {
+                  schema: {
+                    type: "array",
+                    items: {
+                      type: "object",
+                      required: ["id", "name", "manager_id", "status"],
+                      properties: {
+                        id: { type: "integer", example: 4 },
+                        name: { type: "string", example: "Sita Karki" },
+                        profile_picture: {
+                          type: "string",
+                          nullable: true,
+                          description: "File name under /uploads/profile/photo/",
+                          example: "4-1731500000000.jpg",
+                        },
+                        designation: { type: "string", nullable: true, example: "Head of Engineering" },
+                        department_id: { type: "integer", nullable: true, example: 1 },
+                        department: { type: "string", nullable: true, example: "IT" },
+                        manager_id: {
+                          type: "integer",
+                          nullable: true,
+                          description: "null for people at the top of the tree",
+                          example: 1,
+                        },
+                        status: {
+                          type: "string",
+                          enum: ["active", "on_leave", "probation", "offboarding"],
+                          example: "active",
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+            401: {
+              description: "Not logged in",
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/Error" },
+                },
+              },
+            },
+          },
+        },
+      },
       "/api/profile": {
         get: {
           tags: ["Profile"],
@@ -6083,6 +6796,56 @@ const options = {
           },
         },
       },
+      "/api/profile/employee-docs": {
+        get: {
+          tags: ["Profile"],
+          summary: "List the logged-in employee's uploaded documents",
+          description:
+            "Returns every row of the caller's employee_documents. Each `url` is a signed link that expires after 15 minutes, so <img>/<a> elements can preview the file without an Authorization header. Request the list again to get fresh links. The base of the link is API_BASE_URL if set, otherwise the request's own host.",
+          security: [{ bearerAuth: [] }],
+          responses: {
+            200: {
+              description: "Documents with preview links",
+              content: {
+                "application/json": {
+                  schema: {
+                    type: "object",
+                    properties: {
+                      status: { type: "string", example: "success" },
+                      files: {
+                        type: "array",
+                        items: { $ref: "#/components/schemas/EmployeeDocument" },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+            401: ERR401,
+          },
+        },
+      },
+      "/api/profile/employee-docs/{id}/file": {
+        get: {
+          tags: ["Profile"],
+          summary: "Open one employee document (signed link)",
+          description:
+            "Streams the file inline. Not protected by the Bearer header: access is granted by the `token` query parameter taken from the `url` returned by GET /api/profile/employee-docs. The token is valid for 15 minutes and only for this document id.",
+          parameters: [
+            { name: "id", in: "path", required: true, schema: { type: "integer" }, description: "employee_documents id" },
+            { name: "token", in: "query", required: true, schema: { type: "string" }, description: "Signed token from the document's url" },
+          ],
+          responses: {
+            200: {
+              description: "The file (content type depends on the file)",
+              content: { "application/octet-stream": { schema: { type: "string", format: "binary" } } },
+            },
+            401: { description: "Token missing, invalid or expired", content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } } },
+            403: { description: "Token was issued for a different document", content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } } },
+            404: { description: "Document not found", content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } } },
+          },
+        },
+      },
       "/api/profile/docs/id": profileDocsPath(
         "Upload ID (citizenship or NID) — front and/or back",
         ["idFront", "idBack"],
@@ -6113,6 +6876,229 @@ const options = {
         ["otherDocument_0", "otherDocument_1", "otherDocument_2", "otherDocument_3"],
         "JPG, JPEG, PNG, WEBP or PDF",
       ),
+
+      "/api/documents": {
+        get: {
+          tags: ["Documents"],
+          summary: "List the files and folders inside one folder",
+          description:
+            "Returns active items directly inside `parentId`, or the top level when it is omitted or empty. Pinned items come first. Any logged-in role can read.",
+          security: [{ bearerAuth: [] }],
+          parameters: [
+            {
+              name: "parentId",
+              in: "query",
+              required: false,
+              schema: { type: "integer", minimum: 1 },
+              description: "Folder id to list. Omit for the top level.",
+            },
+          ],
+          responses: {
+            200: {
+              description: "Items in the folder",
+              content: {
+                "application/json": {
+                  schema: { type: "array", items: { $ref: "#/components/schemas/Document" } },
+                },
+              },
+            },
+            400: {
+              description: "parentId is not a positive integer",
+              content: {
+                "application/json": {
+                  schema: { type: "object", properties: { message: { type: "string", example: "Invalid parentId" } } },
+                },
+              },
+            },
+            401: ERR401,
+          },
+        },
+        post: {
+          tags: ["Documents"],
+          summary: "Add a file or create a folder (admin)",
+          description:
+            "Multipart upload. **Send the `type` field before the `file` field**, otherwise the upload is rejected. For `type=file` a PDF (max 10 MB) is required. For `type=folder` any attached file is ignored. Set `parentId` to put the item inside a folder; leave it empty for the top level.",
+          security: [{ bearerAuth: [] }],
+          requestBody: {
+            required: true,
+            content: {
+              "multipart/form-data": {
+                schema: {
+                  type: "object",
+                  required: ["type", "title"],
+                  properties: {
+                    type: { type: "string", enum: ["file", "folder"] },
+                    title: { type: "string", example: "Code of Conduct" },
+                    category: { type: "string", example: "HR" },
+                    parentId: { type: "integer", description: "Containing folder id; empty = top level" },
+                    file: { type: "string", format: "binary", description: "PDF, required when type=file" },
+                  },
+                },
+              },
+            },
+          },
+          responses: {
+            200: {
+              description: "Created",
+              content: { "application/json": { schema: { $ref: "#/components/schemas/Created" } } },
+            },
+            400: {
+              description:
+                "type/title missing, invalid type, no file for type=file, non-PDF file, file too large, or `type` sent after `file`",
+              content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } },
+            },
+            401: ERR401,
+            403: ERR403,
+          },
+        },
+      },
+      "/api/documents/{id}": {
+        delete: {
+          tags: ["Documents"],
+          summary: "Delete a file or folder (admin)",
+          description:
+            "Deleting a folder also deletes everything inside it (cascade). The stored PDF of a deleted file is removed from disk; PDFs of files inside a deleted folder are not.",
+          security: [{ bearerAuth: [] }],
+          parameters: [{ name: "id", in: "path", required: true, schema: { type: "integer" }, description: "Document id" }],
+          responses: {
+            200: { description: "Deleted", content: { "application/json": { schema: { $ref: "#/components/schemas/SuccessResponse" } } } },
+            401: ERR401,
+            403: ERR403,
+            404: { description: "Document not found", content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } } },
+          },
+        },
+      },
+      "/api/documents/{id}/rename": {
+        patch: {
+          tags: ["Documents"],
+          summary: "Rename a file or folder (admin)",
+          description: "Changes the title. Must be 1-200 characters after trimming.",
+          security: [{ bearerAuth: [] }],
+          parameters: [{ name: "id", in: "path", required: true, schema: { type: "integer" }, description: "Document id" }],
+          requestBody: {
+            required: true,
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  required: ["name"],
+                  properties: { name: { type: "string", maxLength: 200, example: "Leave Policy 2027" } },
+                },
+              },
+            },
+          },
+          responses: {
+            200: { description: "Renamed", content: { "application/json": { schema: { $ref: "#/components/schemas/SuccessResponse" } } } },
+            400: { description: "name missing, empty or longer than 200 characters", content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } } },
+            401: ERR401,
+            403: ERR403,
+            404: {
+              description: "Document not found",
+              content: { "application/json": { schema: { type: "object", properties: { success: { type: "boolean", example: false } } } } },
+            },
+          },
+        },
+      },
+      "/api/documents/{id}/pin": {
+        put: {
+          tags: ["Documents"],
+          summary: "Pin or unpin a file or folder (admin)",
+          description: "Pinned items are listed first within their folder.",
+          security: [{ bearerAuth: [] }],
+          parameters: [{ name: "id", in: "path", required: true, schema: { type: "integer" }, description: "Document id" }],
+          requestBody: {
+            required: true,
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  required: ["pinned"],
+                  properties: { pinned: { type: "boolean", example: true } },
+                },
+              },
+            },
+          },
+          responses: {
+            200: { description: "Updated", content: { "application/json": { schema: { $ref: "#/components/schemas/SuccessResponse" } } } },
+            401: ERR401,
+            403: ERR403,
+            404: { description: "Document not found", content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } } },
+          },
+        },
+      },
+      "/api/documents/{id}/file": {
+        get: {
+          tags: ["Documents"],
+          summary: "Open a PDF inline",
+          description: "Streams the stored PDF. Only items with type=file can be opened. Any logged-in role can read.",
+          security: [{ bearerAuth: [] }],
+          parameters: [{ name: "id", in: "path", required: true, schema: { type: "integer" }, description: "Document id" }],
+          responses: {
+            200: { description: "The PDF file", content: { "application/pdf": { schema: { type: "string", format: "binary" } } } },
+            400: { description: "Invalid id, or the item is a folder", content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } } },
+            401: ERR401,
+            404: { description: "Document not found, or the file is missing on disk", content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } } },
+          },
+        },
+      },
+            "/api/documents/{id}/move": {
+        patch: {
+          tags: ["Documents"],
+          summary: "Move a file or folder",
+          description:
+            "Moves the document into the specified folder. Set `newParentId` to `null` to move it to the top level. Any authenticated user can use this endpoint.",
+          security: [{ bearerAuth: [] }],
+          parameters: [
+            {
+              name: "id",
+              in: "path",
+              required: true,
+              schema: { type: "integer" },
+              description: "Document id",
+            },
+          ],
+          requestBody: {
+            required: true,
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  required: ["newParentId"],
+                  properties: {
+                    newParentId: {
+                      type: "integer",
+                      nullable: true,
+                      description: "Destination folder id; null moves the item to the top level.",
+                      example: 5,
+                    },
+                  },
+                },
+                example: { newParentId: 5 },
+              },
+            },
+          },
+          responses: {
+            200: {
+              description: "Document moved",
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/Document" },
+                },
+              },
+            },
+            400: {
+              description:
+                "Invalid id, document not found, document is already in the requested folder, or destination is a file",
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/Error" },
+                },
+              },
+            },
+            401: ERR401,
+          },
+        },
+      },
 
       "/api/reports": {
         get: {
