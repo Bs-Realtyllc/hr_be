@@ -1,8 +1,8 @@
 {
-  "id": "58d2aec8-ee0a-414a-b0ff-a18df73e95cb",
-  "prevId": "44877136-0606-44a9-a788-ce39fc35aa90",
   "version": "5",
   "dialect": "mysql",
+  "id": "81fd42b7-543c-4763-a92e-b4124b9d48eb",
+  "prevId": "005aa922-c873-4fb5-9375-9e52e21573a3",
   "tables": {
     "access_log": {
       "name": "access_log",
@@ -116,159 +116,6 @@
       "uniqueConstraints": {},
       "checkConstraint": {}
     },
-    "calendar_events": {
-      "name": "calendar_events",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "int",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": true
-        },
-        "title": {
-          "name": "title",
-          "type": "varchar(255)",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "description": {
-          "name": "description",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "start_datetime": {
-          "name": "start_datetime",
-          "type": "datetime",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "end_datetime": {
-          "name": "end_datetime",
-          "type": "datetime",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "event_type": {
-          "name": "event_type",
-          "type": "enum('in-person','online')",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "location": {
-          "name": "location",
-          "type": "varchar(255)",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "meet_link": {
-          "name": "meet_link",
-          "type": "varchar(500)",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "attendees": {
-          "name": "attendees",
-          "type": "json",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "created_by": {
-          "name": "created_by",
-          "type": "int",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "updated_by": {
-          "name": "updated_by",
-          "type": "int",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false,
-          "default": "(now())"
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false,
-          "default": "(now())",
-          "onUpdate": true
-        }
-      },
-      "indexes": {
-        "idx_calendar_events_start": {
-          "name": "idx_calendar_events_start",
-          "columns": [
-            "start_datetime"
-          ],
-          "isUnique": false
-        },
-        "idx_calendar_events_created_by": {
-          "name": "idx_calendar_events_created_by",
-          "columns": [
-            "created_by"
-          ],
-          "isUnique": false
-        }
-      },
-      "foreignKeys": {
-        "calendar_events_created_by_employees_id_fk": {
-          "name": "calendar_events_created_by_employees_id_fk",
-          "tableFrom": "calendar_events",
-          "columnsFrom": [
-            "created_by"
-          ],
-          "tableTo": "employees",
-          "columnsTo": [
-            "id"
-          ],
-          "onUpdate": "no action",
-          "onDelete": "set null"
-        },
-        "calendar_events_updated_by_employees_id_fk": {
-          "name": "calendar_events_updated_by_employees_id_fk",
-          "tableFrom": "calendar_events",
-          "columnsFrom": [
-            "updated_by"
-          ],
-          "tableTo": "employees",
-          "columnsTo": [
-            "id"
-          ],
-          "onUpdate": "no action",
-          "onDelete": "set null"
-        }
-      },
-      "compositePrimaryKeys": {
-        "calendar_events_id": {
-          "name": "calendar_events_id",
-          "columns": [
-            "id"
-          ]
-        }
-      },
-      "uniqueConstraints": {},
-      "checkConstraint": {}
-    },
     "company_settings": {
       "name": "company_settings",
       "columns": {
@@ -328,8 +175,8 @@
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false,
-          "default": "(now())",
-          "onUpdate": true
+          "onUpdate": true,
+          "default": "(now())"
         },
         "updated_by": {
           "name": "updated_by",
@@ -419,8 +266,8 @@
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false,
-          "default": "(now())",
-          "onUpdate": true
+          "onUpdate": true,
+          "default": "(now())"
         },
         "created_by": {
           "name": "created_by",
@@ -457,41 +304,41 @@
         "culture_events_employee_id_employees_id_fk": {
           "name": "culture_events_employee_id_employees_id_fk",
           "tableFrom": "culture_events",
+          "tableTo": "employees",
           "columnsFrom": [
             "employee_id"
           ],
-          "tableTo": "employees",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "set null"
+          "onDelete": "set null",
+          "onUpdate": "no action"
         },
         "culture_events_created_by_employees_id_fk": {
           "name": "culture_events_created_by_employees_id_fk",
           "tableFrom": "culture_events",
+          "tableTo": "employees",
           "columnsFrom": [
             "created_by"
           ],
-          "tableTo": "employees",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "set null"
+          "onDelete": "set null",
+          "onUpdate": "no action"
         },
         "culture_events_updated_by_employees_id_fk": {
           "name": "culture_events_updated_by_employees_id_fk",
           "tableFrom": "culture_events",
+          "tableTo": "employees",
           "columnsFrom": [
             "updated_by"
           ],
-          "tableTo": "employees",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "set null"
+          "onDelete": "set null",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -613,15 +460,15 @@
         "designations_department_id_departments_id_fk": {
           "name": "designations_department_id_departments_id_fk",
           "tableFrom": "designations",
+          "tableTo": "departments",
           "columnsFrom": [
             "department_id"
           ],
-          "tableTo": "departments",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "set null"
+          "onDelete": "set null",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -732,8 +579,8 @@
           "primaryKey": false,
           "notNull": true,
           "autoincrement": false,
-          "default": "(now())",
-          "onUpdate": true
+          "onUpdate": true,
+          "default": "(now())"
         }
       },
       "indexes": {
@@ -749,28 +596,28 @@
         "documents_uploaded_by_employees_id_fk": {
           "name": "documents_uploaded_by_employees_id_fk",
           "tableFrom": "documents",
+          "tableTo": "employees",
           "columnsFrom": [
             "uploaded_by"
           ],
-          "tableTo": "employees",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "set null"
+          "onDelete": "set null",
+          "onUpdate": "no action"
         },
         "documents_parent_id_documents_id_fk": {
           "name": "documents_parent_id_documents_id_fk",
           "tableFrom": "documents",
+          "tableTo": "documents",
           "columnsFrom": [
             "parent_id"
           ],
-          "tableTo": "documents",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "cascade"
+          "onDelete": "cascade",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -873,8 +720,8 @@
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false,
-          "default": "(now())",
-          "onUpdate": true
+          "onUpdate": true,
+          "default": "(now())"
         },
         "created_by": {
           "name": "created_by",
@@ -896,41 +743,41 @@
         "email_settings_employee_id_employees_id_fk": {
           "name": "email_settings_employee_id_employees_id_fk",
           "tableFrom": "email_settings",
+          "tableTo": "employees",
           "columnsFrom": [
             "employee_id"
           ],
-          "tableTo": "employees",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "cascade"
+          "onDelete": "cascade",
+          "onUpdate": "no action"
         },
         "email_settings_created_by_employees_id_fk": {
           "name": "email_settings_created_by_employees_id_fk",
           "tableFrom": "email_settings",
+          "tableTo": "employees",
           "columnsFrom": [
             "created_by"
           ],
-          "tableTo": "employees",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "set null"
+          "onDelete": "set null",
+          "onUpdate": "no action"
         },
         "email_settings_updated_by_employees_id_fk": {
           "name": "email_settings_updated_by_employees_id_fk",
           "tableFrom": "email_settings",
+          "tableTo": "employees",
           "columnsFrom": [
             "updated_by"
           ],
-          "tableTo": "employees",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "set null"
+          "onDelete": "set null",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -1012,8 +859,8 @@
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false,
-          "default": "(now())",
-          "onUpdate": true
+          "onUpdate": true,
+          "default": "(now())"
         }
       },
       "indexes": {
@@ -1029,15 +876,15 @@
         "employee_clock_pauses_clock_id_employee_daily_clock_id_fk": {
           "name": "employee_clock_pauses_clock_id_employee_daily_clock_id_fk",
           "tableFrom": "employee_clock_pauses",
+          "tableTo": "employee_daily_clock",
           "columnsFrom": [
             "clock_id"
           ],
-          "tableTo": "employee_daily_clock",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "cascade"
+          "onDelete": "cascade",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -1141,28 +988,28 @@
         "employee_compensation_history_employee_id_employees_id_fk": {
           "name": "employee_compensation_history_employee_id_employees_id_fk",
           "tableFrom": "employee_compensation_history",
+          "tableTo": "employees",
           "columnsFrom": [
             "employee_id"
           ],
-          "tableTo": "employees",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "cascade"
+          "onDelete": "cascade",
+          "onUpdate": "no action"
         },
         "employee_compensation_history_changed_by_employees_id_fk": {
           "name": "employee_compensation_history_changed_by_employees_id_fk",
           "tableFrom": "employee_compensation_history",
+          "tableTo": "employees",
           "columnsFrom": [
             "changed_by"
           ],
-          "tableTo": "employees",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "set null"
+          "onDelete": "set null",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -1251,8 +1098,8 @@
           "notNull": false,
           "autoincrement": false,
           "generated": {
-            "type": "stored",
-            "as": "(case when `clock_out` is null then 1 else null end)"
+            "as": "(case when `clock_out` is null then 1 else null end)",
+            "type": "stored"
           }
         },
         "clock_out_estimated": {
@@ -1299,8 +1146,8 @@
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false,
-          "default": "(now())",
-          "onUpdate": true
+          "onUpdate": true,
+          "default": "(now())"
         }
       },
       "indexes": {
@@ -1316,15 +1163,15 @@
         "employee_daily_clock_employee_id_employees_id_fk": {
           "name": "employee_daily_clock_employee_id_employees_id_fk",
           "tableFrom": "employee_daily_clock",
+          "tableTo": "employees",
           "columnsFrom": [
             "employee_id"
           ],
-          "tableTo": "employees",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "cascade"
+          "onDelete": "cascade",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -1399,15 +1246,15 @@
         "employee_documents_emp_id_employees_id_fk": {
           "name": "employee_documents_emp_id_employees_id_fk",
           "tableFrom": "employee_documents",
+          "tableTo": "employees",
           "columnsFrom": [
             "emp_id"
           ],
-          "tableTo": "employees",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "cascade"
+          "onDelete": "cascade",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -1546,41 +1393,41 @@
         "employee_offboarding_emp_id_employees_id_fk": {
           "name": "employee_offboarding_emp_id_employees_id_fk",
           "tableFrom": "employee_offboarding",
+          "tableTo": "employees",
           "columnsFrom": [
             "emp_id"
           ],
-          "tableTo": "employees",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "cascade"
+          "onDelete": "cascade",
+          "onUpdate": "no action"
         },
         "employee_offboarding_created_by_employees_id_fk": {
           "name": "employee_offboarding_created_by_employees_id_fk",
           "tableFrom": "employee_offboarding",
+          "tableTo": "employees",
           "columnsFrom": [
             "created_by"
           ],
-          "tableTo": "employees",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "set null"
+          "onDelete": "set null",
+          "onUpdate": "no action"
         },
         "employee_offboarding_updated_by_employees_id_fk": {
           "name": "employee_offboarding_updated_by_employees_id_fk",
           "tableFrom": "employee_offboarding",
+          "tableTo": "employees",
           "columnsFrom": [
             "updated_by"
           ],
-          "tableTo": "employees",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "set null"
+          "onDelete": "set null",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -1698,28 +1545,28 @@
         "employee_offboarding_tasks_completed_by_employees_id_fk": {
           "name": "employee_offboarding_tasks_completed_by_employees_id_fk",
           "tableFrom": "employee_offboarding_tasks",
+          "tableTo": "employees",
           "columnsFrom": [
             "completed_by"
           ],
-          "tableTo": "employees",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "set null"
+          "onDelete": "set null",
+          "onUpdate": "no action"
         },
         "employee_offboarding_tasks_offboarding_id_fk": {
           "name": "employee_offboarding_tasks_offboarding_id_fk",
           "tableFrom": "employee_offboarding_tasks",
+          "tableTo": "employee_offboarding",
           "columnsFrom": [
             "offboarding_id"
           ],
-          "tableTo": "employee_offboarding",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "cascade"
+          "onDelete": "cascade",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -2278,20 +2125,6 @@
           "notNull": false,
           "autoincrement": false
         },
-        "two_factor_prompt_dismissed_at": {
-          "name": "two_factor_prompt_dismissed_at",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "welcome_seen_at": {
-          "name": "welcome_seen_at",
-          "type": "timestamp",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
         "employee_id": {
           "name": "employee_id",
           "type": "varchar(8)",
@@ -2440,41 +2273,41 @@
         "employees_designation_id_designations_id_fk": {
           "name": "employees_designation_id_designations_id_fk",
           "tableFrom": "employees",
+          "tableTo": "designations",
           "columnsFrom": [
             "designation_id"
           ],
-          "tableTo": "designations",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "set null"
+          "onDelete": "set null",
+          "onUpdate": "no action"
         },
         "employees_department_id_departments_id_fk": {
           "name": "employees_department_id_departments_id_fk",
           "tableFrom": "employees",
+          "tableTo": "departments",
           "columnsFrom": [
             "department_id"
           ],
-          "tableTo": "departments",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "set null"
+          "onDelete": "set null",
+          "onUpdate": "no action"
         },
         "employees_ibfk_1": {
           "name": "employees_ibfk_1",
           "tableFrom": "employees",
+          "tableTo": "employees",
           "columnsFrom": [
             "manager_id"
           ],
-          "tableTo": "employees",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "set null"
+          "onDelete": "set null",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -2597,41 +2430,41 @@
         "feedback_notes_from_employee_id_employees_id_fk": {
           "name": "feedback_notes_from_employee_id_employees_id_fk",
           "tableFrom": "feedback_notes",
+          "tableTo": "employees",
           "columnsFrom": [
             "from_employee_id"
           ],
-          "tableTo": "employees",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "cascade"
+          "onDelete": "cascade",
+          "onUpdate": "no action"
         },
         "feedback_notes_to_employee_id_employees_id_fk": {
           "name": "feedback_notes_to_employee_id_employees_id_fk",
           "tableFrom": "feedback_notes",
+          "tableTo": "employees",
           "columnsFrom": [
             "to_employee_id"
           ],
-          "tableTo": "employees",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "cascade"
+          "onDelete": "cascade",
+          "onUpdate": "no action"
         },
         "feedback_notes_project_id_projects_id_fk": {
           "name": "feedback_notes_project_id_projects_id_fk",
           "tableFrom": "feedback_notes",
+          "tableTo": "projects",
           "columnsFrom": [
             "project_id"
           ],
-          "tableTo": "projects",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "set null"
+          "onDelete": "set null",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -2675,8 +2508,8 @@
           "primaryKey": false,
           "notNull": true,
           "autoincrement": false,
-          "default": "(now())",
-          "onUpdate": true
+          "onUpdate": true,
+          "default": "(now())"
         },
         "updated_by": {
           "name": "updated_by",
@@ -2691,15 +2524,15 @@
         "forms_layout_updated_by_employees_id_fk": {
           "name": "forms_layout_updated_by_employees_id_fk",
           "tableFrom": "forms_layout",
+          "tableTo": "employees",
           "columnsFrom": [
             "updated_by"
           ],
-          "tableTo": "employees",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "set null"
+          "onDelete": "set null",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -2841,8 +2674,8 @@
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false,
-          "default": "(now())",
-          "onUpdate": true
+          "onUpdate": true,
+          "default": "(now())"
         }
       },
       "indexes": {
@@ -2865,41 +2698,41 @@
         "goals_employee_id_employees_id_fk": {
           "name": "goals_employee_id_employees_id_fk",
           "tableFrom": "goals",
+          "tableTo": "employees",
           "columnsFrom": [
             "employee_id"
           ],
-          "tableTo": "employees",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "cascade"
+          "onDelete": "cascade",
+          "onUpdate": "no action"
         },
         "goals_created_by_employees_id_fk": {
           "name": "goals_created_by_employees_id_fk",
           "tableFrom": "goals",
+          "tableTo": "employees",
           "columnsFrom": [
             "created_by"
           ],
-          "tableTo": "employees",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "set null"
+          "onDelete": "set null",
+          "onUpdate": "no action"
         },
         "goals_updated_by_employees_id_fk": {
           "name": "goals_updated_by_employees_id_fk",
           "tableFrom": "goals",
+          "tableTo": "employees",
           "columnsFrom": [
             "updated_by"
           ],
-          "tableTo": "employees",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "set null"
+          "onDelete": "set null",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -2971,8 +2804,8 @@
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false,
-          "default": "(now())",
-          "onUpdate": true
+          "onUpdate": true,
+          "default": "(now())"
         }
       },
       "indexes": {},
@@ -3040,8 +2873,8 @@
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false,
-          "default": "(now())",
-          "onUpdate": true
+          "onUpdate": true,
+          "default": "(now())"
         },
         "created_by": {
           "name": "created_by",
@@ -3063,28 +2896,28 @@
         "holidays_created_by_employees_id_fk": {
           "name": "holidays_created_by_employees_id_fk",
           "tableFrom": "holidays",
+          "tableTo": "employees",
           "columnsFrom": [
             "created_by"
           ],
-          "tableTo": "employees",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "set null"
+          "onDelete": "set null",
+          "onUpdate": "no action"
         },
         "holidays_updated_by_employees_id_fk": {
           "name": "holidays_updated_by_employees_id_fk",
           "tableFrom": "holidays",
+          "tableTo": "employees",
           "columnsFrom": [
             "updated_by"
           ],
-          "tableTo": "employees",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "set null"
+          "onDelete": "set null",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -3220,28 +3053,28 @@
         "inbox_channel_members_channel_id_inbox_channels_id_fk": {
           "name": "inbox_channel_members_channel_id_inbox_channels_id_fk",
           "tableFrom": "inbox_channel_members",
+          "tableTo": "inbox_channels",
           "columnsFrom": [
             "channel_id"
           ],
-          "tableTo": "inbox_channels",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "cascade"
+          "onDelete": "cascade",
+          "onUpdate": "no action"
         },
         "inbox_channel_members_employee_id_employees_id_fk": {
           "name": "inbox_channel_members_employee_id_employees_id_fk",
           "tableFrom": "inbox_channel_members",
+          "tableTo": "employees",
           "columnsFrom": [
             "employee_id"
           ],
-          "tableTo": "employees",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "cascade"
+          "onDelete": "cascade",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -3477,28 +3310,28 @@
         "inbox_dm_messages_from_employee_id_employees_id_fk": {
           "name": "inbox_dm_messages_from_employee_id_employees_id_fk",
           "tableFrom": "inbox_dm_messages",
+          "tableTo": "employees",
           "columnsFrom": [
             "from_employee_id"
           ],
-          "tableTo": "employees",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "cascade"
+          "onDelete": "cascade",
+          "onUpdate": "no action"
         },
         "inbox_dm_messages_to_employee_id_employees_id_fk": {
           "name": "inbox_dm_messages_to_employee_id_employees_id_fk",
           "tableFrom": "inbox_dm_messages",
+          "tableTo": "employees",
           "columnsFrom": [
             "to_employee_id"
           ],
-          "tableTo": "employees",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "cascade"
+          "onDelete": "cascade",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -3565,28 +3398,28 @@
         "inbox_message_reactions_message_id_inbox_messages_id_fk": {
           "name": "inbox_message_reactions_message_id_inbox_messages_id_fk",
           "tableFrom": "inbox_message_reactions",
+          "tableTo": "inbox_messages",
           "columnsFrom": [
             "message_id"
           ],
-          "tableTo": "inbox_messages",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "cascade"
+          "onDelete": "cascade",
+          "onUpdate": "no action"
         },
         "inbox_message_reactions_employee_id_employees_id_fk": {
           "name": "inbox_message_reactions_employee_id_employees_id_fk",
           "tableFrom": "inbox_message_reactions",
+          "tableTo": "employees",
           "columnsFrom": [
             "employee_id"
           ],
-          "tableTo": "employees",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "cascade"
+          "onDelete": "cascade",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -3728,41 +3561,41 @@
         "inbox_messages_channel_id_inbox_channels_id_fk": {
           "name": "inbox_messages_channel_id_inbox_channels_id_fk",
           "tableFrom": "inbox_messages",
+          "tableTo": "inbox_channels",
           "columnsFrom": [
             "channel_id"
           ],
-          "tableTo": "inbox_channels",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "cascade"
+          "onDelete": "cascade",
+          "onUpdate": "no action"
         },
         "inbox_messages_employee_id_employees_id_fk": {
           "name": "inbox_messages_employee_id_employees_id_fk",
           "tableFrom": "inbox_messages",
+          "tableTo": "employees",
           "columnsFrom": [
             "employee_id"
           ],
-          "tableTo": "employees",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "cascade"
+          "onDelete": "cascade",
+          "onUpdate": "no action"
         },
         "inbox_messages_ibfk_3": {
           "name": "inbox_messages_ibfk_3",
           "tableFrom": "inbox_messages",
+          "tableTo": "inbox_messages",
           "columnsFrom": [
             "reply_to_id"
           ],
-          "tableTo": "inbox_messages",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "set null"
+          "onDelete": "set null",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -3829,28 +3662,28 @@
         "inbox_notification_prefs_channel_id_inbox_channels_id_fk": {
           "name": "inbox_notification_prefs_channel_id_inbox_channels_id_fk",
           "tableFrom": "inbox_notification_prefs",
+          "tableTo": "inbox_channels",
           "columnsFrom": [
             "channel_id"
           ],
-          "tableTo": "inbox_channels",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "cascade"
+          "onDelete": "cascade",
+          "onUpdate": "no action"
         },
         "inbox_notification_prefs_employee_id_employees_id_fk": {
           "name": "inbox_notification_prefs_employee_id_employees_id_fk",
           "tableFrom": "inbox_notification_prefs",
+          "tableTo": "employees",
           "columnsFrom": [
             "employee_id"
           ],
-          "tableTo": "employees",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "cascade"
+          "onDelete": "cascade",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -3904,15 +3737,15 @@
         "inbox_presence_employee_id_employees_id_fk": {
           "name": "inbox_presence_employee_id_employees_id_fk",
           "tableFrom": "inbox_presence",
+          "tableTo": "employees",
           "columnsFrom": [
             "employee_id"
           ],
-          "tableTo": "employees",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "cascade"
+          "onDelete": "cascade",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -4041,28 +3874,28 @@
         "inbox_voice_presence_channel_id_inbox_channels_id_fk": {
           "name": "inbox_voice_presence_channel_id_inbox_channels_id_fk",
           "tableFrom": "inbox_voice_presence",
+          "tableTo": "inbox_channels",
           "columnsFrom": [
             "channel_id"
           ],
-          "tableTo": "inbox_channels",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "cascade"
+          "onDelete": "cascade",
+          "onUpdate": "no action"
         },
         "inbox_voice_presence_employee_id_employees_id_fk": {
           "name": "inbox_voice_presence_employee_id_employees_id_fk",
           "tableFrom": "inbox_voice_presence",
+          "tableTo": "employees",
           "columnsFrom": [
             "employee_id"
           ],
-          "tableTo": "employees",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "cascade"
+          "onDelete": "cascade",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -4082,6 +3915,753 @@
           ]
         }
       },
+      "checkConstraint": {}
+    },
+    "issue_activity": {
+      "name": "issue_activity",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "int",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": true
+        },
+        "issue_id": {
+          "name": "issue_id",
+          "type": "int",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "actor_id": {
+          "name": "actor_id",
+          "type": "int",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "verb": {
+          "name": "verb",
+          "type": "varchar(20)",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "field": {
+          "name": "field",
+          "type": "varchar(50)",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "old_value": {
+          "name": "old_value",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "new_value": {
+          "name": "new_value",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false,
+          "default": "(now())"
+        }
+      },
+      "indexes": {
+        "idx_issue_activity_issue_id": {
+          "name": "idx_issue_activity_issue_id",
+          "columns": [
+            "issue_id"
+          ],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {
+        "issue_activity_issue_id_issues_id_fk": {
+          "name": "issue_activity_issue_id_issues_id_fk",
+          "tableFrom": "issue_activity",
+          "tableTo": "issues",
+          "columnsFrom": [
+            "issue_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "issue_activity_actor_id_employees_id_fk": {
+          "name": "issue_activity_actor_id_employees_id_fk",
+          "tableFrom": "issue_activity",
+          "tableTo": "employees",
+          "columnsFrom": [
+            "actor_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "issue_activity_id": {
+          "name": "issue_activity_id",
+          "columns": [
+            "id"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "checkConstraint": {}
+    },
+    "issue_comments": {
+      "name": "issue_comments",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "int",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": true
+        },
+        "issue_id": {
+          "name": "issue_id",
+          "type": "int",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "body": {
+          "name": "body",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "created_by": {
+          "name": "created_by",
+          "type": "int",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false,
+          "default": "(now())"
+        }
+      },
+      "indexes": {
+        "idx_issue_comments_issue_id": {
+          "name": "idx_issue_comments_issue_id",
+          "columns": [
+            "issue_id"
+          ],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {
+        "issue_comments_issue_id_issues_id_fk": {
+          "name": "issue_comments_issue_id_issues_id_fk",
+          "tableFrom": "issue_comments",
+          "tableTo": "issues",
+          "columnsFrom": [
+            "issue_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "issue_comments_created_by_employees_id_fk": {
+          "name": "issue_comments_created_by_employees_id_fk",
+          "tableFrom": "issue_comments",
+          "tableTo": "employees",
+          "columnsFrom": [
+            "created_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "issue_comments_id": {
+          "name": "issue_comments_id",
+          "columns": [
+            "id"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "checkConstraint": {}
+    },
+    "issue_label_links": {
+      "name": "issue_label_links",
+      "columns": {
+        "issue_id": {
+          "name": "issue_id",
+          "type": "int",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "label_id": {
+          "name": "label_id",
+          "type": "int",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "idx_issue_label_links_label_id": {
+          "name": "idx_issue_label_links_label_id",
+          "columns": [
+            "label_id"
+          ],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {
+        "issue_label_links_issue_id_issues_id_fk": {
+          "name": "issue_label_links_issue_id_issues_id_fk",
+          "tableFrom": "issue_label_links",
+          "tableTo": "issues",
+          "columnsFrom": [
+            "issue_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "issue_label_links_label_id_issue_labels_id_fk": {
+          "name": "issue_label_links_label_id_issue_labels_id_fk",
+          "tableFrom": "issue_label_links",
+          "tableTo": "issue_labels",
+          "columnsFrom": [
+            "label_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "issue_label_links_pk": {
+          "name": "issue_label_links_pk",
+          "columns": [
+            "issue_id",
+            "label_id"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "checkConstraint": {}
+    },
+    "issue_labels": {
+      "name": "issue_labels",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "int",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": true
+        },
+        "project_id": {
+          "name": "project_id",
+          "type": "int",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "name": {
+          "name": "name",
+          "type": "varchar(50)",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "color": {
+          "name": "color",
+          "type": "varchar(20)",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'#6b7280'"
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false,
+          "default": "(now())"
+        },
+        "company_id": {
+          "name": "company_id",
+          "type": "int",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 1
+        }
+      },
+      "indexes": {
+        "idx_issue_labels_project_id": {
+          "name": "idx_issue_labels_project_id",
+          "columns": [
+            "project_id"
+          ],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {
+        "issue_labels_project_id_projects_id_fk": {
+          "name": "issue_labels_project_id_projects_id_fk",
+          "tableFrom": "issue_labels",
+          "tableTo": "projects",
+          "columnsFrom": [
+            "project_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "issue_labels_id": {
+          "name": "issue_labels_id",
+          "columns": [
+            "id"
+          ]
+        }
+      },
+      "uniqueConstraints": {
+        "unique_project_label_name": {
+          "name": "unique_project_label_name",
+          "columns": [
+            "project_id",
+            "name"
+          ]
+        }
+      },
+      "checkConstraint": {}
+    },
+    "issue_links": {
+      "name": "issue_links",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "int",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": true
+        },
+        "issue_id": {
+          "name": "issue_id",
+          "type": "int",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "linked_issue_id": {
+          "name": "linked_issue_id",
+          "type": "int",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "link_type": {
+          "name": "link_type",
+          "type": "enum('blocks','relates_to','duplicates')",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "created_by": {
+          "name": "created_by",
+          "type": "int",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false,
+          "default": "(now())"
+        },
+        "company_id": {
+          "name": "company_id",
+          "type": "int",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 1
+        }
+      },
+      "indexes": {
+        "idx_issue_links_issue_id": {
+          "name": "idx_issue_links_issue_id",
+          "columns": [
+            "issue_id"
+          ],
+          "isUnique": false
+        },
+        "idx_issue_links_linked_issue_id": {
+          "name": "idx_issue_links_linked_issue_id",
+          "columns": [
+            "linked_issue_id"
+          ],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {
+        "issue_links_issue_id_issues_id_fk": {
+          "name": "issue_links_issue_id_issues_id_fk",
+          "tableFrom": "issue_links",
+          "tableTo": "issues",
+          "columnsFrom": [
+            "issue_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "issue_links_linked_issue_id_issues_id_fk": {
+          "name": "issue_links_linked_issue_id_issues_id_fk",
+          "tableFrom": "issue_links",
+          "tableTo": "issues",
+          "columnsFrom": [
+            "linked_issue_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "issue_links_created_by_employees_id_fk": {
+          "name": "issue_links_created_by_employees_id_fk",
+          "tableFrom": "issue_links",
+          "tableTo": "employees",
+          "columnsFrom": [
+            "created_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "issue_links_id": {
+          "name": "issue_links_id",
+          "columns": [
+            "id"
+          ]
+        }
+      },
+      "uniqueConstraints": {
+        "unique_issue_link": {
+          "name": "unique_issue_link",
+          "columns": [
+            "issue_id",
+            "linked_issue_id",
+            "link_type"
+          ]
+        }
+      },
+      "checkConstraint": {}
+    },
+    "issues": {
+      "name": "issues",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "int",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": true
+        },
+        "project_id": {
+          "name": "project_id",
+          "type": "int",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "title": {
+          "name": "title",
+          "type": "varchar(200)",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "description": {
+          "name": "description",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "status": {
+          "name": "status",
+          "type": "enum('backlog','todo','in_progress','done','cancelled')",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'backlog'"
+        },
+        "priority": {
+          "name": "priority",
+          "type": "enum('urgent','high','medium','low','none')",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'none'"
+        },
+        "assignee_id": {
+          "name": "assignee_id",
+          "type": "int",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "milestone_id": {
+          "name": "milestone_id",
+          "type": "int",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "due_date": {
+          "name": "due_date",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "sort_order": {
+          "name": "sort_order",
+          "type": "int",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
+        },
+        "created_by": {
+          "name": "created_by",
+          "type": "int",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "updated_by": {
+          "name": "updated_by",
+          "type": "int",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false,
+          "default": "(now())"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false,
+          "onUpdate": true,
+          "default": "(now())"
+        },
+        "company_id": {
+          "name": "company_id",
+          "type": "int",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 1
+        },
+        "type": {
+          "name": "type",
+          "type": "enum('epic','story','task','bug','subtask')",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'task'"
+        },
+        "parent_issue_id": {
+          "name": "parent_issue_id",
+          "type": "int",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "idx_issues_project_id": {
+          "name": "idx_issues_project_id",
+          "columns": [
+            "project_id"
+          ],
+          "isUnique": false
+        },
+        "idx_issues_status": {
+          "name": "idx_issues_status",
+          "columns": [
+            "status"
+          ],
+          "isUnique": false
+        },
+        "idx_issues_assignee_id": {
+          "name": "idx_issues_assignee_id",
+          "columns": [
+            "assignee_id"
+          ],
+          "isUnique": false
+        },
+        "idx_issues_company_id": {
+          "name": "idx_issues_company_id",
+          "columns": [
+            "company_id"
+          ],
+          "isUnique": false
+        },
+        "idx_issues_parent_issue_id": {
+          "name": "idx_issues_parent_issue_id",
+          "columns": [
+            "parent_issue_id"
+          ],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {
+        "issues_project_id_projects_id_fk": {
+          "name": "issues_project_id_projects_id_fk",
+          "tableFrom": "issues",
+          "tableTo": "projects",
+          "columnsFrom": [
+            "project_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "issues_assignee_id_employees_id_fk": {
+          "name": "issues_assignee_id_employees_id_fk",
+          "tableFrom": "issues",
+          "tableTo": "employees",
+          "columnsFrom": [
+            "assignee_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "issues_milestone_id_milestones_id_fk": {
+          "name": "issues_milestone_id_milestones_id_fk",
+          "tableFrom": "issues",
+          "tableTo": "milestones",
+          "columnsFrom": [
+            "milestone_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "issues_created_by_employees_id_fk": {
+          "name": "issues_created_by_employees_id_fk",
+          "tableFrom": "issues",
+          "tableTo": "employees",
+          "columnsFrom": [
+            "created_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "issues_updated_by_employees_id_fk": {
+          "name": "issues_updated_by_employees_id_fk",
+          "tableFrom": "issues",
+          "tableTo": "employees",
+          "columnsFrom": [
+            "updated_by"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        },
+        "issues_parent_issue_id_issues_id_fk": {
+          "name": "issues_parent_issue_id_issues_id_fk",
+          "tableFrom": "issues",
+          "tableTo": "issues",
+          "columnsFrom": [
+            "parent_issue_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "set null",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "issues_id": {
+          "name": "issues_id",
+          "columns": [
+            "id"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
       "checkConstraint": {}
     },
     "leave_balances": {
@@ -4137,15 +4717,15 @@
         "leave_balances_employee_id_employees_id_fk": {
           "name": "leave_balances_employee_id_employees_id_fk",
           "tableFrom": "leave_balances",
+          "tableTo": "employees",
           "columnsFrom": [
             "employee_id"
           ],
-          "tableTo": "employees",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "cascade"
+          "onDelete": "cascade",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -4249,8 +4829,8 @@
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false,
-          "default": "(now())",
-          "onUpdate": true
+          "onUpdate": true,
+          "default": "(now())"
         },
         "created_by": {
           "name": "created_by",
@@ -4304,54 +4884,54 @@
         "leave_requests_employee_id_employees_id_fk": {
           "name": "leave_requests_employee_id_employees_id_fk",
           "tableFrom": "leave_requests",
+          "tableTo": "employees",
           "columnsFrom": [
             "employee_id"
           ],
-          "tableTo": "employees",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "cascade"
+          "onDelete": "cascade",
+          "onUpdate": "no action"
         },
         "leave_requests_reviewed_by_employees_id_fk": {
           "name": "leave_requests_reviewed_by_employees_id_fk",
           "tableFrom": "leave_requests",
+          "tableTo": "employees",
           "columnsFrom": [
             "reviewed_by"
           ],
-          "tableTo": "employees",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "set null"
+          "onDelete": "set null",
+          "onUpdate": "no action"
         },
         "leave_requests_created_by_employees_id_fk": {
           "name": "leave_requests_created_by_employees_id_fk",
           "tableFrom": "leave_requests",
+          "tableTo": "employees",
           "columnsFrom": [
             "created_by"
           ],
-          "tableTo": "employees",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "set null"
+          "onDelete": "set null",
+          "onUpdate": "no action"
         },
         "leave_requests_updated_by_employees_id_fk": {
           "name": "leave_requests_updated_by_employees_id_fk",
           "tableFrom": "leave_requests",
+          "tableTo": "employees",
           "columnsFrom": [
             "updated_by"
           ],
-          "tableTo": "employees",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "set null"
+          "onDelete": "set null",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -4440,15 +5020,15 @@
         "login_history_employee_id_employees_id_fk": {
           "name": "login_history_employee_id_employees_id_fk",
           "tableFrom": "login_history",
+          "tableTo": "employees",
           "columnsFrom": [
             "employee_id"
           ],
-          "tableTo": "employees",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "set null"
+          "onDelete": "set null",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -4557,8 +5137,8 @@
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false,
-          "default": "(now())",
-          "onUpdate": true
+          "onUpdate": true,
+          "default": "(now())"
         }
       },
       "indexes": {
@@ -4574,28 +5154,28 @@
         "meetings_created_by_employees_id_fk": {
           "name": "meetings_created_by_employees_id_fk",
           "tableFrom": "meetings",
+          "tableTo": "employees",
           "columnsFrom": [
             "created_by"
           ],
-          "tableTo": "employees",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "set null"
+          "onDelete": "set null",
+          "onUpdate": "no action"
         },
         "meetings_updated_by_employees_id_fk": {
           "name": "meetings_updated_by_employees_id_fk",
           "tableFrom": "meetings",
+          "tableTo": "employees",
           "columnsFrom": [
             "updated_by"
           ],
-          "tableTo": "employees",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "set null"
+          "onDelete": "set null",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -4662,6 +5242,14 @@
           "notNull": false,
           "autoincrement": false,
           "default": "(now())"
+        },
+        "company_id": {
+          "name": "company_id",
+          "type": "int",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 1
         }
       },
       "indexes": {
@@ -4684,15 +5272,15 @@
         "milestones_project_id_projects_id_fk": {
           "name": "milestones_project_id_projects_id_fk",
           "tableFrom": "milestones",
+          "tableTo": "projects",
           "columnsFrom": [
             "project_id"
           ],
-          "tableTo": "projects",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "cascade"
+          "onDelete": "cascade",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -4794,15 +5382,15 @@
         "monthly_reports_employee_id_employees_id_fk": {
           "name": "monthly_reports_employee_id_employees_id_fk",
           "tableFrom": "monthly_reports",
+          "tableTo": "employees",
           "columnsFrom": [
             "employee_id"
           ],
-          "tableTo": "employees",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "cascade"
+          "onDelete": "cascade",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -4891,15 +5479,15 @@
         "notification_preferences_employee_id_employees_id_fk": {
           "name": "notification_preferences_employee_id_employees_id_fk",
           "tableFrom": "notification_preferences",
+          "tableTo": "employees",
           "columnsFrom": [
             "employee_id"
           ],
-          "tableTo": "employees",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "cascade"
+          "onDelete": "cascade",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -5103,15 +5691,15 @@
         "otp_codes_employee_id_employees_id_fk": {
           "name": "otp_codes_employee_id_employees_id_fk",
           "tableFrom": "otp_codes",
+          "tableTo": "employees",
           "columnsFrom": [
             "employee_id"
           ],
-          "tableTo": "employees",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "cascade"
+          "onDelete": "cascade",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -5178,28 +5766,28 @@
         "ot_req_sessions_request_fk": {
           "name": "ot_req_sessions_request_fk",
           "tableFrom": "overtime_request_sessions",
+          "tableTo": "overtime_requests",
           "columnsFrom": [
             "overtime_request_id"
           ],
-          "tableTo": "overtime_requests",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "cascade"
+          "onDelete": "cascade",
+          "onUpdate": "no action"
         },
         "ot_req_sessions_clock_fk": {
           "name": "ot_req_sessions_clock_fk",
           "tableFrom": "overtime_request_sessions",
+          "tableTo": "employee_daily_clock",
           "columnsFrom": [
             "clock_id"
           ],
-          "tableTo": "employee_daily_clock",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "no action"
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -5359,8 +5947,8 @@
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false,
-          "default": "(now())",
-          "onUpdate": true
+          "onUpdate": true,
+          "default": "(now())"
         },
         "created_by": {
           "name": "created_by",
@@ -5419,80 +6007,80 @@
         "overtime_requests_employee_id_employees_id_fk": {
           "name": "overtime_requests_employee_id_employees_id_fk",
           "tableFrom": "overtime_requests",
+          "tableTo": "employees",
           "columnsFrom": [
             "employee_id"
           ],
-          "tableTo": "employees",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "cascade"
+          "onDelete": "cascade",
+          "onUpdate": "no action"
         },
         "overtime_requests_project_id_projects_id_fk": {
           "name": "overtime_requests_project_id_projects_id_fk",
           "tableFrom": "overtime_requests",
+          "tableTo": "projects",
           "columnsFrom": [
             "project_id"
           ],
-          "tableTo": "projects",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "set null"
+          "onDelete": "set null",
+          "onUpdate": "no action"
         },
         "overtime_requests_reviewed_by_employees_id_fk": {
           "name": "overtime_requests_reviewed_by_employees_id_fk",
           "tableFrom": "overtime_requests",
+          "tableTo": "employees",
           "columnsFrom": [
             "reviewed_by"
           ],
-          "tableTo": "employees",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "set null"
+          "onDelete": "set null",
+          "onUpdate": "no action"
         },
         "overtime_requests_reconciled_by_employees_id_fk": {
           "name": "overtime_requests_reconciled_by_employees_id_fk",
           "tableFrom": "overtime_requests",
+          "tableTo": "employees",
           "columnsFrom": [
             "reconciled_by"
           ],
-          "tableTo": "employees",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "set null"
+          "onDelete": "set null",
+          "onUpdate": "no action"
         },
         "overtime_requests_created_by_employees_id_fk": {
           "name": "overtime_requests_created_by_employees_id_fk",
           "tableFrom": "overtime_requests",
+          "tableTo": "employees",
           "columnsFrom": [
             "created_by"
           ],
-          "tableTo": "employees",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "set null"
+          "onDelete": "set null",
+          "onUpdate": "no action"
         },
         "overtime_requests_updated_by_employees_id_fk": {
           "name": "overtime_requests_updated_by_employees_id_fk",
           "tableFrom": "overtime_requests",
+          "tableTo": "employees",
           "columnsFrom": [
             "updated_by"
           ],
-          "tableTo": "employees",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "set null"
+          "onDelete": "set null",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -5558,8 +6146,8 @@
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false,
-          "default": "(now())",
-          "onUpdate": true
+          "onUpdate": true,
+          "default": "(now())"
         },
         "created_by": {
           "name": "created_by",
@@ -5589,41 +6177,41 @@
         "password_reset_tokens_employee_id_employees_id_fk": {
           "name": "password_reset_tokens_employee_id_employees_id_fk",
           "tableFrom": "password_reset_tokens",
+          "tableTo": "employees",
           "columnsFrom": [
             "employee_id"
           ],
-          "tableTo": "employees",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "cascade"
+          "onDelete": "cascade",
+          "onUpdate": "no action"
         },
         "password_reset_tokens_created_by_employees_id_fk": {
           "name": "password_reset_tokens_created_by_employees_id_fk",
           "tableFrom": "password_reset_tokens",
+          "tableTo": "employees",
           "columnsFrom": [
             "created_by"
           ],
-          "tableTo": "employees",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "set null"
+          "onDelete": "set null",
+          "onUpdate": "no action"
         },
         "password_reset_tokens_updated_by_employees_id_fk": {
           "name": "password_reset_tokens_updated_by_employees_id_fk",
           "tableFrom": "password_reset_tokens",
+          "tableTo": "employees",
           "columnsFrom": [
             "updated_by"
           ],
-          "tableTo": "employees",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "set null"
+          "onDelete": "set null",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -5739,15 +6327,15 @@
         "payroll_adjustments_employee_id_employees_id_fk": {
           "name": "payroll_adjustments_employee_id_employees_id_fk",
           "tableFrom": "payroll_adjustments",
+          "tableTo": "employees",
           "columnsFrom": [
             "employee_id"
           ],
-          "tableTo": "employees",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "cascade"
+          "onDelete": "cascade",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -5870,8 +6458,8 @@
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false,
-          "default": "(now())",
-          "onUpdate": true
+          "onUpdate": true,
+          "default": "(now())"
         },
         "updated_by": {
           "name": "updated_by",
@@ -5902,41 +6490,41 @@
         "performance_reviews_employee_id_employees_id_fk": {
           "name": "performance_reviews_employee_id_employees_id_fk",
           "tableFrom": "performance_reviews",
+          "tableTo": "employees",
           "columnsFrom": [
             "employee_id"
           ],
-          "tableTo": "employees",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "cascade"
+          "onDelete": "cascade",
+          "onUpdate": "no action"
         },
         "performance_reviews_reviewer_id_employees_id_fk": {
           "name": "performance_reviews_reviewer_id_employees_id_fk",
           "tableFrom": "performance_reviews",
+          "tableTo": "employees",
           "columnsFrom": [
             "reviewer_id"
           ],
-          "tableTo": "employees",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "set null"
+          "onDelete": "set null",
+          "onUpdate": "no action"
         },
         "performance_reviews_updated_by_employees_id_fk": {
           "name": "performance_reviews_updated_by_employees_id_fk",
           "tableFrom": "performance_reviews",
+          "tableTo": "employees",
           "columnsFrom": [
             "updated_by"
           ],
-          "tableTo": "employees",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "set null"
+          "onDelete": "set null",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -5997,6 +6585,14 @@
           "notNull": false,
           "autoincrement": false,
           "default": "(now())"
+        },
+        "company_id": {
+          "name": "company_id",
+          "type": "int",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 1
         }
       },
       "indexes": {
@@ -6012,28 +6608,28 @@
         "project_assignments_project_id_projects_id_fk": {
           "name": "project_assignments_project_id_projects_id_fk",
           "tableFrom": "project_assignments",
+          "tableTo": "projects",
           "columnsFrom": [
             "project_id"
           ],
-          "tableTo": "projects",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "cascade"
+          "onDelete": "cascade",
+          "onUpdate": "no action"
         },
         "project_assignments_employee_id_employees_id_fk": {
           "name": "project_assignments_employee_id_employees_id_fk",
           "tableFrom": "project_assignments",
+          "tableTo": "employees",
           "columnsFrom": [
             "employee_id"
           ],
-          "tableTo": "employees",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "cascade"
+          "onDelete": "cascade",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -6086,6 +6682,14 @@
           "notNull": false,
           "autoincrement": false,
           "default": "(now())"
+        },
+        "company_id": {
+          "name": "company_id",
+          "type": "int",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 1
         }
       },
       "indexes": {},
@@ -6093,15 +6697,15 @@
         "project_services_project_id_projects_id_fk": {
           "name": "project_services_project_id_projects_id_fk",
           "tableFrom": "project_services",
+          "tableTo": "projects",
           "columnsFrom": [
             "project_id"
           ],
-          "tableTo": "projects",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "cascade"
+          "onDelete": "cascade",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -6205,8 +6809,8 @@
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false,
-          "default": "(now())",
-          "onUpdate": true
+          "onUpdate": true,
+          "default": "(now())"
         }
       },
       "indexes": {
@@ -6236,41 +6840,41 @@
         "project_todos_project_id_projects_id_fk": {
           "name": "project_todos_project_id_projects_id_fk",
           "tableFrom": "project_todos",
+          "tableTo": "projects",
           "columnsFrom": [
             "project_id"
           ],
-          "tableTo": "projects",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "cascade"
+          "onDelete": "cascade",
+          "onUpdate": "no action"
         },
         "project_todos_created_by_employees_id_fk": {
           "name": "project_todos_created_by_employees_id_fk",
           "tableFrom": "project_todos",
+          "tableTo": "employees",
           "columnsFrom": [
             "created_by"
           ],
-          "tableTo": "employees",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "set null"
+          "onDelete": "set null",
+          "onUpdate": "no action"
         },
         "project_todos_updated_by_employees_id_fk": {
           "name": "project_todos_updated_by_employees_id_fk",
           "tableFrom": "project_todos",
+          "tableTo": "employees",
           "columnsFrom": [
             "updated_by"
           ],
-          "tableTo": "employees",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "set null"
+          "onDelete": "set null",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -6351,6 +6955,13 @@
           "notNull": false,
           "autoincrement": false
         },
+        "plane_project_id": {
+          "name": "plane_project_id",
+          "type": "varchar(36)",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
         "start_date": {
           "name": "start_date",
           "type": "date",
@@ -6379,8 +6990,8 @@
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false,
-          "default": "(now())",
-          "onUpdate": true
+          "onUpdate": true,
+          "default": "(now())"
         },
         "created_by": {
           "name": "created_by",
@@ -6395,6 +7006,14 @@
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false
+        },
+        "company_id": {
+          "name": "company_id",
+          "type": "int",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 1
         }
       },
       "indexes": {
@@ -6404,34 +7023,41 @@
             "status"
           ],
           "isUnique": false
+        },
+        "idx_projects_company_id": {
+          "name": "idx_projects_company_id",
+          "columns": [
+            "company_id"
+          ],
+          "isUnique": false
         }
       },
       "foreignKeys": {
         "projects_created_by_employees_id_fk": {
           "name": "projects_created_by_employees_id_fk",
           "tableFrom": "projects",
+          "tableTo": "employees",
           "columnsFrom": [
             "created_by"
           ],
-          "tableTo": "employees",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "set null"
+          "onDelete": "set null",
+          "onUpdate": "no action"
         },
         "projects_updated_by_employees_id_fk": {
           "name": "projects_updated_by_employees_id_fk",
           "tableFrom": "projects",
+          "tableTo": "employees",
           "columnsFrom": [
             "updated_by"
           ],
-          "tableTo": "employees",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "set null"
+          "onDelete": "set null",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -6526,8 +7152,8 @@
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false,
-          "default": "(now())",
-          "onUpdate": true
+          "onUpdate": true,
+          "default": "(now())"
         },
         "created_by": {
           "name": "created_by",
@@ -6557,41 +7183,41 @@
         "servers_project_id_projects_id_fk": {
           "name": "servers_project_id_projects_id_fk",
           "tableFrom": "servers",
+          "tableTo": "projects",
           "columnsFrom": [
             "project_id"
           ],
-          "tableTo": "projects",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "set null"
+          "onDelete": "set null",
+          "onUpdate": "no action"
         },
         "servers_created_by_employees_id_fk": {
           "name": "servers_created_by_employees_id_fk",
           "tableFrom": "servers",
+          "tableTo": "employees",
           "columnsFrom": [
             "created_by"
           ],
-          "tableTo": "employees",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "set null"
+          "onDelete": "set null",
+          "onUpdate": "no action"
         },
         "servers_updated_by_employees_id_fk": {
           "name": "servers_updated_by_employees_id_fk",
           "tableFrom": "servers",
+          "tableTo": "employees",
           "columnsFrom": [
             "updated_by"
           ],
-          "tableTo": "employees",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "set null"
+          "onDelete": "set null",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -6656,8 +7282,8 @@
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false,
-          "default": "(now())",
-          "onUpdate": true
+          "onUpdate": true,
+          "default": "(now())"
         },
         "created_at": {
           "name": "created_at",
@@ -6702,41 +7328,41 @@
         "service_credentials_employee_id_employees_id_fk": {
           "name": "service_credentials_employee_id_employees_id_fk",
           "tableFrom": "service_credentials",
+          "tableTo": "employees",
           "columnsFrom": [
             "employee_id"
           ],
-          "tableTo": "employees",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "cascade"
+          "onDelete": "cascade",
+          "onUpdate": "no action"
         },
         "service_credentials_created_by_employees_id_fk": {
           "name": "service_credentials_created_by_employees_id_fk",
           "tableFrom": "service_credentials",
+          "tableTo": "employees",
           "columnsFrom": [
             "created_by"
           ],
-          "tableTo": "employees",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "set null"
+          "onDelete": "set null",
+          "onUpdate": "no action"
         },
         "service_credentials_updated_by_employees_id_fk": {
           "name": "service_credentials_updated_by_employees_id_fk",
           "tableFrom": "service_credentials",
+          "tableTo": "employees",
           "columnsFrom": [
             "updated_by"
           ],
-          "tableTo": "employees",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "set null"
+          "onDelete": "set null",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -6838,8 +7464,8 @@
           "primaryKey": false,
           "notNull": false,
           "autoincrement": false,
-          "default": "(now())",
-          "onUpdate": true
+          "onUpdate": true,
+          "default": "(now())"
         },
         "created_by": {
           "name": "created_by",
@@ -6869,41 +7495,41 @@
         "standups_employee_id_employees_id_fk": {
           "name": "standups_employee_id_employees_id_fk",
           "tableFrom": "standups",
+          "tableTo": "employees",
           "columnsFrom": [
             "employee_id"
           ],
-          "tableTo": "employees",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "cascade"
+          "onDelete": "cascade",
+          "onUpdate": "no action"
         },
         "standups_created_by_employees_id_fk": {
           "name": "standups_created_by_employees_id_fk",
           "tableFrom": "standups",
+          "tableTo": "employees",
           "columnsFrom": [
             "created_by"
           ],
-          "tableTo": "employees",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "set null"
+          "onDelete": "set null",
+          "onUpdate": "no action"
         },
         "standups_updated_by_employees_id_fk": {
           "name": "standups_updated_by_employees_id_fk",
           "tableFrom": "standups",
+          "tableTo": "employees",
           "columnsFrom": [
             "updated_by"
           ],
-          "tableTo": "employees",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "set null"
+          "onDelete": "set null",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -7000,15 +7626,15 @@
         "trusted_devices_employee_id_employees_id_fk": {
           "name": "trusted_devices_employee_id_employees_id_fk",
           "tableFrom": "trusted_devices",
+          "tableTo": "employees",
           "columnsFrom": [
             "employee_id"
           ],
-          "tableTo": "employees",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "cascade"
+          "onDelete": "cascade",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -7089,15 +7715,15 @@
         "two_factor_email_tokens_employee_id_employees_id_fk": {
           "name": "two_factor_email_tokens_employee_id_employees_id_fk",
           "tableFrom": "two_factor_email_tokens",
+          "tableTo": "employees",
           "columnsFrom": [
             "employee_id"
           ],
-          "tableTo": "employees",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "cascade"
+          "onDelete": "cascade",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -7192,15 +7818,15 @@
         "weekly_reports_employee_id_employees_id_fk": {
           "name": "weekly_reports_employee_id_employees_id_fk",
           "tableFrom": "weekly_reports",
+          "tableTo": "employees",
           "columnsFrom": [
             "employee_id"
           ],
-          "tableTo": "employees",
           "columnsTo": [
             "id"
           ],
-          "onUpdate": "no action",
-          "onDelete": "cascade"
+          "onDelete": "cascade",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {
@@ -7217,9 +7843,9 @@
   },
   "views": {},
   "_meta": {
-    "columns": {},
     "schemas": {},
-    "tables": {}
+    "tables": {},
+    "columns": {}
   },
   "internal": {
     "tables": {},
