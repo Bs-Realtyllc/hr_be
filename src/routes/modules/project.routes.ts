@@ -38,6 +38,7 @@ router.delete('/:id/todos/:tid', authenticate, requireRole('admin'), todoCtrl.re
 // Issue write permissions (project member or admin/lead) are checked inside
 // issue.service.ts since they depend on project membership, not just role.
 router.get('/:id/issues', authenticate, issueCtrl.list);
+router.get('/:id/issues/count', authenticate, issueCtrl.count);
 router.post('/:id/issues', authenticate, issueCtrl.create);
 router.put('/:id/issues/:iid', authenticate, issueCtrl.update);
 router.delete('/:id/issues/:iid', authenticate, issueCtrl.remove);
