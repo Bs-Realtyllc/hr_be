@@ -27,6 +27,34 @@ export type NewAccessLog = typeof accessLog.$inferInsert;
 
 // Singleton settings row, same pattern as google_settings — the app always
 // reads/updates whichever row exists rather than enforcing a single id.
+// Events on the /calendar page (team lunch, town hall, ...). Not the same as
+// culture_events (birthdays/anniversaries) or meetings (Google Calendar).
+export const calendarEvents = mysqlTable("calendar_events", {
+	id: int().autoincrement().notNull(),
+	title: varchar({ length: 255 }).notNull(),
+	description: text(),
+	startDatetime: datetime("start_datetime", { mode: 'string'}).notNull(),
+	endDatetime: datetime("end_datetime", { mode: 'string'}).notNull(),
+	eventType: mysqlEnum("event_type", ['in-person','online']).notNull(),
+	location: varchar({ length: 255 }),
+	meetLink: varchar("meet_link", { length: 500 }),
+	attendees: json().$type<string[]>(),
+	// IANA zone the times were entered in (e.g. "America/New_York"). Times are
+	// stored in UTC; this only lets the edit form reopen in that zone.
+	timeZone: varchar("time_zone", { length: 64 }),
+	createdBy: int("created_by").references(() => employees.id, { onDelete: "set null" } ),
+	updatedBy: int("updated_by").references(() => employees.id, { onDelete: "set null" } ),
+	createdAt: timestamp("created_at", { mode: 'date' }).defaultNow(),
+	updatedAt: timestamp("updated_at", { mode: 'date' }).defaultNow().onUpdateNow(),
+},
+(table) => [
+	index("idx_calendar_events_start").on(table.startDatetime),
+	index("idx_calendar_events_created_by").on(table.createdBy),
+	primaryKey({ columns: [table.id], name: "calendar_events_id"}),
+]);
+export type CalendarEvent = typeof calendarEvents.$inferSelect;
+export type NewCalendarEvent = typeof calendarEvents.$inferInsert;
+
 export const companySettings = mysqlTable("company_settings", {
 	id: int().autoincrement().notNull(),
 	name: varchar({ length: 150 }),
@@ -341,6 +369,10 @@ export const employees = mysqlTable("employees", {
 	twoFactorEnabled: boolean("two_factor_enabled").default(false).notNull(),
 	twoFactorSecret: varchar("two_factor_secret", { length: 255 }),
 	twoFactorBackupCodes: json("two_factor_backup_codes"),
+	// Last "Setup later" on the post-login 2FA prompt; the prompt is hidden for 30 days after it.
+	twoFactorPromptDismissedAt: timestamp("two_factor_prompt_dismissed_at", { mode: 'date' }),
+	// Set the first time the user leaves the post-login /welcome page; null = show it.
+	welcomeSeenAt: timestamp("welcome_seen_at", { mode: 'date' }),
 
 	//new columns - Nov 13th, 2026 -- to map onboarding profile after accept.
 	employeeId: varchar('employee_id',{length:8}),
@@ -705,6 +737,9 @@ export const meetings = mysqlTable("meetings", {
 	attendees: json().$type<string[]>(),
 	googleEventId: varchar("google_event_id", { length: 255 }),
 	meetLink: varchar("meet_link", { length: 500 }),
+	// IANA zone the meeting was scheduled in (also the zone Google shows it in).
+	// Times are stored in UTC; this only lets the edit form reopen in that zone.
+	timeZone: varchar("time_zone", { length: 64 }),
 	status: mysqlEnum(['scheduled','cancelled']).default('scheduled').notNull(),
 	createdBy: int("created_by").references(() => employees.id, { onDelete: "set null" } ),
 	updatedBy: int("updated_by").references(() => employees.id, { onDelete: "set null" } ),
