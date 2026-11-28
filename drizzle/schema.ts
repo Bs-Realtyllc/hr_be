@@ -1109,9 +1109,6 @@ export const issues = mysqlTable("issues", {
 	// story/task/bug may optionally sit under an epic. Enforced in the service
 	// layer, not here, since MySQL can't express a cross-column-depends-on-row-type rule.
 	parentIssueId: int("parent_issue_id").references(() => issues.id, { onDelete: "set null" } ),
-	// Unconstrained estimate, same as Jira's story-point field — no Fibonacci
-	// enforcement at the schema level, teams can use whatever scale they like.
-	storyPoints: decimal("story_points", { precision: 5, scale: 1, mode: "number" }),
 	// Per-project sequence number (QA-1, QA-2, ...) assigned atomically from
 	// projects.issue_counter at creation time — never computed with MAX()+1.
 	sequenceNumber: int("sequence_number").default(0).notNull(),

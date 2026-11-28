@@ -1,4 +1,4 @@
-import { eq, and, inArray, asc, desc, sql, count } from 'drizzle-orm';
+import { eq, and, inArray, notInArray, asc, desc, sql, count } from 'drizzle-orm';
 import { db } from '../config/database';
 import { DEFAULT_COMPANY_ID } from '../config/company';
 import { issues, issueLabels, issueLabelLinks, issueComments, issueActivity, issueLinks, issueAttachments, projects, employees } from '../../drizzle/schema';
@@ -12,7 +12,6 @@ const issuesColumns = {
   priority: issues.priority,
   type: issues.type,
   parent_issue_id: issues.parentIssueId,
-  story_points: issues.storyPoints,
   sequence_number: issues.sequenceNumber,
   assignee_id: issues.assigneeId,
   assignee_name: employees.name,
@@ -40,7 +39,41 @@ export async function findByProjectId(projectId: number | string) {
     .orderBy(asc(issues.sortOrder), asc(issues.createdAt))
     // Safety cap, not pagination — a board UI isn't built to page through
     // results, this just stops one project's query from becoming unbounded.
+    // countByProjectId lets the frontend detect when this cap was hit.
     .limit(500);
+}
+
+export async function countByProjectId(projectId: number | string): Promise<number> {
+  const [row] = await db
+    .select({ total: count() })
+    .from(issues)
+    .where(eq(issues.projectId, Number(projectId)));
+  return row?.total ?? 0;
+}
+
+export async function countOpenChildren(issueId: number | string): Promise<number> {
+  const [row] = await db
+    .select({ total: count() })
+    .from(issues)
+    .where(and(eq(issues.parentIssueId, Number(issueId)), notInArray(issues.status, ['done', 'cancelled'])));
+  return row?.total ?? 0;
+}
+
+// Cross-project — unlike every other query here, deliberately not scoped to
+// one project.id. Only open work: a "my work" view is about what still
+// needs attention, not a full history of everything ever assigned to you.
+export async function findByAssignee(employeeId: number | string) {
+  return db
+    .select({
+      ...issuesColumns,
+      project_name: projects.name,
+      project_code: projects.code,
+    })
+    .from(issues)
+    .leftJoin(employees, eq(issues.assigneeId, employees.id))
+    .innerJoin(projects, eq(issues.projectId, projects.id))
+    .where(and(eq(issues.assigneeId, Number(employeeId)), notInArray(issues.status, ['done', 'cancelled'])))
+    .orderBy(asc(issues.dueDate));
 }
 
 // Links are stored on whichever side created them (see findLinksByIssueId's
@@ -108,7 +141,6 @@ export async function create(
     priority?: string;
     type?: string;
     parent_issue_id?: number | null;
-    story_points?: number | null;
     assignee_id?: number | null;
     module_id?: number | null;
     due_date?: string | null;
@@ -138,7 +170,6 @@ export async function create(
       priority: (data.priority as any) ?? 'none',
       type: (data.type as any) ?? 'task',
       parentIssueId: data.parent_issue_id ?? null,
-      storyPoints: data.story_points ?? null,
       sequenceNumber: proj.issueCounter,
       assigneeId: data.assignee_id ?? null,
       moduleId: data.module_id ?? null,
@@ -161,7 +192,6 @@ export async function update(
     priority?: string;
     type?: string;
     parent_issue_id?: number | null;
-    story_points?: number | null;
     assignee_id?: number | null;
     module_id?: number | null;
     due_date?: string | null;
@@ -179,7 +209,6 @@ export async function update(
       priority: data.priority as any,
       type: data.type as any,
       parentIssueId: data.parent_issue_id,
-      storyPoints: data.story_points,
       assigneeId: data.assignee_id,
       moduleId: data.module_id,
       dueDate: data.due_date,
@@ -376,6 +405,17 @@ export async function findAttachmentsByIssueId(issueId: number | string) {
     .leftJoin(employees, eq(issueAttachments.uploadedBy, employees.id))
     .where(eq(issueAttachments.issueId, Number(issueId)))
     .orderBy(desc(issueAttachments.createdAt));
+}
+
+// Deleting a whole project cascades through its issues to their
+// attachment rows too — this lets the caller clean up the MinIO files
+// for all of them in one query instead of N+1-ing per issue.
+export async function findAttachmentsByProjectId(projectId: number | string) {
+  return db
+    .select({ object_key: issueAttachments.objectKey })
+    .from(issueAttachments)
+    .innerJoin(issues, eq(issueAttachments.issueId, issues.id))
+    .where(eq(issues.projectId, Number(projectId)));
 }
 
 export async function createAttachment(
