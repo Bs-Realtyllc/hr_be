@@ -4,7 +4,7 @@ import * as meetingDto from '../dtos/meeting.dto';
 import asyncHandler from '../middleware/asyncHandler';
 
 export const list = asyncHandler(async (req: any, res: Response) => {
-  const rows = await meetingService.list(meetingDto.toRange(req.query));
+  const rows = await meetingService.list(meetingDto.toRange(req.query), req.user);
   res.json(meetingDto.toResponseList(rows));
 });
 
@@ -39,4 +39,14 @@ export const end = asyncHandler(async (req: any, res: Response) => {
 export const status = asyncHandler(async (req: any, res: Response) => {
   const result = await meetingService.getMeetingStatus(req.params.id, req.user.id);
   res.json(result);
+});
+
+export const lobbyParticipants = asyncHandler(async (req: any, res: Response) => {
+  const result = await meetingService.getLobbyParticipants(req.params.id, req.user);
+  res.json(result);
+});
+
+export const admit = asyncHandler(async (req: any, res: Response) => {
+  await meetingService.admitLobbyParticipant(req.params.id, req.params.identity, req.user);
+  res.json({ success: true });
 });

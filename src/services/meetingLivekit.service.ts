@@ -72,6 +72,84 @@ export async function generateJoinToken(params: {
 }
 
 /**
+ * Issues a lobby JWT — the participant can join the room but cannot publish
+ * or subscribe to any tracks until the organizer admits them.
+ * `identity` can be String(userId) for platform users or 'guest-{uuid}' for guests.
+ */
+export async function generateLobbyToken(params: {
+  roomName:  string;
+  identity:  string;
+  userName:  string;
+  userEmail?: string;
+}): Promise<string> {
+  const { apiKey, apiSecret } = getLivekitConfig();
+  const ttlSeconds = 8 * 60 * 60;
+
+  const at = new AccessToken(apiKey, apiSecret, {
+    identity: params.identity,
+    name:     params.userName,
+    ttl:      `${ttlSeconds}s`,
+    metadata: JSON.stringify({ inLobby: true, email: params.userEmail ?? '' }),
+  });
+
+  at.addGrant({
+    roomJoin:     true,
+    room:         params.roomName,
+    canPublish:   false,
+    canSubscribe: false,
+  });
+
+  return at.toJwt();
+}
+
+/**
+ * Returns participants currently waiting in the lobby (inLobby: true metadata).
+ */
+export async function getLobbyParticipants(roomName: string): Promise<Array<{
+  identity: string;
+  name:     string;
+  email:    string;
+}>> {
+  const { apiKey, apiSecret, hostUrl } = getLivekitConfig();
+  const svc = new RoomServiceClient(hostUrl, apiKey, apiSecret);
+
+  try {
+    const participants = await svc.listParticipants(roomName);
+    return participants
+      .filter((p) => {
+        try { return (JSON.parse(p.metadata ?? '{}') as any).inLobby === true; }
+        catch { return false; }
+      })
+      .map((p) => {
+        let email = '';
+        try { email = (JSON.parse(p.metadata ?? '{}') as any).email ?? ''; } catch {}
+        return { identity: p.identity, name: p.name || p.identity, email };
+      });
+  } catch (err: any) {
+    const msg: string = err?.message ?? '';
+    if (msg.toLowerCase().includes('not found') || err?.code === 404) return [];
+    throw err;
+  }
+}
+
+/**
+ * Grants a lobby participant full publish/subscribe permissions (admits them).
+ */
+export async function admitParticipant(roomName: string, identity: string): Promise<void> {
+  const { apiKey, apiSecret, hostUrl } = getLivekitConfig();
+  const svc = new RoomServiceClient(hostUrl, apiKey, apiSecret);
+
+  await svc.updateParticipant(roomName, identity, {
+    metadata:   JSON.stringify({ inLobby: false }),
+    permission: {
+      canPublish:     true,
+      canSubscribe:   true,
+      canPublishData: true,
+    },
+  });
+}
+
+/**
  * Deletes the LiveKit room, kicking all participants.
  * Safe to call even if the room has already been closed.
  */

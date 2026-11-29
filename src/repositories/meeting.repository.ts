@@ -35,24 +35,41 @@ function toUtcMysql(dt: string): string {
   return new Date(dt).toISOString().slice(0, 19).replace('T', ' ');
 }
 
-/** Scheduled meetings from 7 days ago onward, all users (default list view). */
-export async function findUpcomingScheduled() {
+/** When defined, restricts results to meetings the viewer created or was invited to. */
+type Viewer = { id: number; email: string } | undefined;
+
+function viewerCondition(viewer: Viewer): SQL | undefined {
+  if (!viewer) return undefined;
+  return sql`(${meetings.createdBy} = ${viewer.id} OR JSON_CONTAINS(${meetings.attendees}, JSON_QUOTE(${viewer.email})))`;
+}
+
+/** Scheduled meetings from 7 days ago onward. Optionally scoped to a viewer. */
+export async function findUpcomingScheduled(viewer?: Viewer) {
+  const conditions: SQL[] = [
+    eq(meetings.status, 'scheduled'),
+    sql`${meetings.startDatetime} >= DATE_SUB(UTC_TIMESTAMP(), INTERVAL 7 DAY)`,
+  ];
+  const vc = viewerCondition(viewer);
+  if (vc) conditions.push(vc);
+
   return db
     .select({ ...meetingsColumns, creator_name: employees.name })
     .from(meetings)
     .leftJoin(employees, eq(meetings.createdBy, employees.id))
-    .where(and(eq(meetings.status, 'scheduled'), sql`${meetings.startDatetime} >= DATE_SUB(UTC_TIMESTAMP(), INTERVAL 7 DAY)`))
+    .where(and(...conditions))
     .orderBy(asc(meetings.startDatetime));
 }
 
 /**
  * Scheduled meetings that overlap [from, to), earliest first — the same rule
- * as calendar events. Either end may be left open.
+ * as calendar events. Either end may be left open. Optionally scoped to a viewer.
  */
-export async function findScheduledInRange({ from, to }: MeetingRange) {
+export async function findScheduledInRange({ from, to }: MeetingRange, viewer?: Viewer) {
   const conditions: SQL[] = [eq(meetings.status, 'scheduled')];
   if (from) conditions.push(gt(meetings.endDatetime, from));
   if (to) conditions.push(lt(meetings.startDatetime, to));
+  const vc = viewerCondition(viewer);
+  if (vc) conditions.push(vc);
 
   return db
     .select({ ...meetingsColumns, creator_name: employees.name })

@@ -1,3 +1,4 @@
+import { randomUUID } from 'crypto';
 import * as meetingRepo from '../repositories/meeting.repository';
 import * as livekitSvc  from './meetingLivekit.service';
 import AppError from '../pkg/AppError';
@@ -13,10 +14,12 @@ interface AuthUser {
   role: string;
 }
 
-/** With a range: scheduled meetings in it. Without: from 7 days ago on (the old calendar page). */
-export async function list(range: MeetingRange) {
-  if (!range.from && !range.to) return meetingRepo.findUpcomingScheduled();
-  return meetingRepo.findScheduledInRange(range);
+/** With a range: scheduled meetings in it. Without: from 7 days ago on (the old calendar page).
+ *  Admins see all meetings; everyone else only sees meetings they created or were invited to. */
+export async function list(range: MeetingRange, user: AuthUser) {
+  const viewer = user.role === 'admin' ? undefined : { id: user.id, email: user.email };
+  if (!range.from && !range.to) return meetingRepo.findUpcomingScheduled(viewer);
+  return meetingRepo.findScheduledInRange(range, viewer);
 }
 
 function googleError(err: any) {
@@ -211,19 +214,33 @@ export async function getJoinToken(meetingId: string, user: AuthUser) {
     throw new AppError('Meeting room is not configured', 500);
   }
 
-  // Check attendee access — organiser is always allowed
-  const attendees: string[] = Array.isArray(meeting.attendees) ? meeting.attendees : [];
-  const isOrganiser = meeting.created_by === user.id;
-  const isAttendee  = attendees.includes(user.email);
-  if (!isOrganiser && !isAttendee && user.role !== 'admin') {
-    throw new AppError('You are not invited to this meeting', 403);
-  }
-
   // Create the LiveKit room on-demand if it isn't active yet.
   // createRoom is idempotent — safe to call even if the room already exists.
   if (meeting.livekit_room_status !== 'active') {
     await livekitSvc.createRoom(meeting.livekit_room_name, meeting.end_datetime);
     await meetingRepo.updateLivekitStatus(Number(meetingId), 'active');
+  }
+
+  const attendees: string[] = Array.isArray(meeting.attendees) ? meeting.attendees : [];
+  const isOrganiser = meeting.created_by === user.id;
+  const isAttendee  = attendees.includes(user.email);
+
+  // Non-attendees (who aren't the organiser or an admin) go to the lobby.
+  // They join the room with restricted permissions so the organiser can see
+  // them waiting and choose to admit them.
+  if (!isOrganiser && !isAttendee && user.role !== 'admin') {
+    const token = await livekitSvc.generateLobbyToken({
+      roomName:  meeting.livekit_room_name,
+      identity:  String(user.id),
+      userName:  user.name,
+      userEmail: user.email,
+    });
+    return {
+      token,
+      url:     livekitSvc.getServerUrl(),
+      room:    meeting.livekit_room_name,
+      inLobby: true,
+    };
   }
 
   const token = await livekitSvc.generateJoinToken({
@@ -235,8 +252,9 @@ export async function getJoinToken(meetingId: string, user: AuthUser) {
 
   return {
     token,
-    url:  livekitSvc.getServerUrl(),
-    room: meeting.livekit_room_name,
+    url:     livekitSvc.getServerUrl(),
+    room:    meeting.livekit_room_name,
+    inLobby: false,
   };
 }
 
@@ -273,6 +291,71 @@ export async function endMeeting(meetingId: string, user: AuthUser, io?: any) {
       io.to(`user:${meeting.created_by}`).emit('meeting:ended', { meetingId: meeting.id, title: meeting.title });
     }
   }
+}
+
+/** Returns the list of participants waiting in the lobby. Only the organiser or an admin may call this. */
+export async function getLobbyParticipants(meetingId: string, user: AuthUser) {
+  const meeting: any = await meetingRepo.findById(meetingId);
+  if (!meeting) throw new AppError('Meeting not found', 404);
+  if (meeting.created_by !== user.id && user.role !== 'admin') {
+    throw new AppError('Not authorized', 403);
+  }
+  if (!meeting.livekit_room_name) return [];
+  return livekitSvc.getLobbyParticipants(meeting.livekit_room_name);
+}
+
+/** Admits a lobby participant — upgrades their permissions to full access. Only the organiser or an admin may call this. */
+export async function admitLobbyParticipant(meetingId: string, identity: string, user: AuthUser) {
+  const meeting: any = await meetingRepo.findById(meetingId);
+  if (!meeting) throw new AppError('Meeting not found', 404);
+  if (meeting.created_by !== user.id && user.role !== 'admin') {
+    throw new AppError('Not authorized', 403);
+  }
+  if (!meeting.livekit_room_name) throw new AppError('Meeting room is not configured', 500);
+  await livekitSvc.admitParticipant(meeting.livekit_room_name, identity);
+}
+
+/** Non-sensitive meeting info returned to unauthenticated guests before they join. */
+export async function getPublicInfo(meetingId: string) {
+  const meeting: any = await meetingRepo.findById(meetingId);
+  if (!meeting || meeting.status === 'cancelled') throw new AppError('Meeting not found', 404);
+  return {
+    id:             meeting.id,
+    title:          meeting.title,
+    start_datetime: meeting.start_datetime,
+    end_datetime:   meeting.end_datetime,
+    creator_name:   meeting.creator_name ?? null,
+    status:         meeting.status,
+  };
+}
+
+/**
+ * Lets an unauthenticated guest join the meeting lobby with a chosen display name.
+ * A unique guest identity is generated so the organiser sees their name, not an ID.
+ */
+export async function guestJoin(meetingId: string, displayName: string) {
+  const meeting: any = await meetingRepo.findById(meetingId);
+  if (!meeting || meeting.status === 'cancelled') throw new AppError('Meeting not found', 404);
+
+  if (!meeting.livekit_room_name) throw new AppError('Meeting room is not configured', 500);
+
+  if (meeting.livekit_room_status !== 'active') {
+    await livekitSvc.createRoom(meeting.livekit_room_name, meeting.end_datetime);
+    await meetingRepo.updateLivekitStatus(Number(meetingId), 'active');
+  }
+
+  const token = await livekitSvc.generateLobbyToken({
+    roomName: meeting.livekit_room_name,
+    identity: `guest-${randomUUID()}`,
+    userName: displayName.trim(),
+  });
+
+  return {
+    token,
+    url:     livekitSvc.getServerUrl(),
+    room:    meeting.livekit_room_name,
+    inLobby: true,
+  };
 }
 
 export async function getMeetingStatus(meetingId: string, userId: number) {

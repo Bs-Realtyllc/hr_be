@@ -36,6 +36,7 @@ import departmentRoutes from './department.routes'
 import designationRoutes from './designation.routes'
 import orgChartRoutes from './orgChart.routes'
 import trackerRoutes from './tracker.routes'
+import meetingGuestRoutes from './meetingGuest.routes'
 
 const modules: Array<{ path: string; router: Router }> = [
   { path: '/auth', router: authRoutes },
@@ -75,6 +76,7 @@ const modules: Array<{ path: string; router: Router }> = [
   { path: '/designations', router: designationRoutes },
   { path: '/org-chart',    router: orgChartRoutes },
   { path: '/tracker',      router: trackerRoutes },
+  { path: '/meeting-guest', router: meetingGuestRoutes },
 ];
 
 const router = Router();
