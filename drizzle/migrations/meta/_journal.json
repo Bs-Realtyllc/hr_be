@@ -204,6 +204,41 @@
       "when": 1795871341618,
       "tag": "0028_dear_patriot",
       "breakpoints": true
+    },
+    {
+      "idx": 29,
+      "version": "5",
+      "when": 1795871401618,
+      "tag": "0029_welcome_seen",
+      "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "5",
+      "when": 1795871461618,
+      "tag": "0030_two_factor_prompt_dismissed",
+      "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "5",
+      "when": 1795871521618,
+      "tag": "0031_calendar_events",
+      "breakpoints": true
+    },
+    {
+      "idx": 32,
+      "version": "5",
+      "when": 1795871581618,
+      "tag": "0032_calendar_times_to_utc",
+      "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "5",
+      "when": 1795871641618,
+      "tag": "0033_calendar_time_zone",
+      "breakpoints": true
     }
   ]
 }

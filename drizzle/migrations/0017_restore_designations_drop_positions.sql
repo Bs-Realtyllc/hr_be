@@ -51,6 +51,10 @@ SET e.`manager_id` = mgr_ep.`employee_id`
 WHERE p.`reports_to_position_id` IS NOT NULL;
 --> statement-breakpoint
 
+ALTER TABLE `designations` ADD CONSTRAINT `designations_department_id_departments_id_fk` FOREIGN KEY (`department_id`) REFERENCES `departments`(`id`) ON DELETE set null ON UPDATE no action;
+--> statement-breakpoint
+CREATE INDEX `department_id` ON `designations` (`department_id`);
+--> statement-breakpoint
 ALTER TABLE `employees` ADD CONSTRAINT `employees_designation_id_designations_id_fk` FOREIGN KEY (`designation_id`) REFERENCES `designations`(`id`) ON DELETE set null ON UPDATE no action;
 --> statement-breakpoint
 ALTER TABLE `employees` ADD CONSTRAINT `employees_department_id_departments_id_fk` FOREIGN KEY (`department_id`) REFERENCES `departments`(`id`) ON DELETE set null ON UPDATE no action;
