@@ -2,7 +2,8 @@ import * as meetingRepo from '../repositories/meeting.repository';
 import * as livekitSvc  from './meetingLivekit.service';
 import AppError from '../pkg/AppError';
 import { sendPlatformMail } from '../pkg/mailer';
-import type { MeetingCreateInput } from '../dtos/meeting.dto';
+import { fromDbUtc } from '../pkg/instant';
+import type { MeetingCreateInput, MeetingRange } from '../dtos/meeting.dto';
 const gc = require('../services/googleCalendar');
 
 interface AuthUser {
@@ -12,8 +13,26 @@ interface AuthUser {
   role: string;
 }
 
-export async function list(from?: Date, to?: Date, user?: AuthUser) {
-  return meetingRepo.findUpcomingScheduled(from, to, user?.id, user?.email, user?.role === 'admin');
+/** With a range: scheduled meetings in it. Without: from 7 days ago on (the old calendar page). */
+export async function list(range: MeetingRange) {
+  if (!range.from && !range.to) return meetingRepo.findUpcomingScheduled();
+  return meetingRepo.findScheduledInRange(range);
+}
+
+function googleError(err: any) {
+  const detail = err?.response?.data?.error?.message || err.message;
+  console.error('[meetings] Google Calendar error:', detail);
+  return new AppError(`Google Calendar: ${detail}`, 502);
+}
+
+/** A scheduled meeting that `user` may change: its creator or an admin. */
+async function findEditable(id: string, user: AuthUser) {
+  const meeting: any = await meetingRepo.findById(id);
+  if (!meeting || meeting.status !== 'scheduled') throw new AppError('Meeting not found', 404);
+  if (meeting.created_by !== user.id && user.role !== 'admin') {
+    throw new AppError('Not authorized', 403);
+  }
+  return meeting;
 }
 
 export async function create(data: MeetingCreateInput, actorId: number) {
@@ -24,20 +43,19 @@ export async function create(data: MeetingCreateInput, actorId: number) {
   // attendees join via the HR platform instead.
   try {
     const result = await gc.createMeetingEvent({
-      title:         data.title,
-      description:   data.description,
-      startDateTime: data.start_datetime,
-      endDateTime:   data.end_datetime,
-      attendees:     data.attendees,
+      title: data.title,
+      description: data.description,
+      startDateTime: fromDbUtc(data.start_datetime),
+      endDateTime: fromDbUtc(data.end_datetime),
+      attendees: data.attendees,
+      timeZone: data.time_zone,
     });
     googleEventId = result.googleEventId;
   } catch (err: any) {
     if (err?.code === 'GOOGLE_NOT_CONNECTED') {
       console.warn('[meetings] Google Calendar not connected — skipping calendar invite');
     } else {
-      const detail = err?.response?.data?.error?.message || err.message;
-      console.error('[meetings] Google Calendar error:', detail);
-      throw new AppError(`Google Calendar: ${detail}`, 502);
+      throw googleError(err);
     }
   }
 
@@ -53,7 +71,7 @@ export async function create(data: MeetingCreateInput, actorId: number) {
 
   // Re-fetch the full row (includes creator_name join) so the frontend
   // gets a complete MeetingEvent object back from POST, not a partial one.
-  const fullMeeting = await meetingRepo.findByIdFull(id);
+  const fullMeeting = await meetingRepo.findById(id);
 
   // Send meeting invite email to all attendees (best-effort, non-blocking)
   sendMeetingInviteEmails(fullMeeting, data.attendees).catch((err: Error) =>
@@ -130,21 +148,39 @@ async function sendMeetingInviteEmails(meeting: any, attendees: string[]) {
   });
 }
 
+/** Edits the meeting and its Google Calendar event (Google first, so a failure changes nothing). */
 export async function update(id: string, data: MeetingCreateInput, user: AuthUser) {
-  const meeting: any = await meetingRepo.findById(id);
-  if (!meeting) throw new AppError('Meeting not found', 404);
-  if (meeting.created_by !== user.id && user.role !== 'admin') {
-    throw new AppError('Not authorized', 403);
+  const meeting = await findEditable(id, user);
+
+  if (meeting.google_event_id) {
+    try {
+      await gc.updateMeetingEvent(meeting.google_event_id, {
+        title: data.title,
+        description: data.description,
+        startDateTime: fromDbUtc(data.start_datetime),
+        endDateTime: fromDbUtc(data.end_datetime),
+        attendees: data.attendees,
+        timeZone: data.time_zone,
+      });
+    } catch (err: any) {
+      throw googleError(err);
+    }
   }
-  await meetingRepo.updateFields(Number(id), data, user.id);
-  return meetingRepo.findByIdFull(id);
+
+  await meetingRepo.update(id, data, user.id);
+  return meetingRepo.findById(id);
 }
 
+/** Cancels the meeting and deletes its Google Calendar event (Google first, so a failure changes nothing). */
 export async function remove(id: string, user: AuthUser) {
-  const meeting: any = await meetingRepo.findById(id);
-  if (!meeting) throw new AppError('Meeting not found', 404);
-  if (meeting.created_by !== user.id && user.role !== 'admin') {
-    throw new AppError('Not authorized', 403);
+  const meeting = await findEditable(id, user);
+
+  if (meeting.google_event_id) {
+    try {
+      await gc.deleteMeetingEvent(meeting.google_event_id);
+    } catch (err: any) {
+      throw googleError(err);
+    }
   }
 
   // Close the LiveKit room if it is currently active

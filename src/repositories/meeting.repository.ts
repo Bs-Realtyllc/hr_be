@@ -1,6 +1,7 @@
-import { eq, and, sql, asc, inArray } from 'drizzle-orm';
+import { eq, and, gt, lt, sql, asc, inArray, type SQL } from 'drizzle-orm';
 import { db } from '../config/database';
 import { meetings, employees } from '../../drizzle/schema';
+import type { MeetingCreateInput, MeetingRange } from '../dtos/meeting.dto';
 
 const meetingsColumns = {
   id: meetings.id,
@@ -13,6 +14,7 @@ const meetingsColumns = {
   meet_link: meetings.meetLink,
   livekit_room_name: meetings.livekitRoomName,
   livekit_room_status: meetings.livekitRoomStatus,
+  time_zone: meetings.timeZone,
   status: meetings.status,
   created_by: meetings.createdBy,
   updated_by: meetings.updatedBy,
@@ -27,44 +29,37 @@ function insertedId(result: any): number {
   return result[0].insertId as number;
 }
 
-export async function findUpcomingScheduled(from?: Date, to?: Date, userId?: number, userEmail?: string, isAdmin?: boolean) {
-  const conditions = [eq(meetings.status, 'scheduled')];
-  if (from && to) {
-    // Overlap: meeting starts before `to` AND ends after `from`
-    conditions.push(sql`${meetings.startDatetime} < ${toUtcMysql(to.toISOString())}`);
-    conditions.push(sql`${meetings.endDatetime} > ${toUtcMysql(from.toISOString())}`);
-  } else {
-    // Default: show meetings from the last 7 days onward
-    conditions.push(sql`${meetings.startDatetime} >= DATE_SUB(UTC_TIMESTAMP(), INTERVAL 7 DAY)`);
-  }
-  if (!isAdmin && userId) {
-    conditions.push(sql`(${meetings.createdBy} = ${userId} OR JSON_CONTAINS(${meetings.attendees}, JSON_QUOTE(${userEmail ?? ''})))`);
-  }
-  return db
-    .select({
-      ...meetingsColumns,
-      creator_name: employees.name,
-    })
-    .from(meetings)
-    .leftJoin(employees, eq(meetings.createdBy, employees.id))
-    .where(and(...conditions))
-    .orderBy(asc(meetings.startDatetime));
-}
-
-export async function findByIdFull(id: number | string) {
-  const rows = await db
-    .select({ ...meetingsColumns, creator_name: employees.name })
-    .from(meetings)
-    .leftJoin(employees, eq(meetings.createdBy, employees.id))
-    .where(eq(meetings.id, Number(id)))
-    .limit(1);
-  return rows[0] || null;
-}
-
 /** Converts any datetime string (ISO with/without Z, MySQL format) to "YYYY-MM-DD HH:mm:ss" in UTC.
  *  This prevents Node.js local-timezone conversion from changing the stored instant. */
 function toUtcMysql(dt: string): string {
   return new Date(dt).toISOString().slice(0, 19).replace('T', ' ');
+}
+
+/** Scheduled meetings from 7 days ago onward, all users (default list view). */
+export async function findUpcomingScheduled() {
+  return db
+    .select({ ...meetingsColumns, creator_name: employees.name })
+    .from(meetings)
+    .leftJoin(employees, eq(meetings.createdBy, employees.id))
+    .where(and(eq(meetings.status, 'scheduled'), sql`${meetings.startDatetime} >= DATE_SUB(UTC_TIMESTAMP(), INTERVAL 7 DAY)`))
+    .orderBy(asc(meetings.startDatetime));
+}
+
+/**
+ * Scheduled meetings that overlap [from, to), earliest first — the same rule
+ * as calendar events. Either end may be left open.
+ */
+export async function findScheduledInRange({ from, to }: MeetingRange) {
+  const conditions: SQL[] = [eq(meetings.status, 'scheduled')];
+  if (from) conditions.push(gt(meetings.endDatetime, from));
+  if (to) conditions.push(lt(meetings.startDatetime, to));
+
+  return db
+    .select({ ...meetingsColumns, creator_name: employees.name })
+    .from(meetings)
+    .leftJoin(employees, eq(meetings.createdBy, employees.id))
+    .where(and(...conditions))
+    .orderBy(asc(meetings.startDatetime), asc(meetings.id));
 }
 
 export async function create(data: any) {
@@ -78,6 +73,7 @@ export async function create(data: any) {
     meetLink: data.meet_link,
     livekitRoomName: data.livekit_room_name,
     livekitRoomStatus: 'pending',
+    timeZone: data.time_zone ?? null,
     createdBy: data.created_by,
     createdAt: new Date(),
     recurrenceType: data.recurrence_type ?? null,
@@ -88,21 +84,31 @@ export async function create(data: any) {
 }
 
 export async function findById(id: number | string) {
-  const rows = await db.select(meetingsColumns).from(meetings).where(eq(meetings.id, Number(id))).limit(1);
+  const rows = await db
+    .select({ ...meetingsColumns, creator_name: employees.name })
+    .from(meetings)
+    .leftJoin(employees, eq(meetings.createdBy, employees.id))
+    .where(eq(meetings.id, Number(id)))
+    .limit(1);
   return rows[0] || null;
 }
 
-export async function updateFields(id: number, data: any, actorId: number) {
-  await db.update(meetings).set({
-    title: data.title,
-    description: data.description,
-    startDatetime: toUtcMysql(data.start_datetime),
-    endDatetime: toUtcMysql(data.end_datetime),
-    attendees: data.attendees || [],
-    updatedBy: actorId,
-    recurrenceType: data.recurrence_type ?? null,
-    recurrenceEndDate: data.recurrence_end_date ? toUtcMysql(data.recurrence_end_date) : null,
-  } as any).where(eq(meetings.id, id));
+/** Replaces the editable fields. The Google event id and Meet link stay as they are. */
+export async function update(id: number | string, data: MeetingCreateInput, actorId: number) {
+  await db
+    .update(meetings)
+    .set({
+      title: data.title,
+      description: data.description,
+      startDatetime: data.start_datetime,
+      endDatetime: data.end_datetime,
+      attendees: data.attendees,
+      timeZone: data.time_zone,
+      recurrenceType: (data as any).recurrence_type ?? null,
+      recurrenceEndDate: (data as any).recurrence_end_date ? toUtcMysql((data as any).recurrence_end_date) : null,
+      updatedBy: actorId,
+    } as any)
+    .where(eq(meetings.id, Number(id)));
 }
 
 export async function cancel(id: number | string, actorId: number | null = null) {
@@ -160,6 +166,7 @@ export async function upsertFromGoogleEvent({
   attendees,
   google_event_id,
   meet_link,
+  time_zone,
 }: any) {
   const attendeesArray = typeof attendees === 'string' ? JSON.parse(attendees) : attendees;
   await db
@@ -172,6 +179,7 @@ export async function upsertFromGoogleEvent({
       attendees: attendeesArray,
       googleEventId: google_event_id,
       meetLink: meet_link,
+      timeZone: time_zone ?? null,
       createdAt: new Date(),
     } as any)
     .onDuplicateKeyUpdate({
@@ -182,6 +190,8 @@ export async function upsertFromGoogleEvent({
         endDatetime: sql`VALUES(end_datetime)`,
         attendees: sql`VALUES(attendees)`,
         meetLink: sql`VALUES(meet_link)`,
+        // Keep the stored zone when Google doesn't send one
+        timeZone: sql`COALESCE(VALUES(time_zone), ${meetings.timeZone})`,
       },
     });
 }

@@ -1,29 +1,35 @@
-import { Response } from 'express';
-import * as svc from '../services/calendarEvent.service';
+import { Request, Response } from 'express';
+import * as calendarEventService from '../services/calendarEvent.service';
+import * as calendarEventDto from '../dtos/calendarEvent.dto';
 import asyncHandler from '../middleware/asyncHandler';
 
-export const list = asyncHandler(async (req: any, res: Response) => {
-  const from = req.query.from ? new Date(req.query.from as string) : undefined;
-  const to   = req.query.to   ? new Date(req.query.to   as string) : undefined;
-  res.json(await svc.list(
-    from && !isNaN(from.getTime()) ? from : undefined,
-    to   && !isNaN(to.getTime())   ? to   : undefined,
-  ));
+export const list = asyncHandler(async (req: Request, res: Response) => {
+  const rows = await calendarEventService.list(calendarEventDto.toRange(req.query));
+  res.json(calendarEventDto.toResponseList(rows));
+});
+
+export const getById = asyncHandler(async (req: Request, res: Response) => {
+  const row = await calendarEventService.getById(req.params.id);
+  res.json(calendarEventDto.toResponse(row));
 });
 
 export const create = asyncHandler(async (req: any, res: Response) => {
-  res.status(201).json(await svc.create(req.body, req.user.id));
+  const input = calendarEventDto.toInput(req.body);
+  const row = await calendarEventService.create(input, req.user.id);
+  res.status(201).json(calendarEventDto.toResponse(row));
 });
 
 export const update = asyncHandler(async (req: any, res: Response) => {
-  res.json(await svc.update(Number(req.params.id), req.body, req.user));
+  const input = calendarEventDto.toInput(req.body);
+  const row = await calendarEventService.update(req.params.id, input, req.user.id);
+  res.json(calendarEventDto.toResponse(row));
 });
 
-export const remove = asyncHandler(async (req: any, res: Response) => {
-  await svc.remove(Number(req.params.id), req.user);
+export const remove = asyncHandler(async (req: Request, res: Response) => {
+  await calendarEventService.remove(req.params.id);
   res.json({ success: true });
 });
 
 export const join = asyncHandler(async (req: any, res: Response) => {
-  res.json(await svc.getJoinToken(Number(req.params.id), req.user));
+  res.json(await calendarEventService.getJoinToken(Number(req.params.id), req.user));
 });
