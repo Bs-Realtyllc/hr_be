@@ -5,14 +5,17 @@ function getLivekitConfig() {
   const apiKey    = process.env.LIVEKIT_API_KEY;
   const apiSecret = process.env.LIVEKIT_API_SECRET;
   const serverUrl = process.env.LIVEKIT_URL;
+  // LIVEKIT_HOST is the internal HTTP URL used for server-to-server API calls
+  // (RoomServiceClient). Falls back to LIVEKIT_URL when not set.
+  const hostUrl   = process.env.LIVEKIT_HOST ?? serverUrl;
 
-  if (!apiKey || !apiSecret || !serverUrl) {
+  if (!apiKey || !apiSecret || !serverUrl || !hostUrl) {
     throw Object.assign(
       new Error('LiveKit not configured on this server. Set LIVEKIT_API_KEY, LIVEKIT_API_SECRET, and LIVEKIT_URL.'),
       { status: 503 },
     );
   }
-  return { apiKey, apiSecret, serverUrl };
+  return { apiKey, apiSecret, serverUrl, hostUrl };
 }
 
 export function generateRoomName(): string {
@@ -24,8 +27,8 @@ export function generateRoomName(): string {
  * start_datetime is reached, not at scheduling time.
  */
 export async function createRoom(roomName: string, endDatetime: string): Promise<void> {
-  const { apiKey, apiSecret, serverUrl } = getLivekitConfig();
-  const svc = new RoomServiceClient(serverUrl, apiKey, apiSecret);
+  const { apiKey, apiSecret, hostUrl } = getLivekitConfig();
+  const svc = new RoomServiceClient(hostUrl, apiKey, apiSecret);
 
   await svc.createRoom({
     name: roomName,
@@ -73,8 +76,8 @@ export async function generateJoinToken(params: {
  * Safe to call even if the room has already been closed.
  */
 export async function closeRoom(roomName: string): Promise<void> {
-  const { apiKey, apiSecret, serverUrl } = getLivekitConfig();
-  const svc = new RoomServiceClient(serverUrl, apiKey, apiSecret);
+  const { apiKey, apiSecret, hostUrl } = getLivekitConfig();
+  const svc = new RoomServiceClient(hostUrl, apiKey, apiSecret);
 
   try {
     await svc.deleteRoom(roomName);
