@@ -4,7 +4,13 @@ import * as meetingDto from '../dtos/meeting.dto';
 import asyncHandler from '../middleware/asyncHandler';
 
 export const list = asyncHandler(async (req: any, res: Response) => {
-  const rows = await meetingService.list();
+  const from = req.query.from ? new Date(req.query.from as string) : undefined;
+  const to   = req.query.to   ? new Date(req.query.to   as string) : undefined;
+  const rows = await meetingService.list(
+    from && !isNaN(from.getTime()) ? from : undefined,
+    to   && !isNaN(to.getTime())   ? to   : undefined,
+    req.user,
+  );
   res.json(rows);
 });
 
@@ -12,6 +18,14 @@ export const create = asyncHandler(async (req: any, res: Response) => {
   const input = meetingDto.toCreateInput(req.body);
   const result = await meetingService.create(input, req.user.id);
   res.status(201).json(result);
+});
+
+
+
+export const update = asyncHandler(async (req: any, res: Response) => {
+  const input = meetingDto.toCreateInput(req.body);
+  const result = await meetingService.update(req.params.id, input, req.user);
+  res.json(result);
 });
 
 export const remove = asyncHandler(async (req: any, res: Response) => {

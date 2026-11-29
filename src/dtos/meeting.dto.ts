@@ -23,6 +23,8 @@ export interface MeetingCreateInput {
   start_datetime: string;
   end_datetime: string;
   attendees: string[];
+  recurrence_type?: 'daily' | 'weekly' | 'monthly' | null;
+  recurrence_end_date?: string | null;
 }
 
 export function toCreateInput(body: unknown): MeetingCreateInput {
@@ -38,12 +40,21 @@ export function toCreateInput(body: unknown): MeetingCreateInput {
     end_datetime: b.end_datetime,
     attendees: b.attendees || [],
   });
+
+  const validRecurrenceTypes = ['daily', 'weekly', 'monthly'];
+  const recurrence_type = validRecurrenceTypes.includes(b.recurrence_type) ? b.recurrence_type : null;
+  const recurrence_end_date = recurrence_type && b.recurrence_end_date && !isNaN(Date.parse(b.recurrence_end_date))
+    ? b.recurrence_end_date
+    : null;
+
   return {
     title: parsed.title,
     description: parsed.description ?? null,
     start_datetime: parsed.start_datetime,
     end_datetime: parsed.end_datetime,
     attendees: parsed.attendees as string[],
+    recurrence_type,
+    recurrence_end_date,
   };
 }
 

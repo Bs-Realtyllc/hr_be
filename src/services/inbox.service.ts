@@ -47,6 +47,8 @@ export async function createChannel(
   },
 ) {
   if (user.role !== 'admin') throw Object.assign(new Error('Admins only'), { status: 403 });
+  if (!data.name || !data.name.trim()) throw Object.assign(new Error('Channel name is required'), { status: 400 });
+  if (data.name.trim().length > 80) throw Object.assign(new Error('Channel name must be 80 characters or fewer'), { status: 400 });
   const slug = data.name.toLowerCase().replace(/[^a-z0-9-]/g, '-').replace(/-+/g, '-');
   const category = data.type === 'voice' ? 'voice' : 'text';
   const id = await repo.createChannel({
@@ -190,6 +192,9 @@ export async function editMessage(user: AuthUser, messageId: string, content: st
   const msg = await mongoRepo.getChannelMessageById(messageId);
   if (!msg) throw Object.assign(new Error('Message not found'), { status: 404 });
   if (msg.employee_id !== user.id) throw Object.assign(new Error('You can only edit your own messages'), { status: 403 });
+  // Block edits for users who are readonly in this channel
+  const memberRole = await repo.getMemberRole(user.id, msg.channel_id);
+  if (memberRole === 'readonly') throw Object.assign(new Error('You are read-only in this channel'), { status: 403 });
   await mongoRepo.updateChannelMessageContent(messageId, user.id, trimmed);
   return { id: messageId, content: trimmed, is_edited: 1 };
 }

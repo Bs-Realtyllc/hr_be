@@ -712,6 +712,9 @@ export const meetings = mysqlTable("meetings", {
 	updatedBy: int("updated_by").references(() => employees.id, { onDelete: "set null" } ),
 	createdAt: timestamp("created_at", { mode: 'date' }).defaultNow(),
 	updatedAt: timestamp("updated_at", { mode: 'date' }).defaultNow().onUpdateNow(),
+	recurrenceType: mysqlEnum("recurrence_type", ['daily', 'weekly', 'monthly']),
+	recurrenceEndDate: datetime("recurrence_end_date", { mode: 'string' }),
+	parentMeetingId: int("parent_meeting_id"),
 },
 (table) => [
 	index("created_by").on(table.createdBy),
@@ -720,6 +723,30 @@ export const meetings = mysqlTable("meetings", {
 ]);
 export type Meeting = typeof meetings.$inferSelect;
 export type NewMeeting = typeof meetings.$inferInsert;
+
+export const calendarEvents = mysqlTable("calendar_events", {
+	id: int().autoincrement().notNull(),
+	title: varchar({ length: 255 }).notNull(),
+	description: text(),
+	startDatetime: datetime("start_datetime", { mode: 'string' }).notNull(),
+	endDatetime: datetime("end_datetime", { mode: 'string' }).notNull(),
+	eventType: mysqlEnum("event_type", ['in-person', 'online']).notNull().default('in-person'),
+	location: varchar({ length: 500 }),
+	meetLink: varchar("meet_link", { length: 500 }),
+	livekitRoomName: varchar("livekit_room_name", { length: 255 }),
+	attendees: json().$type<string[]>(),
+	timeZone: varchar("time_zone", { length: 100 }),
+	createdBy: int("created_by").references(() => employees.id, { onDelete: "set null" }),
+	updatedBy: int("updated_by").references(() => employees.id, { onDelete: "set null" }),
+	createdAt: timestamp("created_at", { mode: 'date' }).defaultNow(),
+	updatedAt: timestamp("updated_at", { mode: 'date' }).defaultNow().onUpdateNow(),
+},
+(table) => [
+	index("idx_calendar_events_start").on(table.startDatetime),
+	primaryKey({ columns: [table.id], name: "calendar_events_id" }),
+]);
+export type CalendarEvent = typeof calendarEvents.$inferSelect;
+export type NewCalendarEvent = typeof calendarEvents.$inferInsert;
 
 export const milestones = mysqlTable("milestones", {
 	id: int().autoincrement().notNull(),

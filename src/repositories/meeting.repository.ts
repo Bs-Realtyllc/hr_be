@@ -18,13 +18,28 @@ const meetingsColumns = {
   updated_by: meetings.updatedBy,
   created_at: meetings.createdAt,
   updated_at: meetings.updatedAt,
+  recurrence_type: meetings.recurrenceType,
+  recurrence_end_date: meetings.recurrenceEndDate,
+  parent_meeting_id: meetings.parentMeetingId,
 };
 
 function insertedId(result: any): number {
   return result[0].insertId as number;
 }
 
-export async function findUpcomingScheduled() {
+export async function findUpcomingScheduled(from?: Date, to?: Date, userId?: number, userEmail?: string, isAdmin?: boolean) {
+  const conditions = [eq(meetings.status, 'scheduled')];
+  if (from && to) {
+    // Overlap: meeting starts before `to` AND ends after `from`
+    conditions.push(sql`${meetings.startDatetime} < ${toUtcMysql(to.toISOString())}`);
+    conditions.push(sql`${meetings.endDatetime} > ${toUtcMysql(from.toISOString())}`);
+  } else {
+    // Default: show meetings from the last 7 days onward
+    conditions.push(sql`${meetings.startDatetime} >= DATE_SUB(UTC_TIMESTAMP(), INTERVAL 7 DAY)`);
+  }
+  if (!isAdmin && userId) {
+    conditions.push(sql`(${meetings.createdBy} = ${userId} OR JSON_CONTAINS(${meetings.attendees}, JSON_QUOTE(${userEmail ?? ''})))`);
+  }
   return db
     .select({
       ...meetingsColumns,
@@ -32,16 +47,32 @@ export async function findUpcomingScheduled() {
     })
     .from(meetings)
     .leftJoin(employees, eq(meetings.createdBy, employees.id))
-    .where(and(eq(meetings.status, 'scheduled'), sql`${meetings.startDatetime} >= DATE_SUB(UTC_TIMESTAMP(), INTERVAL 7 DAY)`))
+    .where(and(...conditions))
     .orderBy(asc(meetings.startDatetime));
+}
+
+export async function findByIdFull(id: number | string) {
+  const rows = await db
+    .select({ ...meetingsColumns, creator_name: employees.name })
+    .from(meetings)
+    .leftJoin(employees, eq(meetings.createdBy, employees.id))
+    .where(eq(meetings.id, Number(id)))
+    .limit(1);
+  return rows[0] || null;
+}
+
+/** Converts any datetime string (ISO with/without Z, MySQL format) to "YYYY-MM-DD HH:mm:ss" in UTC.
+ *  This prevents Node.js local-timezone conversion from changing the stored instant. */
+function toUtcMysql(dt: string): string {
+  return new Date(dt).toISOString().slice(0, 19).replace('T', ' ');
 }
 
 export async function create(data: any) {
   const result = await db.insert(meetings).values({
     title: data.title,
     description: data.description,
-    startDatetime: data.start_datetime,
-    endDatetime: data.end_datetime,
+    startDatetime: toUtcMysql(data.start_datetime),
+    endDatetime: toUtcMysql(data.end_datetime),
     attendees: data.attendees || [],
     googleEventId: data.google_event_id,
     meetLink: data.meet_link,
@@ -49,6 +80,9 @@ export async function create(data: any) {
     livekitRoomStatus: 'pending',
     createdBy: data.created_by,
     createdAt: new Date(),
+    recurrenceType: data.recurrence_type ?? null,
+    recurrenceEndDate: data.recurrence_end_date ? toUtcMysql(data.recurrence_end_date) : null,
+    parentMeetingId: data.parent_meeting_id ?? null,
   } as any);
   return insertedId(result);
 }
@@ -56,6 +90,19 @@ export async function create(data: any) {
 export async function findById(id: number | string) {
   const rows = await db.select(meetingsColumns).from(meetings).where(eq(meetings.id, Number(id))).limit(1);
   return rows[0] || null;
+}
+
+export async function updateFields(id: number, data: any, actorId: number) {
+  await db.update(meetings).set({
+    title: data.title,
+    description: data.description,
+    startDatetime: toUtcMysql(data.start_datetime),
+    endDatetime: toUtcMysql(data.end_datetime),
+    attendees: data.attendees || [],
+    updatedBy: actorId,
+    recurrenceType: data.recurrence_type ?? null,
+    recurrenceEndDate: data.recurrence_end_date ? toUtcMysql(data.recurrence_end_date) : null,
+  } as any).where(eq(meetings.id, id));
 }
 
 export async function cancel(id: number | string, actorId: number | null = null) {
@@ -120,8 +167,8 @@ export async function upsertFromGoogleEvent({
     .values({
       title,
       description,
-      startDatetime: start_datetime,
-      endDatetime: end_datetime,
+      startDatetime: toUtcMysql(start_datetime),
+      endDatetime: toUtcMysql(end_datetime),
       attendees: attendeesArray,
       googleEventId: google_event_id,
       meetLink: meet_link,

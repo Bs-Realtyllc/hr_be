@@ -7,7 +7,6 @@ export function shapeGoogleEvent(event: any) {
   if (!event.start) return null;
   const startDt = toMySQLDatetime(event.start.dateTime || `${event.start.date}T00:00:00`);
   const endDt = toMySQLDatetime(event.end?.dateTime || `${event.end?.date}T00:00:00`);
-  const meetLink = event.conferenceData?.entryPoints?.find((e: any) => e.entryPointType === 'video')?.uri || null;
   const attendees = JSON.stringify((event.attendees || []).map((a: any) => a.email));
 
   return {
@@ -17,6 +16,6 @@ export function shapeGoogleEvent(event: any) {
     end_datetime: endDt,
     attendees,
     google_event_id: event.id,
-    meet_link: meetLink,
+    meet_link: null,
   };
 }

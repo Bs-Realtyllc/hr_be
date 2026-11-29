@@ -38,8 +38,9 @@ export async function createRoom(roomName: string, endDatetime: string): Promise
 }
 
 /**
- * Issues a time-scoped JWT for a participant to join a meeting room.
- * TTL is set to the remaining meeting duration plus a 5-minute buffer.
+ * Issues a JWT for a participant to join a meeting room.
+ * Fixed 8-hour TTL so tokens remain valid regardless of when the user joins
+ * relative to the scheduled meeting window.
  */
 export async function generateJoinToken(params: {
   roomName: string;
@@ -49,8 +50,7 @@ export async function generateJoinToken(params: {
 }): Promise<string> {
   const { apiKey, apiSecret } = getLivekitConfig();
 
-  const endMs     = new Date(params.endDatetime).getTime();
-  const ttlSeconds = Math.max(60, Math.ceil((endMs - Date.now()) / 1000) + 300);
+  const ttlSeconds = 8 * 60 * 60; // 8 hours — join any time
 
   const at = new AccessToken(apiKey, apiSecret, {
     identity: String(params.userId),

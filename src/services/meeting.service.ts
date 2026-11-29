@@ -1,6 +1,7 @@
 import * as meetingRepo from '../repositories/meeting.repository';
 import * as livekitSvc  from './meetingLivekit.service';
 import AppError from '../pkg/AppError';
+import { sendPlatformMail } from '../pkg/mailer';
 import type { MeetingCreateInput } from '../dtos/meeting.dto';
 const gc = require('../services/googleCalendar');
 
@@ -11,8 +12,8 @@ interface AuthUser {
   role: string;
 }
 
-export async function list() {
-  return meetingRepo.findUpcomingScheduled();
+export async function list(from?: Date, to?: Date, user?: AuthUser) {
+  return meetingRepo.findUpcomingScheduled(from, to, user?.id, user?.email, user?.role === 'admin');
 }
 
 export async function create(data: MeetingCreateInput, actorId: number) {
@@ -45,19 +46,98 @@ export async function create(data: MeetingCreateInput, actorId: number) {
   const id = await meetingRepo.create({
     ...data,
     google_event_id:    googleEventId,
-    meet_link:          null, // Google Meet removed; platform provides the room
+    meet_link:          null,
     livekit_room_name:  livekitRoomName,
     created_by:         actorId,
   });
 
-  return {
-    id,
-    title:            data.title,
-    start_datetime:   data.start_datetime,
-    end_datetime:     data.end_datetime,
-    livekit_room_name: livekitRoomName,
-    googleEventId,
-  };
+  // Re-fetch the full row (includes creator_name join) so the frontend
+  // gets a complete MeetingEvent object back from POST, not a partial one.
+  const fullMeeting = await meetingRepo.findByIdFull(id);
+
+  // Send meeting invite email to all attendees (best-effort, non-blocking)
+  sendMeetingInviteEmails(fullMeeting, data.attendees).catch((err: Error) =>
+    console.error('[meetings] Invite email failed:', err.message),
+  );
+
+  return fullMeeting;
+}
+
+function buildMeetingInviteHtml(meeting: any, calendarUrl: string): string {
+  const start = new Date(meeting.start_datetime + (meeting.start_datetime.endsWith('Z') ? '' : 'Z'));
+  const end   = new Date(meeting.end_datetime   + (meeting.end_datetime.endsWith('Z')   ? '' : 'Z'));
+  const fmt = (d: Date) =>
+    d.toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric',
+                                  hour: '2-digit', minute: '2-digit', timeZoneName: 'short', timeZone: 'UTC' });
+  const organizer = meeting.creator_name || 'HR Platform';
+
+  return `
+    <div style="font-family:Arial,sans-serif;max-width:560px;margin:0 auto;color:#1a1a2e">
+      <div style="background:#2563eb;padding:24px 32px;border-radius:8px 8px 0 0">
+        <h1 style="margin:0;color:#fff;font-size:20px">📅 Meeting Invitation</h1>
+      </div>
+      <div style="background:#f8fafc;padding:24px 32px;border:1px solid #e2e8f0;border-top:none;border-radius:0 0 8px 8px">
+        <h2 style="margin:0 0 16px;font-size:18px;color:#0f172a">${meeting.title}</h2>
+        <table style="width:100%;border-collapse:collapse;margin-bottom:16px">
+          <tr>
+            <td style="padding:6px 0;color:#64748b;width:90px">Organizer</td>
+            <td style="padding:6px 0;font-weight:600">${organizer}</td>
+          </tr>
+          <tr>
+            <td style="padding:6px 0;color:#64748b">Start</td>
+            <td style="padding:6px 0">${fmt(start)}</td>
+          </tr>
+          <tr>
+            <td style="padding:6px 0;color:#64748b">End</td>
+            <td style="padding:6px 0">${fmt(end)}</td>
+          </tr>
+          ${meeting.description ? `
+          <tr>
+            <td style="padding:6px 0;color:#64748b;vertical-align:top">Agenda</td>
+            <td style="padding:6px 0">${meeting.description}</td>
+          </tr>` : ''}
+        </table>
+        <div style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:6px;padding:16px;text-align:center">
+          <p style="margin:0 0 12px;color:#1e40af;font-size:14px">
+            The meeting room opens automatically at the scheduled time.<br/>
+            Click below to open the HR Platform calendar.
+          </p>
+          <a href="${calendarUrl}" style="display:inline-block;background:#2563eb;color:#fff;text-decoration:none;padding:10px 24px;border-radius:6px;font-weight:600;font-size:14px">
+            Open Calendar &amp; Join
+          </a>
+        </div>
+        <p style="margin:16px 0 0;font-size:12px;color:#94a3b8;text-align:center">
+          HR Platform — this is an automated message, please do not reply.
+        </p>
+      </div>
+    </div>`;
+}
+
+async function sendMeetingInviteEmails(meeting: any, attendees: string[]) {
+  if (!attendees?.length) return;
+  const calendarUrl = `${process.env.FRONTEND_URL || 'http://localhost:6001'}/calendar`;
+  const html    = buildMeetingInviteHtml(meeting, calendarUrl);
+  const subject = `Meeting Invitation: ${meeting.title}`;
+  const results = await Promise.allSettled(
+    attendees.map(email => sendPlatformMail(email, subject, html)),
+  );
+  results.forEach((result, i) => {
+    if (result.status === 'fulfilled') {
+      console.log(`[meetings] Invite email sent → ${attendees[i]}`);
+    } else {
+      console.error(`[meetings] Invite email FAILED → ${attendees[i]}:`, (result.reason as Error)?.message);
+    }
+  });
+}
+
+export async function update(id: string, data: MeetingCreateInput, user: AuthUser) {
+  const meeting: any = await meetingRepo.findById(id);
+  if (!meeting) throw new AppError('Meeting not found', 404);
+  if (meeting.created_by !== user.id && user.role !== 'admin') {
+    throw new AppError('Not authorized', 403);
+  }
+  await meetingRepo.updateFields(Number(id), data, user.id);
+  return meetingRepo.findByIdFull(id);
 }
 
 export async function remove(id: string, user: AuthUser) {
@@ -82,20 +162,17 @@ export async function remove(id: string, user: AuthUser) {
 
 /**
  * Returns a LiveKit join token for the requesting user.
- * Validates: attendee eligibility, meeting status, and timing window.
+ * Anyone invited (or any admin) can join at any time — before, during, or
+ * after the scheduled window, matching Google Meet behaviour.
+ * The room is created on-demand if it has not been activated yet.
  */
 export async function getJoinToken(meetingId: string, user: AuthUser) {
   const meeting: any = await meetingRepo.findById(meetingId);
   if (!meeting) throw new AppError('Meeting not found', 404);
   if (meeting.status === 'cancelled') throw new AppError('Meeting has been cancelled', 410);
 
-  // Allow joining up to 5 minutes before the scheduled start
-  const fiveMinEarly = new Date(meeting.start_datetime).getTime() - 5 * 60 * 1000;
-  if (Date.now() < fiveMinEarly) {
-    throw new AppError('Meeting has not started yet', 403);
-  }
-  if (meeting.livekit_room_status === 'closed') {
-    throw new AppError('Meeting has ended', 410);
+  if (!meeting.livekit_room_name) {
+    throw new AppError('Meeting room is not configured', 500);
   }
 
   // Check attendee access — organiser is always allowed
@@ -106,14 +183,11 @@ export async function getJoinToken(meetingId: string, user: AuthUser) {
     throw new AppError('You are not invited to this meeting', 403);
   }
 
-  if (!meeting.livekit_room_name) {
-    throw new AppError('Meeting room is not configured', 500);
-  }
-
-  // If the room is still pending but we're within the join window,
-  // the scheduler will activate it within the next tick (≤ 1 min).
-  if (meeting.livekit_room_status === 'pending') {
-    throw new AppError('Meeting room is not ready yet — please try again in a moment', 503);
+  // Create the LiveKit room on-demand if it isn't active yet.
+  // createRoom is idempotent — safe to call even if the room already exists.
+  if (meeting.livekit_room_status !== 'active') {
+    await livekitSvc.createRoom(meeting.livekit_room_name, meeting.end_datetime);
+    await meetingRepo.updateLivekitStatus(Number(meetingId), 'active');
   }
 
   const token = await livekitSvc.generateJoinToken({
@@ -139,8 +213,10 @@ export async function endMeeting(meetingId: string, user: AuthUser, io?: any) {
   if (meeting.created_by !== user.id && user.role !== 'admin') {
     throw new AppError('Not authorized', 403);
   }
+  // Idempotent: if the room is already closed (double-click, reconnect race,
+  // or prior cancel) treat as success — the goal is already achieved.
   if (meeting.livekit_room_status === 'closed') {
-    throw new AppError('Meeting is already closed', 409);
+    return;
   }
 
   if (meeting.livekit_room_name && meeting.livekit_room_status === 'active') {
