@@ -38,6 +38,7 @@ export const calendarEvents = mysqlTable("calendar_events", {
 	eventType: mysqlEnum("event_type", ['in-person','online']).notNull(),
 	location: varchar({ length: 255 }),
 	meetLink: varchar("meet_link", { length: 500 }),
+	livekitRoomName: varchar("livekit_room_name", { length: 255 }),
 	attendees: json().$type<string[]>(),
 	// IANA zone the times were entered in (e.g. "America/New_York"). Times are
 	// stored in UTC; this only lets the edit form reopen in that zone.
@@ -737,6 +738,8 @@ export const meetings = mysqlTable("meetings", {
 	attendees: json().$type<string[]>(),
 	googleEventId: varchar("google_event_id", { length: 255 }),
 	meetLink: varchar("meet_link", { length: 500 }),
+	livekitRoomName: varchar("livekit_room_name", { length: 255 }),
+	livekitRoomStatus: mysqlEnum("livekit_room_status", ['pending','active','closed']).default('pending').notNull(),
 	// IANA zone the meeting was scheduled in (also the zone Google shows it in).
 	// Times are stored in UTC; this only lets the edit form reopen in that zone.
 	timeZone: varchar("time_zone", { length: 64 }),
@@ -745,6 +748,9 @@ export const meetings = mysqlTable("meetings", {
 	updatedBy: int("updated_by").references(() => employees.id, { onDelete: "set null" } ),
 	createdAt: timestamp("created_at", { mode: 'date' }).defaultNow(),
 	updatedAt: timestamp("updated_at", { mode: 'date' }).defaultNow().onUpdateNow(),
+	recurrenceType: mysqlEnum("recurrence_type", ['daily', 'weekly', 'monthly']),
+	recurrenceEndDate: datetime("recurrence_end_date", { mode: 'string' }),
+	parentMeetingId: int("parent_meeting_id"),
 },
 (table) => [
 	index("created_by").on(table.createdBy),

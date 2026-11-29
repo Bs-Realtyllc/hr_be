@@ -17,6 +17,7 @@ import swaggerSpec from "./src/swagger";
 import routes from "./src/routes";
 import { db } from "./src/config/database";
 import { renewWebhookChannelIfNeeded } from "./src/services/googleCalendar";
+import * as meetingRoomScheduler from "./src/services/meetingRoomScheduler";
 import * as weeklyReminder from "./src/services/weeklyReminder";
 import * as shiftAutoClose from "./src/services/shiftAutoClose";
 import * as logPartitions from "./src/pkg/maintainLogPartitions";
@@ -109,8 +110,34 @@ app.use(
 
 // credentials: true + an explicit/reflected origin (never "*") is required for the
 // browser to actually send back the trustedDevice cookie set by the 2FA login flow.
+//
+// CORS origin resolution order:
+//   1. FRONTEND_URL env var (single origin, e.g. production domain)
+//   2. CORS_EXTRA_ORIGINS env var (comma-separated list of additional origins)
+//   3. Any localhost / 127.x / 192.168.x.x / 10.x.x.x origin is always allowed
+//      so LAN devices and dev machines can reach the API without touching .env.
+const _pinnedOrigin = process.env.FRONTEND_URL;
+const _extraOrigins = (process.env.CORS_EXTRA_ORIGINS ?? '')
+  .split(',').map(s => s.trim()).filter(Boolean);
+
+function isAllowedOrigin(origin: string | undefined): boolean {
+  if (!origin) return true; // non-browser requests (curl, mobile, Postman)
+  if (_pinnedOrigin && origin === _pinnedOrigin) return true;
+  if (_extraOrigins.includes(origin)) return true;
+  try {
+    const { hostname } = new URL(origin);
+    return (
+      hostname === 'localhost' ||
+      /^127\./.test(hostname) ||
+      /^192\.168\./.test(hostname) ||
+      /^10\./.test(hostname) ||
+      /^172\.(1[6-9]|2\d|3[01])\./.test(hostname)
+    );
+  } catch { return false; }
+}
+
 app.use(cors({
-  origin: process.env.FRONTEND_URL || true,
+  origin: (origin, cb) => cb(null, isAllowedOrigin(origin) ? (origin ?? true) : false),
   credentials: true,
   allowedHeaders: ['Content-Type', 'Authorization', 'x-trace-id'],
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
@@ -174,6 +201,7 @@ async function start() {
   /* Attach Socket.IO for Inbox real-time events */
   const io = attachInboxSocket(httpServer);
   app.set('io', io);
+  meetingRoomScheduler.setIo(io);
   console.log(`✔ Inbox WebSocket     →  ws://localhost:${ENV.PORT}/ws/inbox`);
 
   httpServer.listen(ENV.PORT, () => {
@@ -198,6 +226,7 @@ async function start() {
   weeklyReminder.start();
   shiftAutoClose.start();
   logPartitions.start();
+  meetingRoomScheduler.start();
 }
 
 start();

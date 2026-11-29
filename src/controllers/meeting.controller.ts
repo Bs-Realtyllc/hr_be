@@ -24,3 +24,19 @@ export const remove = asyncHandler(async (req: any, res: Response) => {
   await meetingService.remove(req.params.id, req.user);
   res.json({ success: true });
 });
+
+export const join = asyncHandler(async (req: any, res: Response) => {
+  const result = await meetingService.getJoinToken(req.params.id, req.user);
+  res.json(result);
+});
+
+export const end = asyncHandler(async (req: any, res: Response) => {
+  const io = req.app.get('io');
+  await meetingService.endMeeting(req.params.id, req.user, io);
+  res.json({ success: true });
+});
+
+export const status = asyncHandler(async (req: any, res: Response) => {
+  const result = await meetingService.getMeetingStatus(req.params.id, req.user.id);
+  res.json(result);
+});

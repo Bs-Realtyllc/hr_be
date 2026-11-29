@@ -75,8 +75,6 @@ const modules: Array<{ path: string; router: Router }> = [
   { path: '/designations', router: designationRoutes },
   { path: '/org-chart',    router: orgChartRoutes },
   { path: '/tracker',      router: trackerRoutes },
-
-
 ];
 
 const router = Router();

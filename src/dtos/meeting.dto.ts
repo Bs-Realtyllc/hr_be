@@ -33,6 +33,8 @@ export interface MeetingCreateInput {
    * either way). Null → APP_TIMEZONE for Google.
    */
   time_zone: string | null;
+  recurrence_type?: 'daily' | 'weekly' | 'monthly' | null;
+  recurrence_end_date?: string | null;
 }
 
 export function toCreateInput(body: unknown): MeetingCreateInput {
@@ -49,6 +51,13 @@ export function toCreateInput(body: unknown): MeetingCreateInput {
     attendees: b.attendees || [],
     time_zone: b.time_zone || null,
   });
+
+  const validRecurrenceTypes = ['daily', 'weekly', 'monthly'];
+  const recurrence_type = validRecurrenceTypes.includes(b.recurrence_type) ? b.recurrence_type : null;
+  const recurrence_end_date = recurrence_type && b.recurrence_end_date && !isNaN(Date.parse(b.recurrence_end_date))
+    ? b.recurrence_end_date
+    : null;
+
   return {
     title: parsed.title,
     description: parsed.description ?? null,
@@ -56,6 +65,8 @@ export function toCreateInput(body: unknown): MeetingCreateInput {
     end_datetime: parsed.end_datetime,
     attendees: [...new Set(parsed.attendees.map((email) => email.toLowerCase()))],
     time_zone: parsed.time_zone ?? null,
+    recurrence_type,
+    recurrence_end_date,
   };
 }
 

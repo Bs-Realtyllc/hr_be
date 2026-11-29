@@ -112,6 +112,10 @@ export async function createMeetingEvent({
   const auth = await getAuthenticatedClient();
   const calendar = google.calendar({ version: 'v3', auth });
 
+  const joinNote = process.env.FRONTEND_URL
+    ? `\n\nJoin via HR Platform: ${process.env.FRONTEND_URL}/meetings`
+    : '\n\nJoin via the HR Platform.';
+
   const { data } = await calendar.events.insert({
     calendarId: 'primary',
     conferenceDataVersion: 1,
@@ -122,17 +126,10 @@ export async function createMeetingEvent({
       start: eventTime(startDateTime, timeZone),
       end: eventTime(endDateTime, timeZone),
       attendees: (attendees || []).map((email) => ({ email })),
-      conferenceData: {
-        createRequest: {
-          requestId: `meet-${Date.now()}`,
-          conferenceSolutionKey: { type: 'hangoutsMeet' },
-        },
-      },
     },
   });
 
-  const meetLink = data.conferenceData?.entryPoints?.find((e: any) => e.entryPointType === 'video')?.uri || null;
-  return { googleEventId: data.id, meetLink };
+  return { googleEventId: data.id, meetLink: null };
 }
 
 /** Edits an event made by createMeetingEvent. Only these fields change, so its Meet link is kept. */

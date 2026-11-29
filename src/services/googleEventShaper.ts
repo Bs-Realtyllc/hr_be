@@ -25,7 +25,6 @@ export function shapeGoogleEvent(event: any) {
   if (!event.start) return null;
   const startDt = googleTimeToDatetime(event.start);
   const endDt = googleTimeToDatetime(event.end);
-  const meetLink = event.conferenceData?.entryPoints?.find((e: any) => e.entryPointType === 'video')?.uri || null;
   const attendees = JSON.stringify((event.attendees || []).map((a: any) => a.email));
 
   return {
@@ -37,6 +36,6 @@ export function shapeGoogleEvent(event: any) {
     google_event_id: event.id,
     // The zone the event is shown in on Google, when it has one
     time_zone: event.start.timeZone || null,
-    meet_link: meetLink,
+    meet_link: null,
   };
 }

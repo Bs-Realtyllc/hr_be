@@ -134,6 +134,12 @@ export function attachInboxSocket(httpServer: HttpServer) {
     /* ── message:edit ────────────────────────────────────────── */
     socket.on('message:edit', async (data: { messageId: string; content: string; channelId: number }) => {
       try {
+        // Reject readonly members early — service also checks, but this avoids a DB round-trip
+        const memberRole = await repo.getMemberRole(user.id, data.channelId);
+        if (memberRole === 'readonly') {
+          socket.emit('error', { code: 403, message: 'You are read-only in this channel' });
+          return;
+        }
         const result = await inboxService.editMessage(user, data.messageId, data.content);
         io.to(`channel:${data.channelId}`).emit('message:edited', result);
       } catch (err: any) {
@@ -174,7 +180,11 @@ export function attachInboxSocket(httpServer: HttpServer) {
 
       if (typingTimers.has(key)) clearTimeout(typingTimers.get(key)!);
       typingTimers.set(key, setTimeout(() => {
-        typingState.get(channelId)?.delete(user.name);
+        const users = typingState.get(channelId);
+        if (users) {
+          users.delete(user.name);
+          if (users.size === 0) typingState.delete(channelId);
+        }
         io.to(`channel:${channelId}`).emit('typing:update', {
           channelId,
           users: Array.from(typingState.get(channelId) ?? []),
@@ -185,7 +195,11 @@ export function attachInboxSocket(httpServer: HttpServer) {
 
     socket.on('typing:stop', (channelId: string) => {
       const key = getTypingKey(channelId, user.id);
-      typingState.get(channelId)?.delete(user.name);
+      const users = typingState.get(channelId);
+      if (users) {
+        users.delete(user.name);
+        if (users.size === 0) typingState.delete(channelId);
+      }
       io.to(`channel:${channelId}`).emit('typing:update', {
         channelId,
         users: Array.from(typingState.get(channelId) ?? []),
@@ -326,6 +340,7 @@ export function attachInboxSocket(httpServer: HttpServer) {
       typingState.forEach((users, channelId) => {
         if (users.has(user.name)) {
           users.delete(user.name);
+          if (users.size === 0) typingState.delete(channelId);
           io.to(`channel:${channelId}`).emit('typing:update', { channelId, users: Array.from(users) });
         }
       });
