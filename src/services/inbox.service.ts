@@ -47,6 +47,8 @@ export async function createChannel(
   },
 ) {
   if (user.role !== 'admin') throw Object.assign(new Error('Admins only'), { status: 403 });
+  if (!data.name || !data.name.trim()) throw Object.assign(new Error('Channel name is required'), { status: 400 });
+  if (data.name.trim().length > 80) throw Object.assign(new Error('Channel name must be 80 characters or fewer'), { status: 400 });
   const slug = data.name.toLowerCase().replace(/[^a-z0-9-]/g, '-').replace(/-+/g, '-');
   const category = data.type === 'voice' ? 'voice' : 'text';
   const id = await repo.createChannel({
@@ -131,12 +133,17 @@ export async function getVoiceToken(user: AuthUser, channelId: number) {
     identity: String(user.id),
     name: user.name,
     ttl: '2h',
+    // Server-signed, so other participants can trust it — the client lets
+    // admins/leads lower someone else's raised hand based on this role.
+    metadata: JSON.stringify({ role: user.role }),
   });
   at.addGrant({
     roomJoin: true,
     room: `inbox-voice-${channelId}`,
     canPublish: true,
     canSubscribe: true,
+    canPublishData: true,       // "lower hand" requests between participants
+    canUpdateOwnMetadata: true, // raise hand is stored as a participant attribute
   });
 
   const token = await at.toJwt();
@@ -190,6 +197,9 @@ export async function editMessage(user: AuthUser, messageId: string, content: st
   const msg = await mongoRepo.getChannelMessageById(messageId);
   if (!msg) throw Object.assign(new Error('Message not found'), { status: 404 });
   if (msg.employee_id !== user.id) throw Object.assign(new Error('You can only edit your own messages'), { status: 403 });
+  // Block edits for users who are readonly in this channel
+  const memberRole = await repo.getMemberRole(user.id, msg.channel_id);
+  if (memberRole === 'readonly') throw Object.assign(new Error('You are read-only in this channel'), { status: 403 });
   await mongoRepo.updateChannelMessageContent(messageId, user.id, trimmed);
   return { id: messageId, content: trimmed, is_edited: 1 };
 }
@@ -296,6 +306,24 @@ export async function joinVoice(user: AuthUser, channelId: number) {
 
 export async function leaveVoice(user: AuthUser, channelId: number) {
   await repo.leaveVoiceChannel(channelId, user.id);
+  return repo.getVoicePresenceByChannel(channelId);
+}
+
+/** Voice channels the user is currently listed in, other than `exceptChannelId`. */
+export async function otherVoiceChannels(userId: number, exceptChannelId?: number) {
+  const ids = await repo.getVoiceChannelIdsForEmployee(userId);
+  return ids.filter(id => id !== exceptChannelId);
+}
+
+/** Removes the user from every voice channel and returns the updated occupants of each one they left. */
+export async function leaveAllVoice(userId: number) {
+  const ids = await repo.getVoiceChannelIdsForEmployee(userId);
+  await repo.leaveAllVoiceChannels(userId);
+  return Promise.all(ids.map(async channelId => ({ channelId, occupants: await repo.getVoicePresenceByChannel(channelId) })));
+}
+
+/** Current occupants of one voice channel. */
+export async function voiceOccupants(channelId: number) {
   return repo.getVoicePresenceByChannel(channelId);
 }
 

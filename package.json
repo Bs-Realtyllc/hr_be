@@ -12,7 +12,8 @@
     "create-admin": "node dist/src/db/create-admin.js",
     "generate:openapi": "npm run build && node scripts/generate-openapi.js",
     "setup:minio": "tsx scripts/setup-minio.ts",
-    "partitions:maintain": "node dist/src/pkg/maintainLogPartitions.js"
+    "partitions:maintain": "node dist/src/pkg/maintainLogPartitions.js",
+    "db:check-sync": "tsx scripts/check-db-sync.ts"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",

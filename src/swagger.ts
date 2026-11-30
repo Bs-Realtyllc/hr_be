@@ -9,6 +9,55 @@ const ERR403 = {
   content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } },
 };
 
+const ERR = (description: string) => ({
+  description,
+  content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } },
+});
+
+// ?from=&to= on the calendar lists (calendar events, meetings): exact
+// instants, so "a day" or "a month" is the viewer's own (the frontend sends
+// its local boundaries). Items overlapping [from, to) are returned.
+const RANGE_PARAMS = [
+  {
+    name: "from",
+    in: "query",
+    required: false,
+    description:
+      "Start of the range, ISO 8601 with a timezone. Items that end after this instant. URL-encode a + offset as %2B (an unencoded + is also accepted).",
+    schema: { type: "string", format: "date-time", example: "2026-11-01T00:00:00+05:45" },
+  },
+  {
+    name: "to",
+    in: "query",
+    required: false,
+    description: "End of the range (not included), ISO 8601 with a timezone. Items that start before this instant.",
+    schema: { type: "string", format: "date-time", example: "2026-12-01T00:00:00+05:45" },
+  },
+];
+
+const ID_PARAM = { name: "id", in: "path", required: true, schema: { type: "integer" } };
+
+// Calendar times (meetings, calendar events) are exact instants.
+const INSTANT_OUT = {
+  type: "string",
+  format: "date-time",
+  description: "Exact instant, always returned in UTC. Show it in the viewer's own timezone.",
+  example: "2026-11-28T04:15:00.000Z",
+};
+const TIME_ZONE_OUT = {
+  type: "string",
+  nullable: true,
+  description: "IANA zone the times were entered in (null for older items). Times are exact either way; this lets an edit form reopen in that zone.",
+  example: "America/New_York",
+};
+
+const INSTANT_IN = {
+  type: "string",
+  format: "date-time",
+  description:
+    "Exact instant, ISO 8601 with a timezone (Z or ±HH:MM). A time without a zone is refused (400).",
+};
+
 const options = {
   definition: {
     openapi: "3.0.0",
@@ -32,7 +81,12 @@ const options = {
       { name: "Standups", description: "Async daily standup feed" },
       {
         name: "Projects",
-        description: "Projects, assignments, milestones, and services",
+        description: "Projects, assignments, modules, and services",
+      },
+      {
+        name: "Issues",
+        description:
+          "Native in-house issue tracker scoped to a project: issues, labels, comments, activity log, links, and attachments.",
       },
       { name: "Servers", description: "Server and environment configs" },
       {
@@ -67,6 +121,7 @@ const options = {
       },
       { name: "Departments", description: "Active departments" },
       { name: "Designations", description: "Active designations" },
+      { name: "Org Chart", description: "Reporting structure for the org chart page" },
       { name: "Reports", description: "Monthly report file submissions" },
       { name: "Dashboard", description: "Aggregate stats and trends" },
       {
@@ -76,6 +131,10 @@ const options = {
       {
         name: "Meetings",
         description: "Scheduled meetings backed by Google Calendar",
+      },
+      {
+        name: "Calendar Events",
+        description: "Company events on the calendar page (team lunch, town hall…). Admins manage them; everyone can view.",
       },
       {
         name: "Discord",
@@ -676,6 +735,13 @@ const options = {
               items: { type: "string", format: "uri" },
             },
             status: { type: "string", enum: ["active", "archived", "on_hold"] },
+            code: {
+              type: "string",
+              nullable: true,
+              example: "QA",
+              description:
+                "Short uppercase code used to build human-readable issue keys (e.g. QA-1). Auto-derived from the name if not supplied at creation; immutable afterward.",
+            },
             start_date: { type: "string", format: "date", nullable: true },
             expected_end_date: {
               type: "string",
@@ -693,34 +759,32 @@ const options = {
               properties: {
                 assigned_role: {
                   type: "string",
-                  enum: [
-                    "lead",
-                    "backend",
-                    "frontend",
-                    "ui_ux",
-                    "qa",
-                    "devops",
-                  ],
+                  enum: ["admin", "member", "viewer"],
                 },
-                milestones: {
+                modules: {
                   type: "array",
-                  items: { $ref: "#/components/schemas/Milestone" },
+                  items: { $ref: "#/components/schemas/Module" },
                 },
               },
             },
           ],
         },
-        Milestone: {
+        Module: {
           type: "object",
+          description: "Replaces the old Milestone — a module has real ownership (lead_id) and its own subset of the team (see /projects/{id}/modules/{mid}/members), not just a label with a deadline.",
           properties: {
             id: { type: "integer" },
             project_id: { type: "integer" },
-            title: { type: "string" },
-            due_date: { type: "string", format: "date" },
+            name: { type: "string" },
+            description: { type: "string", nullable: true },
+            start_date: { type: "string", format: "date", nullable: true },
+            target_date: { type: "string", format: "date" },
             status: {
               type: "string",
-              enum: ["pending", "in_progress", "completed"],
+              enum: ["backlog", "planned", "in_progress", "completed", "cancelled"],
             },
+            lead_id: { type: "integer", nullable: true },
+            lead_name: { type: "string", nullable: true },
           },
         },
         Assignment: {
@@ -734,9 +798,122 @@ const options = {
             profile_picture: { type: "string", nullable: true },
             role: {
               type: "string",
-              enum: ["lead", "backend", "frontend", "ui_ux", "qa", "devops"],
+              description: "Permission tier (not the person's HR-wide role) — admin can manage this project's team/modules without a global HR admin; viewer cannot write issues.",
+              enum: ["admin", "member", "viewer"],
             },
             timezone: { type: "string" },
+          },
+        },
+        IssueLabel: {
+          type: "object",
+          properties: {
+            id: { type: "integer" },
+            name: { type: "string" },
+            color: { type: "string", example: "#6b7280" },
+          },
+        },
+        Issue: {
+          type: "object",
+          properties: {
+            id: { type: "integer" },
+            project_id: { type: "integer" },
+            project_name: { type: "string", description: "Only present on GET /issues/mine, which spans multiple projects." },
+            sequence_number: { type: "integer", description: "Per-project counter, assigned atomically at creation." },
+            issue_key: { type: "string", example: "QA-1", description: "project.code + '-' + sequence_number. Only present on GET /issues (list), not create/update responses." },
+            title: { type: "string" },
+            description: { type: "string", nullable: true },
+            status: {
+              type: "string",
+              enum: ["backlog", "todo", "in_progress", "done", "cancelled"],
+            },
+            priority: {
+              type: "string",
+              enum: ["urgent", "high", "medium", "low", "none"],
+            },
+            type: {
+              type: "string",
+              enum: ["epic", "story", "task", "bug", "subtask"],
+              description:
+                "Epics never have a parent_issue_id; subtasks always require one pointing at a story/task/bug; story/task/bug may optionally point at an epic.",
+            },
+            parent_issue_id: { type: "integer", nullable: true },
+            assignee_id: { type: "integer", nullable: true },
+            assignee_name: { type: "string", nullable: true },
+            module_id: { type: "integer", nullable: true },
+            due_date: { type: "string", format: "date", nullable: true },
+            start_date: { type: "string", format: "date", nullable: true },
+            completed_at: {
+              type: "string",
+              format: "date-time",
+              nullable: true,
+              description:
+                "Read-only. Set automatically when status transitions to done, cleared when reopened — never settable via the request body.",
+            },
+            sort_order: { type: "integer" },
+            created_at: { type: "string", format: "date-time" },
+            updated_at: { type: "string", format: "date-time" },
+            labels: {
+              type: "array",
+              items: { $ref: "#/components/schemas/IssueLabel" },
+            },
+          },
+        },
+        IssueComment: {
+          type: "object",
+          properties: {
+            id: { type: "integer" },
+            issue_id: { type: "integer" },
+            body: { type: "string" },
+            created_by: { type: "integer", nullable: true },
+            created_by_name: { type: "string", nullable: true },
+            created_at: { type: "string", format: "date-time" },
+          },
+        },
+        IssueActivity: {
+          type: "object",
+          properties: {
+            id: { type: "integer" },
+            issue_id: { type: "integer" },
+            actor_id: { type: "integer", nullable: true },
+            actor_name: { type: "string", nullable: true },
+            verb: { type: "string", example: "updated" },
+            field: { type: "string", nullable: true },
+            old_value: { type: "string", nullable: true },
+            new_value: { type: "string", nullable: true },
+            created_at: { type: "string", format: "date-time" },
+          },
+        },
+        IssueLink: {
+          type: "object",
+          properties: {
+            id: { type: "integer" },
+            link_type: {
+              type: "string",
+              enum: ["blocks", "relates_to", "duplicates"],
+            },
+            label: {
+              type: "string",
+              description:
+                "Human-readable label resolved for whichever side this issue is on, e.g. 'blocks' vs 'is blocked by'.",
+              example: "is blocked by",
+            },
+            other_issue_id: { type: "integer" },
+            other_issue_title: { type: "string" },
+            other_issue_status: { type: "string" },
+            created_at: { type: "string", format: "date-time" },
+          },
+        },
+        IssueAttachment: {
+          type: "object",
+          properties: {
+            id: { type: "integer" },
+            issue_id: { type: "integer" },
+            file_name: { type: "string" },
+            mime_type: { type: "string" },
+            file_size: { type: "integer", description: "Bytes" },
+            uploaded_by: { type: "integer", nullable: true },
+            uploaded_by_name: { type: "string", nullable: true },
+            created_at: { type: "string", format: "date-time" },
           },
         },
         Server: {
@@ -945,11 +1122,23 @@ const options = {
           },
         },
 
+        WelcomeStatus: {
+          type: "object",
+          properties: {
+            seen: { type: "boolean" },
+            seen_at: { type: "string", format: "date-time", nullable: true },
+          },
+        },
         TwoFactorStatus: {
           type: "object",
           properties: {
             enabled: { type: "boolean" },
             backupCodesRemaining: { type: "integer" },
+            should_prompt: {
+              type: "boolean",
+              description: "True when 2FA is off and \"Setup later\" wasn't clicked in the last 30 days — the frontend shows the 2FA setup screen after login only then.",
+            },
+            prompt_dismissed_at: { type: "string", format: "date-time", nullable: true },
           },
         },
         TwoFactorSetup: {
@@ -1515,16 +1704,17 @@ const options = {
             id: { type: "integer" },
             title: { type: "string" },
             description: { type: "string", nullable: true },
-            start_datetime: { type: "string", format: "date-time" },
-            end_datetime: { type: "string", format: "date-time" },
+            start_datetime: INSTANT_OUT,
+            end_datetime: INSTANT_OUT,
             attendees: {
               type: "array",
               items: { type: "string", format: "email" },
             },
             google_event_id: { type: "string", nullable: true },
             meet_link: { type: "string", format: "uri", nullable: true },
+            time_zone: TIME_ZONE_OUT,
             status: { type: "string", enum: ["scheduled", "cancelled"] },
-            created_by: { type: "integer" },
+            created_by: { type: "integer", nullable: true },
             creator_name: { type: "string", nullable: true },
           },
         },
@@ -1533,24 +1723,69 @@ const options = {
           required: ["title", "start_datetime", "end_datetime"],
           properties: {
             title: { type: "string" },
-            description: { type: "string" },
-            start_datetime: { type: "string", format: "date-time" },
-            end_datetime: { type: "string", format: "date-time" },
+            description: { type: "string", nullable: true },
+            start_datetime: { ...INSTANT_IN, example: "2026-11-28T10:00:00+05:45" },
+            end_datetime: { ...INSTANT_IN, example: "2026-11-28T10:30:00+05:45" },
             attendees: {
               type: "array",
               items: { type: "string", format: "email" },
             },
+            time_zone: {
+              type: "string",
+              nullable: true,
+              description:
+                "IANA zone the times were entered in. Stored, and sets which zone Google shows the event in (attendees still see their own local time; Google falls back to APP_TIMEZONE).",
+              example: "America/New_York",
+            },
           },
         },
-        MeetingCreated: {
+        CalendarEvent: {
           type: "object",
           properties: {
             id: { type: "integer" },
             title: { type: "string" },
-            start_datetime: { type: "string", format: "date-time" },
-            end_datetime: { type: "string", format: "date-time" },
-            meetLink: { type: "string", format: "uri", nullable: true },
-            googleEventId: { type: "string", nullable: true },
+            description: { type: "string", nullable: true },
+            start_datetime: INSTANT_OUT,
+            end_datetime: INSTANT_OUT,
+            event_type: { type: "string", enum: ["in-person", "online"] },
+            location: { type: "string", nullable: true, description: "Set for in-person events only" },
+            meet_link: { type: "string", nullable: true, description: "Set for online events only" },
+            attendees: {
+              type: "array",
+              items: { type: "string", format: "email" },
+              description: "Lower-cased, unique",
+            },
+            time_zone: TIME_ZONE_OUT,
+            created_by: { type: "integer", nullable: true },
+            creator_name: { type: "string", nullable: true },
+            created_at: { type: "string", format: "date-time", nullable: true },
+            updated_at: { type: "string", format: "date-time", nullable: true },
+          },
+        },
+        CalendarEventInput: {
+          type: "object",
+          required: ["title", "start_datetime", "end_datetime", "event_type"],
+          description:
+            "end_datetime must be after start_datetime. location is required when event_type is in-person; only the field matching event_type is kept (location for in-person, meet_link for online).",
+          properties: {
+            title: { type: "string", maxLength: 255, example: "Team lunch" },
+            description: { type: "string", nullable: true },
+            start_datetime: { ...INSTANT_IN, example: "2026-11-28T13:00:00+05:45" },
+            end_datetime: { ...INSTANT_IN, example: "2026-11-28T14:00:00+05:45" },
+            event_type: { type: "string", enum: ["in-person", "online"] },
+            location: { type: "string", maxLength: 255, nullable: true, example: "Pokhara" },
+            meet_link: { type: "string", maxLength: 500, nullable: true },
+            attendees: {
+              type: "array",
+              items: { type: "string", format: "email" },
+            },
+            time_zone: {
+              type: "string",
+              nullable: true,
+              maxLength: 64,
+              description: "IANA zone the times were entered in. Stored so the edit form reopens in it.",
+              example: "Asia/Kathmandu",
+            },
           },
         },
 
@@ -1714,6 +1949,12 @@ const options = {
             found: { type: "boolean" },
             data: { $ref: "#/components/schemas/OnboardDraft" },
           },
+        },
+
+        // employee_onboarding_profile.role
+        OnboardRole: {
+          type: "string",
+          enum: ["intern", "employee", "admin"],
         },
 
         OnboardPayload: {
@@ -2899,6 +3140,42 @@ const options = {
         },
       },
 
+      "/api/auth/welcome": {
+        get: {
+          tags: ["Auth"],
+          summary: "Has the caller already seen the post-login welcome page?",
+          description: "The frontend shows /welcome after login only while `seen` is false.",
+          security: [{ bearerAuth: [] }],
+          responses: {
+            200: {
+              description: "OK",
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/WelcomeStatus" },
+                },
+              },
+            },
+          },
+        },
+      },
+      "/api/auth/welcome/seen": {
+        post: {
+          tags: ["Auth"],
+          summary: "Mark the post-login welcome page as seen",
+          description: "Idempotent — the first-seen time is kept on repeat calls.",
+          security: [{ bearerAuth: [] }],
+          responses: {
+            200: {
+              description: "OK",
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/WelcomeStatus" },
+                },
+              },
+            },
+          },
+        },
+      },
       "/api/auth/2fa/status": {
         get: {
           tags: ["Auth"],
@@ -2907,6 +3184,23 @@ const options = {
           responses: {
             200: {
               description: "OK",
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/TwoFactorStatus" },
+                },
+              },
+            },
+          },
+        },
+      },
+      "/api/auth/2fa/prompt/dismiss": {
+        post: {
+          tags: ["Auth"],
+          summary: "\"Setup later\" — hide the post-login 2FA setup prompt for 30 days",
+          security: [{ bearerAuth: [] }],
+          responses: {
+            200: {
+              description: "OK — the updated status",
               content: {
                 "application/json": {
                   schema: { $ref: "#/components/schemas/TwoFactorStatus" },
@@ -4443,7 +4737,7 @@ const options = {
         get: {
           tags: ["Projects"],
           summary:
-            "Projects an employee is assigned to (with role and milestones)",
+            "Projects an employee is assigned to (with role and modules)",
           parameters: [
             {
               name: "empId",
@@ -4498,6 +4792,8 @@ const options = {
         post: {
           tags: ["Projects"],
           summary: "Create a project",
+          description:
+            "code is optional — if omitted, it's auto-derived from name (mirrors how Jira suggests a project key) and guaranteed unique. If supplied, it must itself be unique or the request is rejected rather than silently modified. Immutable once set.",
           requestBody: {
             required: true,
             content: {
@@ -4521,6 +4817,7 @@ const options = {
                       enum: ["active", "archived", "on_hold"],
                       default: "active",
                     },
+                    code: { type: "string", example: "QA", description: "2-10 uppercase letters/digits; auto-derived from name if omitted" },
                     start_date: { type: "string", format: "date" },
                     expected_end_date: { type: "string", format: "date" },
                   },
@@ -4536,6 +4833,10 @@ const options = {
                   schema: { $ref: "#/components/schemas/Created" },
                 },
               },
+            },
+            400: {
+              description: "An explicitly supplied code is already in use",
+              content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } },
             },
           },
         },
@@ -4686,10 +4987,10 @@ const options = {
           },
         },
       },
-      "/api/projects/{id}/milestones": {
+      "/api/projects/{id}/modules": {
         get: {
           tags: ["Projects"],
-          summary: "Get milestones for a project",
+          summary: "Get modules for a project",
           parameters: [
             {
               name: "id",
@@ -4700,12 +5001,12 @@ const options = {
           ],
           responses: {
             200: {
-              description: "Array of milestones",
+              description: "Array of modules",
               content: {
                 "application/json": {
                   schema: {
                     type: "array",
-                    items: { $ref: "#/components/schemas/Milestone" },
+                    items: { $ref: "#/components/schemas/Module" },
                   },
                 },
               },
@@ -4714,7 +5015,8 @@ const options = {
         },
         post: {
           tags: ["Projects"],
-          summary: "Add a milestone to a project",
+          summary: "Create a module in a project",
+          description: "Requires a project admin or global HR admin/lead.",
           parameters: [
             {
               name: "id",
@@ -4729,15 +5031,18 @@ const options = {
               "application/json": {
                 schema: {
                   type: "object",
-                  required: ["title", "due_date"],
+                  required: ["name", "target_date"],
                   properties: {
-                    title: { type: "string" },
-                    due_date: { type: "string", format: "date" },
+                    name: { type: "string" },
+                    description: { type: "string", nullable: true },
+                    start_date: { type: "string", format: "date", nullable: true },
+                    target_date: { type: "string", format: "date" },
                     status: {
                       type: "string",
-                      enum: ["pending", "in_progress", "completed"],
-                      default: "pending",
+                      enum: ["backlog", "planned", "in_progress", "completed", "cancelled"],
+                      default: "backlog",
                     },
+                    lead_id: { type: "integer", nullable: true },
                   },
                 },
               },
@@ -4752,15 +5057,16 @@ const options = {
                 },
               },
             },
+            403: ERR403,
           },
         },
       },
-      "/api/projects/{id}/milestones/{mid}": {
+      "/api/projects/{id}/modules/{mid}": {
         put: {
           tags: ["Projects"],
-          summary: "Update a milestone",
+          summary: "Update a module",
           description:
-            "Fields are updated only if provided (COALESCE against existing values).",
+            "Fields are updated only if provided (COALESCE against existing values). Requires a project admin or global HR admin/lead.",
           parameters: [
             {
               name: "id",
@@ -4781,12 +5087,15 @@ const options = {
                 schema: {
                   type: "object",
                   properties: {
-                    title: { type: "string" },
-                    due_date: { type: "string", format: "date" },
+                    name: { type: "string" },
+                    description: { type: "string", nullable: true },
+                    start_date: { type: "string", format: "date", nullable: true },
+                    target_date: { type: "string", format: "date" },
                     status: {
                       type: "string",
-                      enum: ["pending", "in_progress", "completed"],
+                      enum: ["backlog", "planned", "in_progress", "completed", "cancelled"],
                     },
+                    lead_id: { type: "integer", nullable: true },
                   },
                 },
               },
@@ -4801,6 +5110,110 @@ const options = {
                 },
               },
             },
+            403: ERR403,
+          },
+        },
+      },
+      "/api/projects/{id}/modules/{mid}/members": {
+        get: {
+          tags: ["Projects"],
+          summary: "List a module's members",
+          parameters: [
+            {
+              name: "id",
+              in: "path",
+              required: true,
+              schema: { type: "integer" },
+            },
+            {
+              name: "mid",
+              in: "path",
+              required: true,
+              schema: { type: "integer" },
+            },
+          ],
+          responses: {
+            200: { description: "Array of module members" },
+          },
+        },
+        post: {
+          tags: ["Projects"],
+          summary: "Add a member to a module",
+          description: "Requires a project admin or global HR admin/lead.",
+          parameters: [
+            {
+              name: "id",
+              in: "path",
+              required: true,
+              schema: { type: "integer" },
+            },
+            {
+              name: "mid",
+              in: "path",
+              required: true,
+              schema: { type: "integer" },
+            },
+          ],
+          requestBody: {
+            required: true,
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  required: ["employee_id"],
+                  properties: { employee_id: { type: "integer" } },
+                },
+              },
+            },
+          },
+          responses: {
+            201: {
+              description: "Added",
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/Success" },
+                },
+              },
+            },
+            403: ERR403,
+          },
+        },
+      },
+      "/api/projects/{id}/modules/{mid}/members/{empId}": {
+        delete: {
+          tags: ["Projects"],
+          summary: "Remove a member from a module",
+          description: "Requires a project admin or global HR admin/lead.",
+          parameters: [
+            {
+              name: "id",
+              in: "path",
+              required: true,
+              schema: { type: "integer" },
+            },
+            {
+              name: "mid",
+              in: "path",
+              required: true,
+              schema: { type: "integer" },
+            },
+            {
+              name: "empId",
+              in: "path",
+              required: true,
+              schema: { type: "integer" },
+            },
+          ],
+          responses: {
+            200: {
+              description: "Removed",
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/Success" },
+                },
+              },
+            },
+            403: ERR403,
           },
         },
       },
@@ -4897,6 +5310,414 @@ const options = {
                 },
               },
             },
+          },
+        },
+      },
+
+      "/api/issues/mine": {
+        get: {
+          tags: ["Issues"],
+          summary: "My work across every project",
+          description: "Every open (not done/cancelled) issue assigned to the caller, across every project they're on — unlike every other issue endpoint, not scoped to one project. Each issue carries project_name since the caller's own board context doesn't apply here.",
+          security: [{ bearerAuth: [] }],
+          responses: {
+            200: {
+              description: "Array of the caller's open issues across all projects",
+              content: { "application/json": { schema: { type: "array", items: { $ref: "#/components/schemas/Issue" } } } },
+            },
+            401: ERR401,
+          },
+        },
+      },
+      "/api/projects/{id}/issues": {
+        get: {
+          tags: ["Issues"],
+          summary: "List issues in a project",
+          security: [{ bearerAuth: [] }],
+          parameters: [{ name: "id", in: "path", required: true, schema: { type: "integer" }, description: "Project id" }],
+          responses: {
+            200: {
+              description: "Array of issues, each with its resolved labels. Capped at 500 rows as a safety limit, not pagination — use GET .../issues/count to detect when a project has more than that.",
+              content: { "application/json": { schema: { type: "array", items: { $ref: "#/components/schemas/Issue" } } } },
+            },
+            401: ERR401,
+          },
+        },
+        post: {
+          tags: ["Issues"],
+          summary: "Create an issue",
+          description:
+            "Caller must be a project member, or admin/lead. Hierarchy rules are enforced server-side: epics cannot have a parent_issue_id; subtasks require one pointing at a story/task/bug; story/task/bug may optionally point at an epic. assignee_id must be an existing, non-terminated employee. start_date cannot be after due_date when both are set. Creating an issue already set to status 'done' requires an assignee_id. Assigning the issue sends the assignee an issue_assigned notification (subject to their notification preference), skipped if they're also the creator.",
+          security: [{ bearerAuth: [] }],
+          parameters: [{ name: "id", in: "path", required: true, schema: { type: "integer" }, description: "Project id" }],
+          requestBody: {
+            required: true,
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  required: ["title"],
+                  properties: {
+                    title: { type: "string", maxLength: 200 },
+                    description: { type: "string" },
+                    status: { type: "string", enum: ["backlog", "todo", "in_progress", "done", "cancelled"], default: "backlog" },
+                    priority: { type: "string", enum: ["urgent", "high", "medium", "low", "none"], default: "none" },
+                    type: { type: "string", enum: ["epic", "story", "task", "bug", "subtask"], default: "task" },
+                    parent_issue_id: { type: "integer" },
+                    assignee_id: { type: "integer" },
+                    module_id: { type: "integer" },
+                    due_date: { type: "string", format: "date" },
+                    start_date: { type: "string", format: "date" },
+                    label_ids: { type: "array", items: { type: "integer" } },
+                  },
+                },
+              },
+            },
+          },
+          responses: {
+            201: { description: "Created", content: { "application/json": { schema: { $ref: "#/components/schemas/Created" } } } },
+            400: {
+              description: "Validation failure, an invalid hierarchy, an unknown/terminated assignee, start_date after due_date, or status 'done' with no assignee",
+              content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } },
+            },
+            401: ERR401,
+            403: { description: "Not a project member and not admin/lead", content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } } },
+          },
+        },
+      },
+      "/api/projects/{id}/issues/count": {
+        get: {
+          tags: ["Issues"],
+          summary: "Total issue count for a project",
+          description: "Lets the frontend tell whether GET .../issues (capped at 500 rows) is actually showing everything.",
+          security: [{ bearerAuth: [] }],
+          parameters: [{ name: "id", in: "path", required: true, schema: { type: "integer" }, description: "Project id" }],
+          responses: {
+            200: {
+              description: "Total number of issues in the project",
+              content: { "application/json": { schema: { type: "object", properties: { total: { type: "integer" } } } } },
+            },
+            401: ERR401,
+          },
+        },
+      },
+      "/api/projects/{id}/issues/{iid}": {
+        put: {
+          tags: ["Issues"],
+          summary: "Update an issue",
+          description:
+            "All fields optional — only supplied fields are changed. Every changed field is recorded to the activity log. completed_at is never settable here; it's derived automatically from a status change into/out of done. assignee_id (if sent) must be an existing, non-terminated employee, and start_date cannot end up after due_date given the resolved combination of this update and the issue's current values. Transitioning status into 'done' requires the issue to already have (or be given in the same request) an assignee, and requires every sub-issue to already be done or cancelled — every other status transition is unrestricted. Changing the assignee or the status notifies the (new) assignee (issue_assigned / issue_status_changed preferences), skipped when the assignee is also the one making the change.",
+          security: [{ bearerAuth: [] }],
+          parameters: [
+            { name: "id", in: "path", required: true, schema: { type: "integer" }, description: "Project id" },
+            { name: "iid", in: "path", required: true, schema: { type: "integer" }, description: "Issue id" },
+          ],
+          requestBody: {
+            required: true,
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  properties: {
+                    title: { type: "string", maxLength: 200 },
+                    description: { type: "string", nullable: true },
+                    status: { type: "string", enum: ["backlog", "todo", "in_progress", "done", "cancelled"] },
+                    priority: { type: "string", enum: ["urgent", "high", "medium", "low", "none"] },
+                    type: { type: "string", enum: ["epic", "story", "task", "bug", "subtask"] },
+                    parent_issue_id: { type: "integer", nullable: true },
+                    assignee_id: { type: "integer", nullable: true },
+                    module_id: { type: "integer", nullable: true },
+                    due_date: { type: "string", format: "date", nullable: true },
+                    start_date: { type: "string", format: "date", nullable: true },
+                    label_ids: { type: "array", items: { type: "integer" } },
+                  },
+                },
+              },
+            },
+          },
+          responses: {
+            200: { description: "Updated", content: { "application/json": { schema: { $ref: "#/components/schemas/Success" } } } },
+            400: { description: "Validation failure, an invalid hierarchy, an unknown/terminated assignee, start_date after due_date, or an invalid 'done' transition (no assignee, or open sub-issues remain)", content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } } },
+            401: ERR401,
+            404: { description: "Issue not found", content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } } },
+          },
+        },
+        delete: {
+          tags: ["Issues"],
+          summary: "Delete an issue",
+          description: "Cascades to its comments, activity log, label links, and attachments.",
+          security: [{ bearerAuth: [] }],
+          parameters: [
+            { name: "id", in: "path", required: true, schema: { type: "integer" }, description: "Project id" },
+            { name: "iid", in: "path", required: true, schema: { type: "integer" }, description: "Issue id" },
+          ],
+          responses: {
+            200: { description: "Deleted", content: { "application/json": { schema: { $ref: "#/components/schemas/Success" } } } },
+            401: ERR401,
+            404: { description: "Issue not found", content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } } },
+          },
+        },
+      },
+      "/api/projects/{id}/issues/{iid}/comments": {
+        get: {
+          tags: ["Issues"],
+          summary: "List comments on an issue",
+          security: [{ bearerAuth: [] }],
+          parameters: [
+            { name: "id", in: "path", required: true, schema: { type: "integer" }, description: "Project id" },
+            { name: "iid", in: "path", required: true, schema: { type: "integer" }, description: "Issue id" },
+          ],
+          responses: {
+            200: { description: "Array of comments, oldest first", content: { "application/json": { schema: { type: "array", items: { $ref: "#/components/schemas/IssueComment" } } } } },
+            401: ERR401,
+          },
+        },
+        post: {
+          tags: ["Issues"],
+          summary: "Add a comment",
+          description:
+            "mentioned_employee_ids (optional) sends each listed employee an issue_mentioned notification, subject to their own preference — every id must be an existing employee or the whole request is rejected. The issue's current assignee also gets an issue_commented notification if they didn't write the comment themselves.",
+          security: [{ bearerAuth: [] }],
+          parameters: [
+            { name: "id", in: "path", required: true, schema: { type: "integer" }, description: "Project id" },
+            { name: "iid", in: "path", required: true, schema: { type: "integer" }, description: "Issue id" },
+          ],
+          requestBody: {
+            required: true,
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  required: ["body"],
+                  properties: {
+                    body: { type: "string" },
+                    mentioned_employee_ids: { type: "array", items: { type: "integer" } },
+                  },
+                },
+              },
+            },
+          },
+          responses: {
+            201: { description: "Created", content: { "application/json": { schema: { $ref: "#/components/schemas/Created" } } } },
+            400: { description: "Comment body is required, or one or more mentioned_employee_ids don't exist", content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } } },
+            401: ERR401,
+          },
+        },
+      },
+      "/api/projects/{id}/issues/{iid}/activity": {
+        get: {
+          tags: ["Issues"],
+          summary: "Get the change/activity log for an issue",
+          description: "Newest first. Every create, field update, comment, link, and label change is recorded.",
+          security: [{ bearerAuth: [] }],
+          parameters: [
+            { name: "id", in: "path", required: true, schema: { type: "integer" }, description: "Project id" },
+            { name: "iid", in: "path", required: true, schema: { type: "integer" }, description: "Issue id" },
+          ],
+          responses: {
+            200: { description: "Array of activity entries", content: { "application/json": { schema: { type: "array", items: { $ref: "#/components/schemas/IssueActivity" } } } } },
+            401: ERR401,
+          },
+        },
+      },
+      "/api/projects/{id}/issues/{iid}/links": {
+        get: {
+          tags: ["Issues"],
+          summary: "List an issue's links (both directions)",
+          description: "Includes links where this issue is the source and links where it's the target — the label is resolved for whichever side this issue is on, e.g. 'blocks' vs 'is blocked by'.",
+          security: [{ bearerAuth: [] }],
+          parameters: [
+            { name: "id", in: "path", required: true, schema: { type: "integer" }, description: "Project id" },
+            { name: "iid", in: "path", required: true, schema: { type: "integer" }, description: "Issue id" },
+          ],
+          responses: {
+            200: { description: "Array of links", content: { "application/json": { schema: { type: "array", items: { $ref: "#/components/schemas/IssueLink" } } } } },
+            401: ERR401,
+            404: { description: "Issue not found", content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } } },
+          },
+        },
+        post: {
+          tags: ["Issues"],
+          summary: "Link this issue to another",
+          description: "Cross-project links are allowed. An issue cannot be linked to itself, and the same (issue, linked issue, link_type) triple cannot be created twice.",
+          security: [{ bearerAuth: [] }],
+          parameters: [
+            { name: "id", in: "path", required: true, schema: { type: "integer" }, description: "Project id" },
+            { name: "iid", in: "path", required: true, schema: { type: "integer" }, description: "Issue id" },
+          ],
+          requestBody: {
+            required: true,
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  required: ["linked_issue_id", "link_type"],
+                  properties: {
+                    linked_issue_id: { type: "integer" },
+                    link_type: { type: "string", enum: ["blocks", "relates_to", "duplicates"] },
+                  },
+                },
+              },
+            },
+          },
+          responses: {
+            201: { description: "Created", content: { "application/json": { schema: { $ref: "#/components/schemas/Created" } } } },
+            400: { description: "Self-link, or the linked issue doesn't exist", content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } } },
+            401: ERR401,
+            409: { description: "That exact link already exists", content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } } },
+          },
+        },
+      },
+      "/api/projects/{id}/issues/{iid}/links/{lid}": {
+        delete: {
+          tags: ["Issues"],
+          summary: "Remove a link",
+          description: "Can be called from either side of the link (the issue in the URL just has to be one end of it).",
+          security: [{ bearerAuth: [] }],
+          parameters: [
+            { name: "id", in: "path", required: true, schema: { type: "integer" }, description: "Project id" },
+            { name: "iid", in: "path", required: true, schema: { type: "integer" }, description: "Issue id" },
+            { name: "lid", in: "path", required: true, schema: { type: "integer" }, description: "Link id" },
+          ],
+          responses: {
+            200: { description: "Removed", content: { "application/json": { schema: { $ref: "#/components/schemas/Success" } } } },
+            401: ERR401,
+            404: { description: "Link not found on this issue", content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } } },
+          },
+        },
+      },
+      "/api/projects/{id}/issues/{iid}/attachments": {
+        get: {
+          tags: ["Issues"],
+          summary: "List attachments on an issue",
+          security: [{ bearerAuth: [] }],
+          parameters: [
+            { name: "id", in: "path", required: true, schema: { type: "integer" }, description: "Project id" },
+            { name: "iid", in: "path", required: true, schema: { type: "integer" }, description: "Issue id" },
+          ],
+          responses: {
+            200: { description: "Array of attachments, newest first", content: { "application/json": { schema: { type: "array", items: { $ref: "#/components/schemas/IssueAttachment" } } } } },
+            401: ERR401,
+          },
+        },
+        post: {
+          tags: ["Issues"],
+          summary: "Upload an attachment",
+          description:
+            "Stored in MinIO, not on local disk — only a pointer + metadata is kept in MySQL. Allowed types: images, PDF, text/CSV, Word/Excel, zip. Max 20 MB.",
+          security: [{ bearerAuth: [] }],
+          parameters: [
+            { name: "id", in: "path", required: true, schema: { type: "integer" }, description: "Project id" },
+            { name: "iid", in: "path", required: true, schema: { type: "integer" }, description: "Issue id" },
+          ],
+          requestBody: {
+            required: true,
+            content: {
+              "multipart/form-data": {
+                schema: {
+                  type: "object",
+                  required: ["file"],
+                  properties: { file: { type: "string", format: "binary" } },
+                },
+              },
+            },
+          },
+          responses: {
+            201: { description: "Created", content: { "application/json": { schema: { $ref: "#/components/schemas/Created" } } } },
+            400: { description: "No file sent, file type not allowed, or file too large", content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } } },
+            401: ERR401,
+          },
+        },
+      },
+      "/api/projects/{id}/issues/{iid}/attachments/{aid}/download": {
+        get: {
+          tags: ["Issues"],
+          summary: "Download an attachment",
+          description: "Streams the file straight from MinIO with its original Content-Type and filename.",
+          security: [{ bearerAuth: [] }],
+          parameters: [
+            { name: "id", in: "path", required: true, schema: { type: "integer" }, description: "Project id" },
+            { name: "iid", in: "path", required: true, schema: { type: "integer" }, description: "Issue id" },
+            { name: "aid", in: "path", required: true, schema: { type: "integer" }, description: "Attachment id" },
+          ],
+          responses: {
+            200: { description: "File stream", content: { "application/octet-stream": { schema: { type: "string", format: "binary" } } } },
+            401: ERR401,
+            404: { description: "Attachment not found on this issue", content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } } },
+          },
+        },
+      },
+      "/api/projects/{id}/issues/{iid}/attachments/{aid}": {
+        delete: {
+          tags: ["Issues"],
+          summary: "Delete an attachment",
+          description: "Removes both the DB row and the underlying MinIO object.",
+          security: [{ bearerAuth: [] }],
+          parameters: [
+            { name: "id", in: "path", required: true, schema: { type: "integer" }, description: "Project id" },
+            { name: "iid", in: "path", required: true, schema: { type: "integer" }, description: "Issue id" },
+            { name: "aid", in: "path", required: true, schema: { type: "integer" }, description: "Attachment id" },
+          ],
+          responses: {
+            200: { description: "Deleted", content: { "application/json": { schema: { $ref: "#/components/schemas/Success" } } } },
+            401: ERR401,
+            404: { description: "Attachment not found on this issue", content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } } },
+          },
+        },
+      },
+      "/api/projects/{id}/labels": {
+        get: {
+          tags: ["Issues"],
+          summary: "List labels available in a project",
+          security: [{ bearerAuth: [] }],
+          parameters: [{ name: "id", in: "path", required: true, schema: { type: "integer" }, description: "Project id" }],
+          responses: {
+            200: { description: "Array of labels", content: { "application/json": { schema: { type: "array", items: { $ref: "#/components/schemas/IssueLabel" } } } } },
+            401: ERR401,
+          },
+        },
+        post: {
+          tags: ["Issues"],
+          summary: "Create a label (admin)",
+          security: [{ bearerAuth: [] }],
+          parameters: [{ name: "id", in: "path", required: true, schema: { type: "integer" }, description: "Project id" }],
+          requestBody: {
+            required: true,
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  required: ["name"],
+                  properties: {
+                    name: { type: "string", maxLength: 50 },
+                    color: { type: "string", example: "#6b7280", description: "Hex color, defaults to #6b7280" },
+                  },
+                },
+              },
+            },
+          },
+          responses: {
+            201: { description: "Created", content: { "application/json": { schema: { $ref: "#/components/schemas/Created" } } } },
+            400: { description: "Name is required", content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } } },
+            401: ERR401,
+            403: ERR403,
+          },
+        },
+      },
+      "/api/projects/{id}/labels/{lid}": {
+        delete: {
+          tags: ["Issues"],
+          summary: "Delete a label (admin)",
+          security: [{ bearerAuth: [] }],
+          parameters: [
+            { name: "id", in: "path", required: true, schema: { type: "integer" }, description: "Project id" },
+            { name: "lid", in: "path", required: true, schema: { type: "integer" }, description: "Label id" },
+          ],
+          responses: {
+            200: { description: "Deleted", content: { "application/json": { schema: { $ref: "#/components/schemas/Success" } } } },
+            401: ERR401,
+            403: ERR403,
+            404: { description: "Label not found on this project", content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } } },
           },
         },
       },
@@ -5097,6 +5918,112 @@ const options = {
                 },
               },
             },
+          },
+        },
+      },
+
+      "/api/calendar-events": {
+        get: {
+          tags: ["Calendar Events"],
+          summary: "List calendar events",
+          description:
+            "Events that overlap [from, to), earliest first — an event past the viewer's midnight shows on each day it touches. Without from/to, all events.",
+          security: [{ bearerAuth: [] }],
+          parameters: RANGE_PARAMS,
+          responses: {
+            200: {
+              description: "Array of events",
+              content: {
+                "application/json": {
+                  schema: { type: "array", items: { $ref: "#/components/schemas/CalendarEvent" } },
+                },
+              },
+            },
+            400: ERR("from/to not an ISO date-time with a timezone, or from not before to"),
+            401: ERR401,
+          },
+        },
+        post: {
+          tags: ["Calendar Events"],
+          summary: "Create a calendar event (admin)",
+          security: [{ bearerAuth: [] }],
+          requestBody: {
+            required: true,
+            content: {
+              "application/json": { schema: { $ref: "#/components/schemas/CalendarEventInput" } },
+            },
+          },
+          responses: {
+            201: {
+              description: "The saved event",
+              content: {
+                "application/json": { schema: { $ref: "#/components/schemas/CalendarEvent" } },
+              },
+            },
+            400: ERR("Invalid body (e.g. location missing for an in-person event)"),
+            401: ERR401,
+            403: ERR403,
+          },
+        },
+      },
+      "/api/calendar-events/{id}": {
+        get: {
+          tags: ["Calendar Events"],
+          summary: "Get one calendar event",
+          security: [{ bearerAuth: [] }],
+          parameters: [ID_PARAM],
+          responses: {
+            200: {
+              description: "The event",
+              content: {
+                "application/json": { schema: { $ref: "#/components/schemas/CalendarEvent" } },
+              },
+            },
+            401: ERR401,
+            404: ERR("Event not found"),
+          },
+        },
+        put: {
+          tags: ["Calendar Events"],
+          summary: "Edit a calendar event (admin)",
+          description: "Takes the full body, same as create.",
+          security: [{ bearerAuth: [] }],
+          parameters: [ID_PARAM],
+          requestBody: {
+            required: true,
+            content: {
+              "application/json": { schema: { $ref: "#/components/schemas/CalendarEventInput" } },
+            },
+          },
+          responses: {
+            200: {
+              description: "The updated event",
+              content: {
+                "application/json": { schema: { $ref: "#/components/schemas/CalendarEvent" } },
+              },
+            },
+            400: ERR("Invalid body"),
+            401: ERR401,
+            403: ERR403,
+            404: ERR("Event not found"),
+          },
+        },
+        delete: {
+          tags: ["Calendar Events"],
+          summary: "Delete a calendar event (admin)",
+          description: "Removes the row for good.",
+          security: [{ bearerAuth: [] }],
+          parameters: [ID_PARAM],
+          responses: {
+            200: {
+              description: "Deleted",
+              content: {
+                "application/json": { schema: { $ref: "#/components/schemas/Success" } },
+              },
+            },
+            401: ERR401,
+            403: ERR403,
+            404: ERR("Event not found"),
           },
         },
       },
@@ -5988,6 +6915,66 @@ const options = {
           },
         },
       },
+      "/api/org-chart": {
+        get: {
+          tags: ["Org Chart"],
+          summary: "List everyone on the org chart",
+          description:
+            "Any logged-in user. Returns a flat list; the client builds the tree from manager_id. " +
+            "Excludes terminated and onboarding employees, and returns only non-sensitive fields. " +
+            "manager_id is cleaned so the list always forms a valid tree: it is null when the " +
+            "manager is not on the chart, and a reporting cycle in old data is broken.",
+          security: [{ bearerAuth: [] }],
+          responses: {
+            200: {
+              description: "People on the org chart, sorted by name",
+              content: {
+                "application/json": {
+                  schema: {
+                    type: "array",
+                    items: {
+                      type: "object",
+                      required: ["id", "name", "manager_id", "status"],
+                      properties: {
+                        id: { type: "integer", example: 4 },
+                        name: { type: "string", example: "Sita Karki" },
+                        profile_picture: {
+                          type: "string",
+                          nullable: true,
+                          description: "File name under /uploads/profile/photo/",
+                          example: "4-1731500000000.jpg",
+                        },
+                        designation: { type: "string", nullable: true, example: "Head of Engineering" },
+                        department_id: { type: "integer", nullable: true, example: 1 },
+                        department: { type: "string", nullable: true, example: "IT" },
+                        manager_id: {
+                          type: "integer",
+                          nullable: true,
+                          description: "null for people at the top of the tree",
+                          example: 1,
+                        },
+                        status: {
+                          type: "string",
+                          enum: ["active", "on_leave", "probation", "offboarding"],
+                          example: "active",
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+            401: {
+              description: "Not logged in",
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/Error" },
+                },
+              },
+            },
+          },
+        },
+      },
       "/api/profile": {
         get: {
           tags: ["Profile"],
@@ -6581,19 +7568,27 @@ const options = {
           tags: ["Google Calendar"],
           summary: "OAuth redirect target (called by Google, not the frontend)",
           description:
-            "Exchanges the auth code for tokens, stores them, and redirects to the frontend calendar page.",
+            "Exchanges the auth code for tokens, stores them, registers the webhook channel when GOOGLE_WEBHOOK_URL is set, and redirects back to the admin's Profile → Integrations tab.",
           parameters: [
             {
               name: "code",
               in: "query",
-              required: true,
+              required: false,
+              description: "Sent by Google when the admin allows access",
+              schema: { type: "string" },
+            },
+            {
+              name: "error",
+              in: "query",
+              required: false,
+              description: "Sent by Google instead of code when the admin cancels (e.g. access_denied)",
               schema: { type: "string" },
             },
           ],
           responses: {
             302: {
               description:
-                "Redirect to FRONTEND_URL/calendar with a status query param",
+                "Redirect to FRONTEND_URL/profile?tab=integrations&google=connected | cancelled | error",
             },
           },
         },
@@ -6706,11 +7701,14 @@ const options = {
       "/api/google/meetings": {
         get: {
           tags: ["Meetings"],
-          summary: "List scheduled meetings from the last 7 days onward",
+          summary: "List scheduled meetings",
+          description:
+            "With from/to: scheduled meetings that overlap [from, to). Without either: scheduled meetings from 7 days ago onward.",
           security: [{ bearerAuth: [] }],
+          parameters: RANGE_PARAMS,
           responses: {
             200: {
-              description: "Array of meetings",
+              description: "Array of meetings, earliest first",
               content: {
                 "application/json": {
                   schema: {
@@ -6720,13 +7718,15 @@ const options = {
                 },
               },
             },
+            400: ERR("from/to not an ISO date-time with a timezone, or from not before to"),
+            401: ERR401,
           },
         },
         post: {
           tags: ["Meetings"],
           summary: "Create a meeting",
           description:
-            "Also creates a matching Google Calendar event with a Meet link.",
+            "Also creates a matching Google Calendar event with a Meet link, and Google emails each attendee an invitation.",
           security: [{ bearerAuth: [] }],
           requestBody: {
             required: true,
@@ -6738,15 +7738,16 @@ const options = {
           },
           responses: {
             201: {
-              description: "Created",
+              description: "Created — the saved meeting, same shape as the list",
               content: {
                 "application/json": {
-                  schema: { $ref: "#/components/schemas/MeetingCreated" },
+                  schema: { $ref: "#/components/schemas/Meeting" },
                 },
               },
             },
+            401: ERR401,
             400: {
-              description: "Missing required fields",
+              description: "Missing required fields, or end_datetime not after start_datetime",
               content: {
                 "application/json": {
                   schema: { $ref: "#/components/schemas/Error" },
@@ -6765,11 +7766,42 @@ const options = {
         },
       },
       "/api/google/meetings/{id}": {
+        put: {
+          tags: ["Meetings"],
+          summary: "Edit a meeting",
+          description:
+            "Only the creator or an admin. Takes the full body (same as create). Updates the Google Calendar event first, keeping its Meet link, and Google emails the attendees the change; if Google fails nothing is changed.",
+          security: [{ bearerAuth: [] }],
+          parameters: [ID_PARAM],
+          requestBody: {
+            required: true,
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/MeetingInput" },
+              },
+            },
+          },
+          responses: {
+            200: {
+              description: "The updated meeting",
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/Meeting" },
+                },
+              },
+            },
+            400: ERR("Missing required fields, or end_datetime not after start_datetime"),
+            401: ERR401,
+            403: ERR("Not the creator or an admin"),
+            404: ERR("Not found, or already cancelled"),
+            502: ERR("Google Calendar error"),
+          },
+        },
         delete: {
           tags: ["Meetings"],
           summary: "Cancel a meeting",
           description:
-            "Only the creator or an admin may cancel. Soft-delete (sets status = cancelled).",
+            "Only the creator or an admin may cancel. Deletes the Google Calendar event first (Google emails the attendees a cancellation; already gone on Google counts as done), then soft-deletes the row (status = cancelled). If Google fails, nothing is changed.",
           security: [{ bearerAuth: [] }],
           parameters: [
             {
@@ -6796,14 +7828,9 @@ const options = {
                 },
               },
             },
-            404: {
-              description: "Not found",
-              content: {
-                "application/json": {
-                  schema: { $ref: "#/components/schemas/Error" },
-                },
-              },
-            },
+            401: ERR401,
+            404: ERR("Not found, or already cancelled"),
+            502: ERR("Google Calendar error"),
           },
         },
       },
