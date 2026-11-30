@@ -3,15 +3,4 @@
 node_modules/
 .env
 dist/
-
-# Never commit these file types
-*.pptx
-*.pdf
-
-# Keep uploads folder structure, ignore actual uploaded files
-uploads/**
-!uploads/**/
-!uploads/**/.gitkeep
-
-instruction.md
-.claude/
+uploads/

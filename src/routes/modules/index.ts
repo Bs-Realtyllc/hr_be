@@ -4,8 +4,10 @@ import employeeRoutes from './employee.routes';
 import leaveRoutes from './leave.routes';
 import standupRoutes from './standup.routes';
 import projectRoutes from './project.routes';
+import issueRoutes from './issue.routes';
 import cultureEventRoutes from './cultureEvent.routes';
 import holidayRoutes from './holiday.routes';
+import calendarEventRoutes from './calendarEvent.routes';
 import serverRoutes from './server.routes';
 import payrollRoutes from './payroll.routes';
 import overtimeRoutes from './overtime.routes';
@@ -34,6 +36,7 @@ import departmentRoutes from './department.routes'
 import designationRoutes from './designation.routes'
 import orgChartRoutes from './orgChart.routes'
 import trackerRoutes from './tracker.routes'
+import meetingGuestRoutes from './meetingGuest.routes'
 
 const modules: Array<{ path: string; router: Router }> = [
   { path: '/auth', router: authRoutes },
@@ -41,8 +44,10 @@ const modules: Array<{ path: string; router: Router }> = [
   { path: '/leaves', router: leaveRoutes },
   { path: '/standups', router: standupRoutes },
   { path: '/projects', router: projectRoutes },
+  { path: '/issues', router: issueRoutes },
   { path: '/events', router: cultureEventRoutes },
   { path: '/holidays', router: holidayRoutes },
+  { path: '/calendar-events', router: calendarEventRoutes },
   { path: '/servers', router: serverRoutes },
   { path: '/payroll', router: payrollRoutes },
   { path: '/overtime', router: overtimeRoutes },
@@ -71,8 +76,7 @@ const modules: Array<{ path: string; router: Router }> = [
   { path: '/designations', router: designationRoutes },
   { path: '/org-chart',    router: orgChartRoutes },
   { path: '/tracker',      router: trackerRoutes },
-
-
+  { path: '/meeting-guest', router: meetingGuestRoutes },
 ];
 
 const router = Router();
