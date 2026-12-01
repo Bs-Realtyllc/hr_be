@@ -1,3 +1,4 @@
+import "../openapi/zod-extend";
 import { z } from "zod";
 import AppError from "../pkg/AppError";
 
@@ -95,6 +96,62 @@ export interface ProfileUpdateInput {
   dob?: string | null;
   address?: string | null;
 }
+
+// Mirrors fieldSchemas above: every field is independently optional/nullable
+// since toUpdateInput() validates each sent field against fieldSchemas[f]
+// one at a time, not as a single parsed object.
+export const profileUpdateBodySchema = z
+  .object(
+    Object.fromEntries(SELF_SERVICE_FIELDS.map((f) => [f, fieldSchemas[f].nullable().optional()])) as {
+      [K in (typeof SELF_SERVICE_FIELDS)[number]]: z.ZodOptional<z.ZodNullable<(typeof fieldSchemas)[K]>>;
+    }
+  )
+  .openapi('ProfileUpdateInput', { description: 'Every field is optional; send only what changed.' });
+
+export const profileResponseSchema = z
+  .object({
+    id: z.number().int().openapi({ example: 1 }),
+    name: z.string(),
+    email: z.string().email(),
+    phone: z.string().nullable(),
+    secondary_email: z.string().email().nullable(),
+    designation_id: z.number().int().nullable(),
+    designation: z.string().nullable(),
+    department_id: z.number().int().nullable(),
+    department: z.string().nullable(),
+    manager_id: z.number().int().nullable(),
+    start_date: z.string().nullable(),
+    dob: z.string().nullable(),
+    gender: z.enum(['male', 'female', 'other', 'prefer_not_to_say']).nullable(),
+    github_url: z.string().url().nullable(),
+    address: z.string().nullable(),
+    discord_username: z.string().nullable(),
+    panNo: z.string().nullable(),
+    role: z.enum(['admin', 'lead', 'employee', 'intern']),
+    status: z.string().openapi({ example: 'active' }),
+    profile_picture: z.string().nullable().openapi({ description: 'Stored filename, not a URL', example: '1792056880927_ibbowzmnkwb.jpeg' }),
+    id_front: z.string().nullable().openapi({ description: 'Stored filename' }),
+    id_back: z.string().nullable().openapi({ description: 'Stored filename' }),
+  })
+  .openapi('Profile');
+
+export const uploadResponseSchema = z.object({ filename: z.string() }).openapi('UploadResponse');
+
+export const employeeDocumentSchema = z
+  .object({
+    id: z.number().int().openapi({ example: 41 }),
+    empId: z.number().int().openapi({ example: 7 }),
+    url: z.string().nullable().optional().openapi({
+      description: 'Signed preview link valid for 15 minutes. Omitted when the document name is not a known upload type.',
+      example: 'http://localhost:6002/api/profile/employee-docs/41/file?token=eyJhbGciOi...',
+    }),
+    name: z.string().openapi({
+      description: 'Field name without the underscore, e.g. idFront, panBack, educationCertificate0, experienceLetter1, contract, otherDocument2.',
+      example: 'idFront',
+    }),
+    filename: z.string().openapi({ example: 'idFront-1794713986605-124611939.jpeg' }),
+  })
+  .openapi('EmployeeDocument', { description: 'One uploaded employee document (ID, PAN, certificate, contract, ...) from employee_documents.' });
 
 export function toUpdateInput(body: unknown): ProfileUpdateInput {
   const b = body as Record<string, any>;

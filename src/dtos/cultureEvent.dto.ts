@@ -1,15 +1,33 @@
+import '../openapi/zod-extend';
 import { z } from 'zod';
 import { bindAndValidate, optionalNullable } from '../pkg/validation';
 
 const EVENT_TYPES = ['birthday', 'anniversary', 'team_event', 'milestone'] as const;
 
-const createBodySchema = z.object({
-  title: z.string().trim().min(1, 'title is required'),
-  event_type: z.enum(EVENT_TYPES),
-  employee_id: optionalNullable(z.coerce.number().int().positive()),
-  event_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'event_date must be in YYYY-MM-DD format'),
-  description: optionalNullable(z.string()),
-});
+export const createBodySchema = z
+  .object({
+    title: z.string().trim().min(1, 'title is required').openapi({ example: "Jane's Birthday" }),
+    event_type: z.enum(EVENT_TYPES),
+    employee_id: optionalNullable(z.coerce.number().int().positive()),
+    event_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'event_date must be in YYYY-MM-DD format'),
+    description: optionalNullable(z.string()),
+  })
+  .openapi('CultureEventCreateRequest');
+
+export const cultureEventResponseSchema = z
+  .object({
+    id: z.number().int(),
+    title: z.string().openapi({ example: "Jane's Birthday" }),
+    event_type: z.enum(EVENT_TYPES),
+    employee_id: z.number().int().nullable(),
+    employee_name: z.string().nullable().optional(),
+    profile_picture: z.string().nullable().optional(),
+    event_date: z.string(),
+    description: z.string().nullable(),
+    slack_notified: z.boolean().nullable(),
+    created_at: z.string().datetime(),
+  })
+  .openapi('CultureEvent');
 
 export interface CultureEventCreateInput {
   title: string;

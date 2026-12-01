@@ -1,9 +1,15 @@
+import '../openapi/zod-extend';
 import { z } from 'zod';
 import AppError from '../pkg/AppError';
 import { bindAndValidate, optionalNullable } from '../pkg/validation';
 
 const ROLES = ['admin', 'lead', 'employee', 'intern'] as const;
 const GENDERS = ['male', 'female', 'other', 'prefer_not_to_say'] as const;
+
+export const employeeRoleSchema = z.enum(ROLES).openapi('EmployeeRole');
+export const employeeStatusSchema = z
+  .enum(['onboarding', 'active', 'on_leave', 'probation', 'offboarding', 'terminated'])
+  .openapi('EmployeeStatus');
 
 const emailField = z.string().trim().email('must be a valid email address');
 const dateField = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'must be a date in YYYY-MM-DD format');
@@ -47,40 +53,158 @@ const ONBOARDING_FIELDS = {
   portfolio_url: optionalNullable(employeeFields.portfolio_url),
 };
 
-const createBodySchema = z.object({
-  name: employeeFields.name,
-  email: employeeFields.email,
-  secondary_email: optionalNullable(employeeFields.secondary_email),
-  discord_username: optionalNullable(employeeFields.discord_username),
-  designation: optionalNullable(employeeFields.designation),
-  department: optionalNullable(employeeFields.department),
-  manager_id: optionalNullable(employeeFields.manager_id),
-  start_date: optionalNullable(employeeFields.start_date),
-  role: optionalNullable(employeeFields.role),
-  status: optionalNullable(employeeFields.status),
-  dob: optionalNullable(employeeFields.dob),
-  address: optionalNullable(employeeFields.address),
-  panNo: optionalNullable(employeeFields.panNo),
-  github_url: optionalNullable(employeeFields.github_url),
-  ...ONBOARDING_FIELDS,
+export const createBodySchema = z
+  .object({
+    name: employeeFields.name,
+    email: employeeFields.email,
+    secondary_email: optionalNullable(employeeFields.secondary_email),
+    discord_username: optionalNullable(employeeFields.discord_username),
+    designation: optionalNullable(employeeFields.designation),
+    department: optionalNullable(employeeFields.department),
+    manager_id: optionalNullable(employeeFields.manager_id),
+    start_date: optionalNullable(employeeFields.start_date),
+    role: optionalNullable(employeeFields.role).openapi({ description: 'Defaults to `employee`.' }),
+    status: optionalNullable(employeeFields.status),
+    dob: optionalNullable(employeeFields.dob),
+    address: optionalNullable(employeeFields.address),
+    panNo: optionalNullable(employeeFields.panNo),
+    github_url: optionalNullable(employeeFields.github_url),
+    ...ONBOARDING_FIELDS,
+  })
+  .openapi('EmployeeCreateRequest', {
+    description: "Department and designation are given by name and are created if they don't exist yet.",
+  });
+
+export const updateBodySchema = z
+  .object({
+    name: optionalNullable(employeeFields.name),
+    secondary_email: optionalNullable(employeeFields.secondary_email),
+    discord_username: optionalNullable(employeeFields.discord_username),
+    designation: optionalNullable(employeeFields.designation).openapi({ description: 'Title; created if new.' }),
+    department: optionalNullable(employeeFields.department).openapi({ description: 'Name; created if new.' }),
+    manager_id: optionalNullable(employeeFields.manager_id).openapi({
+      description: 'Rejected if it would create a reporting cycle.',
+    }),
+    start_date: optionalNullable(employeeFields.start_date),
+    role: optionalNullable(employeeFields.role),
+    dob: optionalNullable(employeeFields.dob),
+    address: optionalNullable(employeeFields.address),
+    panNo: optionalNullable(employeeFields.panNo),
+    github_url: optionalNullable(employeeFields.github_url),
+    ...ONBOARDING_FIELDS,
+  })
+  .openapi('EmployeeUpdateRequest', { description: 'Send only the fields to change. An empty body returns 400.' });
+const UPDATE_FIELD_NAMES = Object.keys(updateBodySchema.shape) as (keyof EmployeeUpdateInput)[];
+
+export const employeeResponseSchema = z
+  .object({
+    id: z.number().int().openapi({ example: 7 }),
+    name: z.string().openapi({ example: 'Sita Sharma' }),
+    email: z.string().email(),
+    secondary_email: z.string().email().nullable(),
+    discord_username: z.string().nullable(),
+    dob: z.string().nullable(),
+    address: z.string().nullable(),
+    panNo: z.string().nullable(),
+    profile_picture: z.string().nullable().openapi({ description: 'Filename of the uploaded document.' }),
+    id_front: z.string().nullable().openapi({ description: 'Filename of the uploaded document.' }),
+    id_back: z.string().nullable().openapi({ description: 'Filename of the uploaded document.' }),
+    designation: z.string().nullable().openapi({ example: 'Software Engineer' }),
+    designation_id: z.number().int().nullable(),
+    department: z.string().nullable().openapi({ example: 'Engineering' }),
+    department_id: z.number().int().nullable(),
+    manager_id: z.number().int().nullable(),
+    manager_name: z.string().nullable(),
+    start_date: z.string().nullable(),
+    role: employeeRoleSchema.nullable(),
+    salary: z.string().nullable().openapi({ description: 'Current salary (decimal string). null if none is set.' }),
+    pay_frequency: z.enum(['monthly', 'biweekly', 'weekly']).nullable(),
+    status: z.string().nullable(),
+    gender: z.enum(GENDERS).nullable(),
+    education_level: z.string().nullable(),
+    institution_name: z.string().nullable(),
+    field_of_study: z.string().nullable(),
+    graduation_date: z.string().nullable(),
+    previous_experience: z.string().nullable(),
+    areas_of_interest: z.string().nullable(),
+    linkedin_url: z.string().nullable(),
+    portfolio_url: z.string().nullable(),
+  })
+  .openapi('Employee');
+
+export const employeeNameItemSchema = z
+  .object({ id: z.number().int().openapi({ example: 7 }), name: z.string().openapi({ example: 'Sita Sharma' }) })
+  .openapi('EmployeeNameItem');
+
+export const employeeBulkRowSchema = z
+  .object({
+    name: z.string(),
+    email: z.string().email(),
+    status: employeeStatusSchema,
+    role: employeeRoleSchema,
+    secondary_email: z.string().email().nullable().optional(),
+    start_date: z.string().nullable().optional(),
+    gender: z.string().nullable().optional(),
+    github_url: z.string().nullable().optional(),
+  })
+  .openapi('EmployeeBulkRow', {
+    description: '`manager_id`, `designation_id`, and `department_id` must not be present on any row.',
+  });
+
+export const bulkCreateBodySchema = z
+  .object({
+    employeesToAdd: z.array(employeeBulkRowSchema).min(1),
+  })
+  .openapi('EmployeeBulkCreateRequest');
+
+const bulkCreatedItemSchema = z.object({
+  id: z.number().int(),
+  name: z.string(),
+  email: z.string().email(),
+  role: employeeRoleSchema,
 });
 
-const updateBodySchema = z.object({
-  name: optionalNullable(employeeFields.name),
-  secondary_email: optionalNullable(employeeFields.secondary_email),
-  discord_username: optionalNullable(employeeFields.discord_username),
-  designation: optionalNullable(employeeFields.designation),
-  department: optionalNullable(employeeFields.department),
-  manager_id: optionalNullable(employeeFields.manager_id),
-  start_date: optionalNullable(employeeFields.start_date),
-  role: optionalNullable(employeeFields.role),
-  dob: optionalNullable(employeeFields.dob),
-  address: optionalNullable(employeeFields.address),
-  panNo: optionalNullable(employeeFields.panNo),
-  github_url: optionalNullable(employeeFields.github_url),
-  ...ONBOARDING_FIELDS,
-});
-const UPDATE_FIELD_NAMES = Object.keys(updateBodySchema.shape) as (keyof EmployeeUpdateInput)[];
+export const bulkCreateResponseSchema = z
+  .object({ data: z.array(bulkCreatedItemSchema) })
+  .openapi('EmployeeBulkCreateResponse');
+
+const payrollAdjustmentItemSchema = z
+  .object({
+    title: z.string().openapi({ example: 'Leave Deduction — 2 day(s) beyond sick balance' }),
+    type: z
+      .enum(['overtime_pay', 'leave_deduction', 'leave_bonus'])
+      .openapi({ description: 'Other adjustment types may exist; only these three are summed.' }),
+    amount: z.number().openapi({ description: 'Negative for deductions.', example: -3000 }),
+  })
+  .openapi('PayrollAdjustmentItem');
+
+export const payrollSummarySchema = z
+  .object({
+    id: z.number().int(),
+    name: z.string(),
+    designation: z.string().nullable(),
+    department: z.string().nullable(),
+    salary: z.string().nullable().openapi({ description: 'Current salary (decimal string). null if none is set.' }),
+    pay_frequency: z.enum(['monthly', 'biweekly', 'weekly']).nullable(),
+    start_date: z.string().nullable(),
+    working_days_this_month: z.number().int().openapi({ description: 'Mon-Fri days in the current month.', example: 22 }),
+    leave_days_this_month: z
+      .number()
+      .int()
+      .openapi({ description: 'Approved leave on weekdays in the current month.', example: 2 }),
+    present_days: z.number().int().openapi({ example: 20 }),
+    daily_rate: z.number().int().openapi({ description: 'salary / working days, rounded.', example: 2273 }),
+    expected_pay: z.number().int().openapi({ example: 45455 }),
+    overtime_pay: z.number().int().openapi({ example: 0 }),
+    leave_deduction: z.number().int().openapi({ example: 0 }),
+    leave_bonus: z.number().int().openapi({ example: 0 }),
+    net_pay: z
+      .number()
+      .int()
+      .openapi({ description: 'expected_pay + overtime_pay + leave_deduction + leave_bonus.', example: 45455 }),
+    adjustments: z.array(payrollAdjustmentItemSchema),
+  })
+  .openapi('PayrollSummary');
 
 export interface OnboardingProfileFields {
   gender: (typeof GENDERS)[number] | null;
