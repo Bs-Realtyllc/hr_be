@@ -1,17 +1,48 @@
+import '../openapi/zod-extend';
 import { z } from 'zod';
 import { bindAndValidate, optionalNullable } from '../pkg/validation';
 
 const FEEDBACK_TYPES = ['praise', 'constructive', 'peer', 'manager'] as const;
 const VISIBILITIES = ['public', 'private'] as const;
 
-const createBodySchema = z.object({
-  from_employee_id: z.coerce.number().int().positive(),
-  to_employee_id: z.coerce.number().int().positive(),
-  feedback_type: z.enum(FEEDBACK_TYPES),
-  visibility: z.enum(VISIBILITIES),
-  message: z.string().trim().min(1, 'Message is required'),
-  project_id: optionalNullable(z.coerce.number().int().positive()),
-});
+export const createBodySchema = z
+  .object({
+    from_employee_id: z.coerce.number().int().positive().openapi({ description: 'Always the authenticated caller — ignored if sent in the body.' }),
+    to_employee_id: z.coerce.number().int().positive().openapi({ description: 'Cannot be the caller themself.' }),
+    feedback_type: z.enum(FEEDBACK_TYPES).openapi({ description: "Defaults to 'praise'." }),
+    visibility: z.enum(VISIBILITIES).openapi({ description: "Defaults to 'public'." }),
+    message: z.string().trim().min(1, 'Message is required'),
+    project_id: optionalNullable(z.coerce.number().int().positive()),
+  })
+  .openapi('FeedbackCreateRequest');
+
+export const feedbackResponseSchema = z
+  .object({
+    id: z.number().int(),
+    from_employee_id: z.number().int(),
+    from_name: z.string(),
+    from_designation: z.string().nullable(),
+    to_employee_id: z.number().int(),
+    to_name: z.string(),
+    to_designation: z.string().nullable(),
+    feedback_type: z.enum(FEEDBACK_TYPES),
+    visibility: z.enum(VISIBILITIES),
+    message: z.string(),
+    project_id: z.number().int().nullable(),
+    project_name: z.string().nullable(),
+    created_at: z.string().datetime(),
+  })
+  .openapi('Feedback');
+
+export const feedbackSummaryRowSchema = z
+  .object({
+    employee_id: z.number().int(),
+    employee_name: z.string(),
+    total_received: z.number().int(),
+    praise_count: z.number().int(),
+    constructive_count: z.number().int(),
+  })
+  .openapi('FeedbackSummaryRow');
 
 export interface FeedbackCreateInput {
   from_employee_id: number;

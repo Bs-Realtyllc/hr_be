@@ -1,3 +1,4 @@
+import '../openapi/zod-extend';
 import { z } from 'zod';
 import { bindAndValidate, optionalNullable } from '../pkg/validation';
 import { nepalDateString } from '../pkg/timezone';
@@ -10,7 +11,7 @@ const requestType = z.enum(['planned', 'worked']);
 // later. 'worked' is retroactive — always built from one or more real
 // clock sessions the employee already recorded; there's no manual
 // fallback, since every worked hour is already tracked by the Tracker.
-const createBodySchema = z
+export const createBodySchema = z
   .object({
     project_id: optionalNullable(z.coerce.number().int().positive()),
     request_type: requestType,
@@ -33,22 +34,26 @@ const createBodySchema = z
     } else if (!b.clock_ids || b.clock_ids.length === 0) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['clock_ids'], message: 'Select at least one clock session' });
     }
-  });
+  })
+  .openapi('OvertimeCreateInput');
 
 // Only 'planned' requests are ever edited — a 'worked' request's date/hours
 // are always derived from its linked sessions, so editing is cancel-and-
 // resubmit instead.
-const updateBodySchema = z.object({
-  project_id: optionalNullable(z.coerce.number().int().positive()),
-  work_date: dateString,
-  hours: z.coerce.number().gt(0, 'Hours must be between 0 and 16').lte(16, 'Hours must be between 0 and 16'),
-  reason: z.string().trim().min(1, 'A reason for the overtime is required'),
-}).superRefine((b, ctx) => {
-  const today = nepalDateString();
-  if (b.work_date < today) {
-    ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['work_date'], message: 'A planned request must be for today or a future date' });
-  }
-});
+export const updateBodySchema = z
+  .object({
+    project_id: optionalNullable(z.coerce.number().int().positive()),
+    work_date: dateString,
+    hours: z.coerce.number().gt(0, 'Hours must be between 0 and 16').lte(16, 'Hours must be between 0 and 16'),
+    reason: z.string().trim().min(1, 'A reason for the overtime is required'),
+  })
+  .superRefine((b, ctx) => {
+    const today = nepalDateString();
+    if (b.work_date < today) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['work_date'], message: 'A planned request must be for today or a future date' });
+    }
+  })
+  .openapi('OvertimeUpdateInput');
 
 export interface OvertimeCreateInput {
   employee_id: number;
@@ -171,3 +176,45 @@ export function toResponse(ot: Record<string, any> | null): OvertimeResponse | n
 export function toResponseList(rows: Record<string, any>[]): OvertimeResponse[] {
   return rows.map((r) => toResponse(r) as OvertimeResponse);
 }
+
+const sessionDetailSchema = z.object({
+  clock_id: z.number().int(),
+  clock_date: z.string(),
+  clock_in: z.string().datetime(),
+  clock_out: z.string().datetime().nullable(),
+  clock_out_estimated: z.boolean(),
+});
+
+export const overtimeResponseSchema = z
+  .object({
+    id: z.number().int(),
+    employee_id: z.number().int(),
+    employee_name: z.string().optional(),
+    designation: z.string().nullable().optional(),
+    project_id: z.number().int().nullable(),
+    project_name: z.string().nullable().optional(),
+    request_type: requestType,
+    session_count: z.number().int(),
+    sessions: z.array(sessionDetailSchema),
+    work_date: z.string(),
+    hours: z.string(),
+    reason: z.string(),
+    status: z.string().nullable(),
+    reviewed_by: z.number().int().nullable(),
+    reviewer_name: z.string().nullable().optional(),
+    reviewed_at: z.string().datetime().nullable(),
+    approved_despite_mismatch: z.boolean(),
+    actual_hours: z.string().nullable(),
+    reconciled_at: z.string().datetime().nullable(),
+    reconciled_by: z.number().int().nullable(),
+    reconciler_name: z.string().nullable().optional(),
+    hourly_rate: z.string().nullable(),
+    overtime_rate: z.string().nullable(),
+    amount: z.string().nullable(),
+    created_at: z.string().datetime(),
+    clocked_seconds: z.number().int().nullable(),
+    hours_mismatch: z.boolean().nullable().openapi({ description: 'True when actual_hours (from reconciliation) differs from the originally approved hours.' }),
+    clocked_seconds_estimated: z.boolean(),
+    needs_reconciliation: z.boolean().openapi({ description: 'True for an approved "worked" request whose linked sessions include an estimated clock-out.' }),
+  })
+  .openapi('Overtime');

@@ -1,7 +1,10 @@
+import '../openapi/zod-extend';
 import { z } from 'zod';
 import { bindAndValidate, optionalNullable } from '../pkg/validation';
 
 const STATUSES = ['active', 'archived', 'on_hold'] as const;
+const MODULE_STATUS_LIST = ['backlog', 'planned', 'in_progress', 'completed', 'cancelled'] as const;
+export const ASSIGNMENT_ROLES = ['admin', 'member', 'viewer'] as const;
 const dateString = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'must be a date in YYYY-MM-DD format');
 
 const urlListField = z.union([z.string(), z.array(z.string())]);
@@ -20,32 +23,39 @@ const projectFields = {
   code: z.string().trim().toUpperCase().regex(/^[A-Z0-9]{2,10}$/, 'code must be 2-10 uppercase letters/digits'),
 };
 
-const createBodySchema = z.object({
-  name: projectFields.name,
-  description: optionalNullable(projectFields.description),
-  repo_url: optionalNullable(projectFields.repo_url),
-  docs_url: optionalNullable(projectFields.docs_url),
-  status: optionalNullable(projectFields.status),
-  start_date: optionalNullable(projectFields.start_date),
-  expected_end_date: optionalNullable(projectFields.expected_end_date),
-  roadmap_key: optionalNullable(projectFields.roadmap_key),
-  roadmap_label: optionalNullable(projectFields.roadmap_label),
-  public_link: optionalNullable(projectFields.public_link),
-  code: optionalNullable(projectFields.code),
-});
+export const createBodySchema = z
+  .object({
+    name: projectFields.name,
+    description: optionalNullable(projectFields.description),
+    repo_url: optionalNullable(projectFields.repo_url),
+    docs_url: optionalNullable(projectFields.docs_url),
+    status: optionalNullable(projectFields.status),
+    start_date: optionalNullable(projectFields.start_date),
+    expected_end_date: optionalNullable(projectFields.expected_end_date),
+    roadmap_key: optionalNullable(projectFields.roadmap_key),
+    roadmap_label: optionalNullable(projectFields.roadmap_label),
+    public_link: optionalNullable(projectFields.public_link),
+    code: optionalNullable(projectFields.code).openapi({
+      example: 'QA',
+      description: '2-10 uppercase letters/digits; auto-derived from name if omitted. Immutable once set.',
+    }),
+  })
+  .openapi('ProjectCreateRequest');
 
-const updateBodySchema = z.object({
-  name: optionalNullable(projectFields.name),
-  description: optionalNullable(projectFields.description),
-  repo_url: optionalNullable(projectFields.repo_url),
-  docs_url: optionalNullable(projectFields.docs_url),
-  status: optionalNullable(projectFields.status),
-  start_date: optionalNullable(projectFields.start_date),
-  expected_end_date: optionalNullable(projectFields.expected_end_date),
-  roadmap_key: optionalNullable(projectFields.roadmap_key),
-  roadmap_label: optionalNullable(projectFields.roadmap_label),
-  public_link: optionalNullable(projectFields.public_link),
-});
+export const updateBodySchema = z
+  .object({
+    name: optionalNullable(projectFields.name),
+    description: optionalNullable(projectFields.description),
+    repo_url: optionalNullable(projectFields.repo_url),
+    docs_url: optionalNullable(projectFields.docs_url),
+    status: optionalNullable(projectFields.status),
+    start_date: optionalNullable(projectFields.start_date),
+    expected_end_date: optionalNullable(projectFields.expected_end_date),
+    roadmap_key: optionalNullable(projectFields.roadmap_key),
+    roadmap_label: optionalNullable(projectFields.roadmap_label),
+    public_link: optionalNullable(projectFields.public_link),
+  })
+  .openapi('ProjectUpdateRequest');
 const UPDATE_FIELD_NAMES = Object.keys(updateBodySchema.shape) as (keyof ProjectUpdateInput & string)[];
 
 export interface ProjectCreateInput {
@@ -166,6 +176,98 @@ export function toResponseList(projectRows: Record<string, any>[]): ProjectRespo
   return projectRows.map((p) => toResponse(p) as ProjectResponse);
 }
 
+export const projectResponseSchema = z
+  .object({
+    id: z.number().int(),
+    name: z.string().openapi({ example: 'Gitgi Platform' }),
+    description: z.string().nullable(),
+    repo_url: z.array(z.string().url()),
+    docs_url: z.array(z.string().url()),
+    status: z.enum(STATUSES).nullable(),
+    roadmap_key: z.string().nullable(),
+    roadmap_label: z.string().nullable(),
+    public_link: z.string().nullable(),
+    start_date: z.string().nullable(),
+    expected_end_date: z.string().nullable(),
+    created_at: z.string().datetime(),
+    assigned_role: z.enum(ASSIGNMENT_ROLES).optional(),
+    modules: z.array(z.unknown()).optional(),
+  })
+  .openapi('Project');
+
+export const moduleResponseSchema = z
+  .object({
+    id: z.number().int(),
+    project_id: z.number().int(),
+    name: z.string(),
+    description: z.string().nullable(),
+    start_date: z.string().nullable(),
+    target_date: z.string(),
+    status: z.enum(MODULE_STATUS_LIST),
+    lead_id: z.number().int().nullable(),
+    lead_name: z.string().nullable(),
+  })
+  .openapi('Module', {
+    description:
+      'Replaces the old Milestone — a module has real ownership (lead_id) and its own subset of the team (see /projects/{id}/modules/{mid}/members), not just a label with a deadline.',
+  });
+
+export const assignmentResponseSchema = z
+  .object({
+    id: z.number().int(),
+    project_id: z.number().int(),
+    employee_id: z.number().int(),
+    name: z.string(),
+    designation: z.string(),
+    profile_picture: z.string().nullable(),
+    role: z.enum(ASSIGNMENT_ROLES).openapi({
+      description:
+        "Permission tier (not the person's HR-wide role) — admin can manage this project's team/modules without a global HR admin; viewer cannot write issues.",
+    }),
+    timezone: z.string(),
+  })
+  .openapi('Assignment');
+
+export const todoResponseSchema = z
+  .object({
+    id: z.number().int(),
+    project_id: z.number().int(),
+    title: z.string(),
+    description: z.string().nullable(),
+    deadline: z.string().nullable(),
+    is_complete: z.union([z.literal(0), z.literal(1)]),
+    sort_order: z.number().int().nullable(),
+    created_by: z.number().int().nullable(),
+    updated_by: z.number().int().nullable(),
+    created_at: z.string().datetime(),
+    updated_at: z.string().datetime(),
+  })
+  .openapi('ProjectTodo');
+
+export const todoCreateBodySchema = z
+  .object({
+    title: z.string().trim().min(1),
+    description: z.string().optional(),
+    deadline: z.string().optional(),
+    sort_order: z.coerce.number().int().optional(),
+  })
+  .openapi('ProjectTodoCreateRequest');
+
+export const todoUpdateBodySchema = z
+  .object({
+    title: z.string().trim().min(1).optional(),
+    description: z.string().optional(),
+    deadline: z.string().optional(),
+    sort_order: z.coerce.number().int().optional(),
+  })
+  .openapi('ProjectTodoUpdateRequest');
+
+export const todoToggleBodySchema = z.object({ is_complete: z.boolean() }).openapi('ProjectTodoToggleRequest');
+
+export const todoSummaryResponseSchema = z
+  .object({ total: z.number().int(), completed: z.number().int(), percentage: z.number().int() })
+  .openapi('ProjectTodoSummary');
+
 // Permission tier, not a job-function label — enforced in project.service.ts's
 // assertProjectAdmin and issue.service.ts's assertCanWrite. Named admin/member/
 // viewer rather than lead/contributor/viewer: this app's global employee role
@@ -173,11 +275,12 @@ export function toResponseList(projectRows: Record<string, any>[]): ProjectRespo
 // payroll, performance reviews), so reusing it here would make a project-level
 // tier look like it grants those same powers. Matches how Jira/Plane name
 // project-level tiers too.
-export const ASSIGNMENT_ROLES = ['admin', 'member', 'viewer'] as const;
-const assignmentBodySchema = z.object({
-  employee_id: z.coerce.number().int().positive(),
-  role: z.enum(ASSIGNMENT_ROLES).optional(),
-});
+export const assignmentBodySchema = z
+  .object({
+    employee_id: z.coerce.number().int().positive(),
+    role: z.enum(ASSIGNMENT_ROLES).optional(),
+  })
+  .openapi('AssignmentRequest');
 export interface AssignmentInput {
   employee_id: number;
   role?: (typeof ASSIGNMENT_ROLES)[number];
@@ -187,14 +290,16 @@ export function toAssignmentInput(body: unknown): AssignmentInput {
 }
 
 const MODULE_STATUSES = ['backlog', 'planned', 'in_progress', 'completed', 'cancelled'] as const;
-const createModuleBodySchema = z.object({
-  name: z.string().trim().min(1),
-  description: optionalNullable(z.string()),
-  start_date: optionalNullable(dateString),
-  target_date: dateString,
-  status: optionalNullable(z.enum(MODULE_STATUSES)),
-  lead_id: optionalNullable(z.coerce.number().int().positive()),
-});
+export const createModuleBodySchema = z
+  .object({
+    name: z.string().trim().min(1),
+    description: optionalNullable(z.string()),
+    start_date: optionalNullable(dateString),
+    target_date: dateString,
+    status: optionalNullable(z.enum(MODULE_STATUSES)),
+    lead_id: optionalNullable(z.coerce.number().int().positive()),
+  })
+  .openapi('ModuleCreateRequest');
 export interface ModuleCreateInput {
   name: string;
   description?: string | null;
@@ -207,14 +312,16 @@ export function toModuleCreateInput(body: unknown): ModuleCreateInput {
   return bindAndValidate(createModuleBodySchema, body);
 }
 
-const updateModuleBodySchema = z.object({
-  name: optionalNullable(z.string().trim().min(1)),
-  description: optionalNullable(z.string()),
-  start_date: optionalNullable(dateString),
-  target_date: optionalNullable(dateString),
-  status: optionalNullable(z.enum(MODULE_STATUSES)),
-  lead_id: optionalNullable(z.coerce.number().int().positive()),
-});
+export const updateModuleBodySchema = z
+  .object({
+    name: optionalNullable(z.string().trim().min(1)),
+    description: optionalNullable(z.string()),
+    start_date: optionalNullable(dateString),
+    target_date: optionalNullable(dateString),
+    status: optionalNullable(z.enum(MODULE_STATUSES)),
+    lead_id: optionalNullable(z.coerce.number().int().positive()),
+  })
+  .openapi('ModuleUpdateRequest', { description: 'Fields are updated only if provided (COALESCE against existing values).' });
 export interface ModuleUpdateInput {
   name?: string | null;
   description?: string | null;
@@ -227,9 +334,9 @@ export function toModuleUpdateInput(body: unknown): ModuleUpdateInput {
   return bindAndValidate(updateModuleBodySchema, body);
 }
 
-const moduleMemberBodySchema = z.object({
-  employee_id: z.coerce.number().int().positive(),
-});
+export const moduleMemberBodySchema = z
+  .object({ employee_id: z.coerce.number().int().positive() })
+  .openapi('ModuleMemberRequest');
 export interface ModuleMemberInput {
   employee_id: number;
 }
@@ -237,9 +344,9 @@ export function toModuleMemberInput(body: unknown): ModuleMemberInput {
   return bindAndValidate(moduleMemberBodySchema, body);
 }
 
-const serviceBodySchema = z.object({
-  service_key: z.string().trim().min(1, 'service_key required'),
-});
+export const serviceBodySchema = z
+  .object({ service_key: z.string().trim().min(1, 'service_key required') })
+  .openapi('ServiceLinkRequest');
 export interface ServiceInput {
   service_key: string;
 }

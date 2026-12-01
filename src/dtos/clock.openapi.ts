@@ -1,0 +1,143 @@
+import { z } from 'zod';
+import { createApiDoc } from '../openapi/create-api-doc';
+import {
+  clockInBodySchema,
+  clockOutBodySchema,
+  clockInResponseSchema,
+  clockOutResponseSchema,
+  clockPauseBodySchema,
+  clockPauseListResponseSchema,
+  clockResumeResponseSchema,
+  idlePromptBodySchema,
+  clockSummaryResponseSchema,
+  clockTodayResponseSchema,
+  attendanceResponseSchema,
+  attendanceQuerySchema,
+} from './clock.dto';
+
+const dateQuery = z.object({ date: z.string().optional().openapi({ description: 'YYYY-MM-DD. Defaults to today in Nepal time (UTC+5:45).' }) });
+
+createApiDoc({
+  method: 'post',
+  path: '/api/clock/in',
+  tags: ['Clock'],
+  summary: 'Clock in for today',
+  description: "Creates today's clock record for the authenticated user. Only one clock-in per day is allowed. Clock-in is restricted by server-local hour (from 8 AM; see note below).",
+  body: clockInBodySchema,
+  response: clockInResponseSchema,
+  successStatus: 201,
+  successDescription: 'Clocked in',
+  auth: true,
+  errors: { 400: 'Outside the allowed clock-in hours', 409: 'Already clocked in today' },
+});
+
+createApiDoc({
+  method: 'get',
+  path: '/api/clock',
+  tags: ['Clock'],
+  summary: 'Get my clock status for a date',
+  description:
+    "Returns the authenticated user's status, clock-in/out times, and pauses for the date. If there is no record, `status` is `idle` and the times are null. Days with no pauses return a single pause entry with all-null fields.",
+  query: dateQuery,
+  response: clockSummaryResponseSchema,
+  successDescription: 'Clock summary',
+  auth: true,
+});
+
+createApiDoc({
+  method: 'post',
+  path: '/api/clock/out',
+  tags: ['Clock'],
+  summary: 'Clock out for today',
+  description: "Sets today's clock-out time for the authenticated user.",
+  body: clockOutBodySchema,
+  response: clockOutResponseSchema,
+  successDescription: 'Clocked out',
+  auth: true,
+  errors: { 404: 'No clock-in record for today', 409: 'Already clocked out today' },
+});
+
+createApiDoc({
+  method: 'post',
+  path: '/api/clock/pause',
+  tags: ['Clock'],
+  summary: 'Pause the clock',
+  description: 'Starts a pause on today\'s clock record. A reason is required, and only one pause can be open at a time.',
+  body: clockPauseBodySchema,
+  response: clockPauseListResponseSchema,
+  successDescription: 'Paused',
+  auth: true,
+  errors: { 400: 'Already paused, or reason is blank', 409: 'Already clocked out today' },
+});
+
+createApiDoc({
+  method: 'post',
+  path: '/api/clock/idle-prompt',
+  tags: ['Clock'],
+  summary: 'Start the "still working?" idle prompt',
+  description: 'Ground-truth write behind the idle detection flow — see idlePromptStartedAt/idlePromptResponseSeconds. GET /clock already returns these fields for any client to reconcile against.',
+  body: idlePromptBodySchema,
+  response: z.object({ message: z.string() }),
+  successDescription: 'Idle prompt started',
+  auth: true,
+  errors: { 400: 'responseSeconds must be a positive number' },
+});
+
+createApiDoc({
+  method: 'post',
+  path: '/api/clock/idle-confirm',
+  tags: ['Clock'],
+  summary: 'Confirm the "still working?" idle prompt',
+  description: 'No request body.',
+  response: z.object({ message: z.string() }),
+  successDescription: 'Idle prompt confirmed',
+  auth: true,
+});
+
+createApiDoc({
+  method: 'post',
+  path: '/api/clock/resume',
+  tags: ['Clock'],
+  summary: 'Resume the clock',
+  description: "Closes the currently open pause on today's clock record. No request body.",
+  response: clockResumeResponseSchema,
+  successDescription: 'Resumed',
+  auth: true,
+  errors: { 400: 'Clock is not paused, or resume time is before pause time', 409: 'Already clocked out today' },
+});
+
+createApiDoc({
+  method: 'get',
+  path: '/api/clock/all',
+  tags: ['Clock'],
+  summary: "Everyone's clock records for a date",
+  description: 'Returns every employee\'s clock record for the date, with pauses and a derived status. Any authenticated user can call it (no role check).',
+  query: dateQuery,
+  response: clockTodayResponseSchema,
+  successDescription: 'Clock records',
+  auth: true,
+});
+
+createApiDoc({
+  method: 'get',
+  path: '/api/clock/attendance',
+  tags: ['Clock'],
+  summary: 'Paginated attendance history',
+  description: 'Clock records for active employees, newest first by default, with each record\'s pauses and total pause time. Pagination counts clock records, not pauses. Any authenticated user can call it (no role check).',
+  query: attendanceQuerySchema,
+  response: attendanceResponseSchema,
+  successDescription: 'Attendance page',
+  auth: true,
+});
+
+createApiDoc({
+  method: 'get',
+  path: '/api/clock/attendance/me',
+  tags: ['Clock'],
+  summary: "The caller's own attendance history",
+  description: 'Same as GET /clock/attendance, but employeeId always comes from the token, never the query string.',
+  query: attendanceQuerySchema.omit({ employeeId: true }),
+  response: attendanceResponseSchema,
+  successDescription: 'Attendance page',
+  auth: true,
+});
