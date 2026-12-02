@@ -52,7 +52,7 @@ createApiDoc({
   successDescription: 'Disconnected',
   auth: true,
   roles: ['admin'],
-  errors: { 401: 'Google token revoked', 503: 'Google not connected' },
+  errors: { 502: 'Google token revoked (reconnect Google Calendar)', 503: 'Google not connected' },
 });
 
 createApiDoc({
@@ -63,7 +63,7 @@ createApiDoc({
   response: googleSyncResultSchema,
   successDescription: 'Sync result',
   auth: true,
-  errors: { 401: 'Google token revoked', 503: 'Google not connected' },
+  errors: { 502: 'Google token revoked (reconnect Google Calendar)', 503: 'Google not connected' },
 });
 
 createApiDoc({

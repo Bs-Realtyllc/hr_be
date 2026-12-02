@@ -277,7 +277,7 @@ export async function changePassword(userId: number, { current_password, new_pas
   const currentHash = await employeeRepo.findPasswordHashById(userId);
   if (currentHash) {
     const valid = await bcrypt.compare(current_password || '', currentHash);
-    if (!valid) unauthorized('Current password is incorrect');
+    if (!valid) throw new AppError('Current password is incorrect', 400);
   }
 
   const hash = await bcrypt.hash(new_password, 10);

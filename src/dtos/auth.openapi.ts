@@ -66,7 +66,7 @@ createApiDoc({
   response: messageResponseSchema,
   successDescription: 'Updated',
   auth: true,
-  errors: { 400: 'Password too short', 401: 'Current password incorrect / not authenticated' },
+  errors: { 400: 'Password too short, or current password incorrect' },
 });
 
 createApiDoc({
@@ -212,7 +212,7 @@ createApiDoc({
   response: messageResponseSchema,
   successDescription: '2FA disabled',
   auth: true,
-  errors: { 400: '2FA not enabled, or invalid authenticator code', 401: 'Invalid password' },
+  errors: { 400: '2FA not enabled, invalid password, or invalid authenticator code' },
 });
 
 createApiDoc({

@@ -73,7 +73,7 @@ export async function disableTwoFactor(employeeId: number, password: string, cod
   if (!emp?.two_factor_enabled || !emp.two_factor_secret) throw new AppError('2FA is not enabled', 400);
 
   const passwordValid = await bcrypt.compare(password, passwordHash);
-  if (!passwordValid) throw new AppError('Invalid password', 401);
+  if (!passwordValid) throw new AppError('Invalid password', 400);
 
   const secret = decryptSecret(emp.two_factor_secret);
   const codeValid = authenticator.verify({ token: code, secret });
