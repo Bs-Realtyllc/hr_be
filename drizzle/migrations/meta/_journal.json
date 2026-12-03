@@ -246,6 +246,13 @@
       "when": 1795871701618,
       "tag": "0034_livekit_and_recurrence",
       "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "5",
+      "when": 1796277593986,
+      "tag": "0035_reports_hub_prefs_and_requests",
+      "breakpoints": true
     }
   ]
 }

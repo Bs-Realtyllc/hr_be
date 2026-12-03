@@ -1508,3 +1508,38 @@ export const employeeOffboardingTasks = mysqlTable("employee_offboarding_tasks",
 ]);
 export type EmployeeOffboardingTask = typeof employeeOffboardingTasks.$inferSelect;
 export type NewEmployeeOffboardingTask = typeof employeeOffboardingTasks.$inferInsert;
+
+// Per-user settings that follow the user across devices, one row per key.
+// e.g. key 'reports.starred' → ["leave-balance", "headcount"].
+export const userPreferences = mysqlTable("user_preferences", {
+	id: int().autoincrement().notNull(),
+	employeeId: int("employee_id").notNull().references(() => employees.id, { onDelete: "cascade" } ),
+	prefKey: varchar("pref_key", { length: 64 }).notNull(),
+	value: json("value").notNull(),
+	updatedAt: timestamp("updated_at", { mode: 'date' }).defaultNow().onUpdateNow().notNull(),
+},
+(table) => [
+	primaryKey({ columns: [table.id], name: "user_preferences_id"}),
+	unique("uq_user_preferences_employee_key").on(table.employeeId, table.prefKey),
+]);
+export type UserPreference = typeof userPreferences.$inferSelect;
+export type NewUserPreference = typeof userPreferences.$inferInsert;
+
+// "Ask for a report" on the Reports hub — requests for a report that doesn't exist yet,
+// reviewed by admins.
+export const reportRequests = mysqlTable("report_requests", {
+	id: int().autoincrement().notNull(),
+	requestedBy: int("requested_by").references(() => employees.id, { onDelete: "set null" } ),
+	title: varchar({ length: 150 }).notNull(),
+	description: text().notNull(),
+	status: mysqlEnum(['open','planned','done','declined']).default('open').notNull(),
+	createdAt: timestamp("created_at", { mode: 'date' }).defaultNow().notNull(),
+	updatedAt: timestamp("updated_at", { mode: 'date' }).defaultNow().onUpdateNow().notNull(),
+	updatedBy: int("updated_by").references(() => employees.id, { onDelete: "set null" } ),
+},
+(table) => [
+	primaryKey({ columns: [table.id], name: "report_requests_id"}),
+	index("idx_report_requests_status").on(table.status, table.createdAt),
+]);
+export type ReportRequest = typeof reportRequests.$inferSelect;
+export type NewReportRequest = typeof reportRequests.$inferInsert;

@@ -402,16 +402,25 @@ export async function create(
   });
 }
 
+/** Days per leave type every employee gets each year. Balance rows are created lazily from this. */
+export const DEFAULT_LEAVE_ALLOTMENT = {
+  sick: 12,
+  bereavement: 3,
+  maternity: 60,
+  paternity: 30,
+} as const;
+
 export async function seedLeaveBalances(
   employeeId: number | string,
   year: number,
 ) {
+  const a = DEFAULT_LEAVE_ALLOTMENT;
   await db.execute(sql`
     INSERT IGNORE INTO leave_balances (employee_id, leave_type, total, taken, year) VALUES
-     (${employeeId}, 'sick', 12, 0, ${year}),
-     (${employeeId}, 'bereavement', 3, 0, ${year}),
-     (${employeeId}, 'maternity', 60, 0, ${year}),
-     (${employeeId}, 'paternity', 30, 0, ${year})
+     (${employeeId}, 'sick', ${a.sick}, 0, ${year}),
+     (${employeeId}, 'bereavement', ${a.bereavement}, 0, ${year}),
+     (${employeeId}, 'maternity', ${a.maternity}, 0, ${year}),
+     (${employeeId}, 'paternity', ${a.paternity}, 0, ${year})
   `);
 }
 
