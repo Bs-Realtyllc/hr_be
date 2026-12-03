@@ -301,7 +301,9 @@ async function notifyPasswordChangedIfNeeded(userId: number) {
 export async function forgotPassword({ email }: ForgotPasswordInput) {
   const emp = await employeeRepo.findActiveBasicByEmail(email);
 
-  if (!emp) throw new AppError('Email not registered ', 404);
+  if (!emp){
+    return;
+  }
 
   const token = crypto.randomBytes(32).toString('hex');
   const expiresAt = new Date(Date.now() + 60 * 60 * 1000);

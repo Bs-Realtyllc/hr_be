@@ -1,115 +1,97 @@
 import { z } from "zod";
 import AppError from "../pkg/AppError";
 
-const SELF_SERVICE_FIELDS = [
-  "dob",
-  "current_address",
-  "permanent_address",
-  "name",
-  "gender",
-  "email",
-  "secondary_email",
-  "phone",
-  "profile_picture",
-  "designation",
-  "department",
-  "department_id",
-  "designation_id",
-  "manager_id",
-  "start_date",
-  "work_hours",
-  "github_url",
-  "work_location",
-  "discord_username",
-  "nationality",
-  "emergency_contact_name",
-  "emergency_contact_relation",
-  "emergency_contact_phone",
-  "emergency_contact_address",
-  "emergency_contact_email",
-  "account_holder_name",
-  "account_number",
-  "account_type",
-  "bank_name",
-  "bank_branch_name"
-] as const;
+// Max lengths match the column sizes in drizzle/schema.ts (employees table),
+// so an over-long value is a 400 here instead of a DB error (500).
+const text = (max: number) => z.string().trim().max(max, `must be at most ${max} characters`);
+const email = (max = 150) => text(max).pipe(z.email("must be a valid email address"));
+const url = (max = 255) => text(max).pipe(z.url("must be a valid URL"));
+const date = (field: string) => z.iso.date(`${field} must be a date in YYYY-MM-DD format`);
+const phone = z
+  .string()
+  .trim()
+  .regex(/^\+?[0-9\s-]{7,15}$/, "phone must be 7-15 digits, optionally starting with +");
+const id = z.int("must be an integer").positive("must be a positive integer");
 
 const fieldSchemas = {
-  dob: z
-    .string()
-    .regex(/^\d{4}-\d{2}-\d{2}$/, "dob must be a date in YYYY-MM-DD format"),
-  current_address: z.string().max(255),
-  permanent_address: z.string().max(255),
-  name: z.string().min(1).max(100),
+  dob: date("dob").refine(
+  (val) => new Date(val) <= new Date(), "cannot be in the future"),
+  current_address: text(60),
+  permanent_address: text(60),
+  name: text(100).min(2, "must have atleast 2 characters").regex(/^[a-zA-Z\s]*$/, "cannot contain numbers or special characters"),
   gender: z.enum(["male", "female", "other", "prefer_not_to_say"]),
-  email: z.string().email(),
-  secondary_email: z.string().email(),
-  phone: z
-    .string()
-    .regex(
-      /^\+?[0-9\s-]{7,15}$/,
-      "phone must be 7-15 digits, optionally starting with +",
-    ),
-  profile_picture: z.string().url(),
-  designation: z.string().max(100),
-  department: z.string().max(100),
-  department_id: z.int(),
-  manager_id: z.int(),
-  start_date: z
-    .string()
-    .regex(
-      /^\d{4}-\d{2}-\d{2}$/,
-      "start_date must be a date in YYYY-MM-DD format",
-    ),
-  github_url: z.string().url(),
+  email: email(),
+  secondary_email: email(),
+  phone,
+  profile_picture: url(),
+  designation: text(100),
+  department: text(100),
+  department_id: id,
+  designation_id: id,
+  manager_id: id,
+  start_date: date("start_date"),
+  work_hours: text(50),
+  github_url: url(),
+  work_location: z.enum(["onsite", "remote", "hybrid"]),
+  // Discord usernames are lowercase; the frontend input doesn't enforce it.
   discord_username: z
     .string()
-    .regex(
-      /^[a-z0-9_.]{2,32}$/,
-      "discord_username must be 2-32 lowercase letters, numbers, _ or .",
-    ),
-    emergency_contact_name: z.string(),
-    emergency_contact_email: z.string().email(),
-    emergency_contact_address: z.string(),
-    emergency_contact_phone: z
-    .string()
-    .regex(
-      /^\+?[0-9\s-]{7,15}$/,
-      "phone must be 7-15 digits, optionally starting with +",
-    ),
-    emergency_contact_relation: z.string(),
-    nationality: z.string(),
-    designation_id: z.int(),
-    work_hours: z.string(),
-    work_location: z.enum(["onsite", "remote", "hybrid"]),
-    account_holder_name : z.string(),
-    account_number: z.string(),
-    account_type: z.string(),
-    bank_name: z.string(),
-    bank_branch_name: z.string(),
-
-
+    .trim()
+    .toLowerCase()
+    .regex(/^[a-z0-9_.]{2,32}$/, "discord_username must be 2-32 lowercase letters, numbers, _ or ."),
+  nationality: text(40),
+  emergency_contact_name: text(150),
+  emergency_contact_relation: text(30),
+  emergency_contact_phone: phone,
+  emergency_contact_address: text(60),
+  emergency_contact_email: email(),
+  account_holder_name: text(100),
+  account_number: text(50),
+  account_type: text(50),
+  bank_name: text(50),
+  bank_branch_name: text(50),
 } as const;
 
-export interface ProfileUpdateInput {
-  dob?: string | null;
-  address?: string | null;
-}
+type ProfileField = keyof typeof fieldSchemas;
+const SELF_SERVICE_FIELDS = Object.keys(fieldSchemas) as ProfileField[];
+
+// NOT NULL columns: "" / null must be rejected instead of clearing them.
+const REQUIRED_FIELDS = new Set<ProfileField>(["name", "email"]);
+const ID_FIELDS = new Set<ProfileField>(["department_id", "designation_id", "manager_id"]);
+
+export type ProfileUpdateInput = {
+  [K in ProfileField]?: z.output<(typeof fieldSchemas)[K]> | null;
+};
 
 export function toUpdateInput(body: unknown): ProfileUpdateInput {
-  const b = body as Record<string, any>;
-  const updates: ProfileUpdateInput = {};
-  SELF_SERVICE_FIELDS.forEach((f) => {
-    if (b[f] !== undefined) {
-      const value = b[f] === "" ? null : b[f];
-      if (value !== null) {
-        const result = fieldSchemas[f].safeParse(value);
-        if (!result.success) {
-          throw new AppError(`${f}: ${result.error.issues[0].message}`, 400);
-        }
-      }
-      (updates as any)[f] = value;
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    throw new AppError("Request body must be a JSON object", 400);
+  }
+  const b = body as Record<string, unknown>;
+  const updates: Record<string, unknown> = {};
+
+  for (const f of SELF_SERVICE_FIELDS) {
+    if (b[f] === undefined) continue;
+
+    // "" or null clears an optional field. The frontend sends Number("") = 0
+    // for an unselected department/designation/manager, so 0 also clears an ID.
+    const raw =
+      (typeof b[f] === "string" && (b[f] as string).trim() === "") || (ID_FIELDS.has(f) && b[f] === 0)
+        ? null
+        : b[f];
+    if (raw === null) {
+      if (REQUIRED_FIELDS.has(f)) throw new AppError(`${f}: cannot be empty`, 400);
+      updates[f] = null;
+      continue;
     }
-  });
-  return updates;
+
+    const result = fieldSchemas[f].safeParse(raw);
+    if (!result.success) {
+      throw new AppError(`${f}: ${result.error.issues[0].message}`, 400);
+    }
+    // Store the parsed value (trimmed etc.), not the raw input.
+    updates[f] = result.data;
+  }
+
+  return updates as ProfileUpdateInput;
 }

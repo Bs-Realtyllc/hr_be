@@ -1,50 +1,60 @@
 import { z } from 'zod';
-import AppError from '../pkg/AppError';
 import { bindAndValidate } from '../pkg/validation';
 
-const ALLOWED_DOMAINS = ['bsrealtyllc.com', 'gitgi.com', 'gmail.com', 'student.ioepc.edu.np'];
+const ALLOWED_DOMAINS = ['bsrealtyllc.com', 'gitgi.com', 'gmail.com'];
 
 export interface LoginInput {
   email: string;
   password: string;
 }
+const REQUIRED_MSG = 'Email and password required';
 const loginSchema = z.object({
-  email: z.string().trim().min(1),
-  password: z.string().min(1),
+  email: z.string({ error: REQUIRED_MSG }).trim().min(1, REQUIRED_MSG).pipe(z.email('Invalid email address')),
+  password: z.string({ error: REQUIRED_MSG }).min(1, REQUIRED_MSG),
 });
 
-export function toLoginInput(body: unknown): LoginInput {
-  const { email, password } = bindAndValidate(loginSchema, body, 'Email and password required');
+const allowedDomainSchema = z
+  .string()
+  .refine((email) => ALLOWED_DOMAINS.includes(email.split('@')[1].toLowerCase()), {
+    message: 'Access restricted to organization members only. Please use your company email.',
+  });
 
-  const domain = email.split('@')[1]?.toLowerCase();
-  if (!ALLOWED_DOMAINS.includes(domain)) {
-    throw new AppError('Access restricted to organization members only. Please use your company email.', 403);
-  }
+export function toLoginInput(body: unknown): LoginInput {
+  // 1. Shape + email format (400)
+  const { email, password } = bindAndValidate(loginSchema, body);
+  // 2. Domain allow-list (403) — only runs once the email is known to be valid
+  bindAndValidate(allowedDomainSchema, email, undefined, 403);
   return { email, password };
 }
 
 export interface ChangePasswordInput {
-  current_password?: string;
+  current_password: string;
   new_password: string;
 }
+const CURRENT_PASSWORD_MSG = 'Current password is required';
+const NEW_PASSWORD_MSG = 'New password must be at least 6 characters';
 const changePasswordSchema = z.object({
-  current_password: z.string().optional(),
-  new_password: z.string().min(6),
+  current_password: z.string({ error: CURRENT_PASSWORD_MSG }).min(1, CURRENT_PASSWORD_MSG),
+  new_password: z.string({ error: NEW_PASSWORD_MSG }).min(6, NEW_PASSWORD_MSG),
 });
 
 export function toChangePasswordInput(body: unknown): ChangePasswordInput {
-  return bindAndValidate(changePasswordSchema, body, 'New password must be at least 6 characters');
+  // No fixed message: the first failing field's message is returned, and
+  // current_password is declared first so it's checked first.
+  return bindAndValidate(changePasswordSchema, body);
 }
 
 export interface ForgotPasswordInput {
   email: string;
 }
 const forgotPasswordSchema = z.object({
-  email: z.string().trim().min(1),
+  // Trim first, then validate the format — z.email() alone would reject " a@b.com ".
+  email: z.string({ error: 'Email required' }).trim().min(1, 'Email required').pipe(z.email('Invalid email address')),
 });
 
 export function toForgotPasswordInput(body: unknown): ForgotPasswordInput {
-  return bindAndValidate(forgotPasswordSchema, body, 'Email required');
+  const { email } = bindAndValidate(forgotPasswordSchema, body);
+  return { email };
 }
 
 export interface ResetPasswordInput {
