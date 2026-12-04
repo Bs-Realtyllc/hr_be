@@ -255,14 +255,25 @@ export async function getShiftSummary(clockId: number): Promise<{
 
 export async function getClock(empId: number, date?: string) {
   const today = date || nepalDateString();
-  const rows = await employeeDailyClockRepo.getClock(empId, today);
+  const isToday = today === nepalDateString();
+  const [rows, openRows] = await Promise.all([
+    employeeDailyClockRepo.getClock(empId, today),
+    // Clock-out acts on whatever shift is open, so "today" must show that
+    // shift even if it started before Nepal midnight — otherwise the UI
+    // reads idle (no Clock Out button) until the hourly auto-close runs.
+    isToday ? employeeDailyClockRepo.getOpenShiftWithPauses(empId) : Promise.resolve([]),
+  ]);
   const shifts = groupShiftsForDate(rows);
 
-  const openShift = shifts.find((s) => !s.clockOut) ?? null;
+  const openShift = isToday
+    ? (groupShiftsForDate(openRows)[0] ?? null)
+    : (shifts.find((s) => !s.clockOut) ?? null);
 
   // Shifts that already finished earlier today are "banked" — the frontend
   // only needs to live-tick the currently open one on top of this.
-  const totalSecondsEarlierToday = await sumClockedSeconds(shifts.filter((s) => s !== openShift));
+  // Compared by clockId: openShift may come from the separate open-shift
+  // query, so it is not the same object as its entry in `shifts`.
+  const totalSecondsEarlierToday = await sumClockedSeconds(shifts.filter((s) => s.clockId !== openShift?.clockId));
 
   const status: "idle" | "running" | "paused" = !openShift
     ? "idle"

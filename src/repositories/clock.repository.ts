@@ -2,7 +2,7 @@ import { employeeClockPauses, employeeDailyClock, employees } from "../../drizzl
 import { db } from "../config/database";
 import AppError from "../pkg/AppError";
 import { nepalDateString, NEPAL_END_OF_DAY_UTC_OFFSET_SECONDS } from "../pkg/timezone";
-import { and, eq, inArray, asc, desc, isNull, sql } from "drizzle-orm";
+import { and, eq, inArray, asc, desc, isNull, sql, SQL } from "drizzle-orm";
 
 export interface AttendanceFilters {
   employeeId?: number;
@@ -111,8 +111,11 @@ export async function addClockIn(empId: number, coords: coordsType, source: 'web
     .where(eq(employeeDailyClock.id, insertId));
   return row;
 }
-export async function getClock(empId: number, today: string) {
-const row = await db
+// Shift rows joined with their pauses (one row per pause, or one bare row
+// for a shift with none), filtered by `where`. Shared by getClock and
+// getOpenShiftWithPauses so both return exactly the same shape.
+function selectShiftsWithPauses(where: SQL | undefined) {
+  return db
   .select({
     id: employeeClockPauses.id,
     clock_id: employeeDailyClock.id,
@@ -135,12 +138,27 @@ const row = await db
     employeeClockPauses,
     eq(employeeDailyClock.id, employeeClockPauses.clockId)
   )
-  .where(and(eq(employeeDailyClock.employeeId, empId), eq(employeeDailyClock.clockDate, today) ))
+  .where(where)
   .orderBy(asc(employeeClockPauses.createdAt));
+}
+
+export async function getClock(empId: number, today: string) {
+  const row = await selectShiftsWithPauses(
+    and(eq(employeeDailyClock.employeeId, empId), eq(employeeDailyClock.clockDate, today)),
+  );
   if (!row) {
     throw new AppError(`No clock-in record found for ${today}.`, 404);
   }
   return row;
+}
+
+// The employee's open shift (if any) with its pauses, whatever date it
+// started on. getClock alone misses a shift that started before Nepal
+// midnight and hasn't been auto-closed yet (the job runs hourly).
+export async function getOpenShiftWithPauses(empId: number) {
+  return selectShiftsWithPauses(
+    and(eq(employeeDailyClock.employeeId, empId), isNull(employeeDailyClock.clockOut)),
+  );
 }
 
 // One specific shift (by its own id), with pauses — used to let an

@@ -14,6 +14,51 @@ const ERR = (description: string) => ({
   content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } },
 });
 
+// Shared bits of the /api/clock entries.
+const NOT_CLOCKED_IN = '"You\'re not clocked in."';
+const CLOCK_LOCATION_ERRORS =
+  '"Both latitude and longitude are required" (location required and one or both missing), ' +
+  '"Invalid latitude" (not a number or outside -90..90), "Invalid longitude" (not a number or outside -180..180)';
+const CLOCK_SYNC_NOTE =
+  "On success, emits a payload-less `clock:sync` Socket.IO event to the caller's `user:<id>` room and to the `role:admin-lead` room, so clients refetch GET /api/clock.";
+const ATTENDANCE_QUERY_PARAMS = [
+  {
+    name: "startDate",
+    in: "query",
+    required: false,
+    schema: { type: "string", format: "date" },
+    description: "Inclusive lower bound on clockDate (YYYY-MM-DD).",
+  },
+  {
+    name: "endDate",
+    in: "query",
+    required: false,
+    schema: { type: "string", format: "date" },
+    description: "Inclusive upper bound on clockDate (YYYY-MM-DD).",
+  },
+  {
+    name: "page",
+    in: "query",
+    required: false,
+    schema: { type: "integer", minimum: 1, default: 1 },
+    description: "Values below 1 are treated as 1.",
+  },
+  {
+    name: "limit",
+    in: "query",
+    required: false,
+    schema: { type: "integer", minimum: 1, maximum: 100, default: 20 },
+    description: "Values above 100 are capped at 100.",
+  },
+  {
+    name: "sortDir",
+    in: "query",
+    required: false,
+    schema: { type: "string", enum: ["asc", "desc"], default: "desc" },
+    description: 'Sort by clock-in time. Anything other than "asc" sorts descending.',
+  },
+];
+
 // ?from=&to= on the calendar lists (calendar events, meetings): exact
 // instants, so "a day" or "a month" is the viewer's own (the frontend sends
 // its local boundaries). Items overlapping [from, to) are returned.
@@ -168,7 +213,7 @@ const options = {
       {
         name: "Clock",
         description:
-          "Daily clock-in/out, pause/resume tracking, today's team status, and paginated attendance history.",
+          "Shift clock-in/out (split shifts allowed), pause/resume, the idle \"still working?\" prompt, today's team roster, and paginated attendance history.",
       },
       {
         name: "Notifications",
@@ -1018,9 +1063,11 @@ const options = {
             email: {
               type: "string",
               format: "email",
-              description: "Must be on an allowed organization domain",
+              description:
+                "Leading/trailing whitespace is trimmed. Must be a valid email on an allowed organization domain: bsrealtyllc.com, gitgi.com or gmail.com.",
+              example: "jane@gitgi.com",
             },
-            password: { type: "string", format: "password" },
+            password: { type: "string", format: "password", minLength: 1 },
           },
         },
         UserSummary: {
@@ -1056,12 +1103,13 @@ const options = {
         },
         ChangePasswordRequest: {
           type: "object",
-          required: ["new_password"],
+          required: ["current_password", "new_password"],
           properties: {
             current_password: {
               type: "string",
               format: "password",
-              description: "Required if the account already has a password set",
+              minLength: 1,
+              description: "Always required (an empty string is rejected).",
             },
             new_password: { type: "string", format: "password", minLength: 6 },
           },
@@ -1069,7 +1117,13 @@ const options = {
         ForgotPasswordRequest: {
           type: "object",
           required: ["email"],
-          properties: { email: { type: "string", format: "email" } },
+          properties: {
+            email: {
+              type: "string",
+              format: "email",
+              description: "Leading/trailing whitespace is trimmed before the format check.",
+            },
+          },
         },
         ResetPasswordRequest: {
           type: "object",
@@ -1630,34 +1684,73 @@ const options = {
         },
         ProfileUpdateInput: {
           type: "object",
+          description:
+            "Send only the fields to change; unknown fields are ignored. String values are trimmed. " +
+            "Sending \"\" (or whitespace only) or null clears an optional field. For department_id, " +
+            "designation_id and manager_id, 0 also clears the field. name and email cannot be cleared. " +
+            "Max lengths match the database columns, so an over-long value is a 400, not a 500.",
           properties: {
-            name: { type: "string", minLength: 1, maxLength: 100 },
-            email: { type: "string", format: "email" },
-            secondary_email: {
+            name: {
               type: "string",
-              format: "email",
-              nullable: true,
+              minLength: 2,
+              maxLength: 100,
+              pattern: "^[a-zA-Z\\s]*$",
+              description: "Letters and spaces only. Cannot be cleared.",
             },
-            phone: { type: "string", nullable: true, example: "9800000000" },
-            dob: { type: "string", format: "date", nullable: true },
+            email: { type: "string", format: "email", maxLength: 150, description: "Cannot be cleared." },
+            secondary_email: { type: "string", format: "email", maxLength: 150, nullable: true },
+            phone: {
+              type: "string",
+              nullable: true,
+              pattern: "^\\+?[0-9\\s-]{7,15}$",
+              description: "7-15 digits (spaces and dashes allowed), optionally starting with +",
+              example: "9800000000",
+            },
+            dob: {
+              type: "string",
+              format: "date",
+              nullable: true,
+              description: "YYYY-MM-DD, not in the future. Setting it also upserts a birthday culture event.",
+            },
             gender: {
               type: "string",
-              enum: ["male", "female", "other"],
+              enum: ["male", "female", "other", "prefer_not_to_say"],
               nullable: true,
             },
-            address: { type: "string", maxLength: 255, nullable: true },
-            profile_picture: {
-              type: "string",
-              nullable: true,
-              description: "Stored filename, not a URL",
-            },
+            current_address: { type: "string", maxLength: 60, nullable: true },
+            permanent_address: { type: "string", maxLength: 60, nullable: true },
+            nationality: { type: "string", maxLength: 40, nullable: true },
+            profile_picture: { type: "string", format: "uri", maxLength: 255, nullable: true },
             designation: { type: "string", maxLength: 100, nullable: true },
             department: { type: "string", maxLength: 100, nullable: true },
-            department_id: { type: "integer", nullable: true },
-            manager_id: { type: "integer", nullable: true },
-            start_date: { type: "string", format: "date", nullable: true },
-            github_url: { type: "string", format: "uri", nullable: true },
-            discord_username: { type: "string", nullable: true },
+            department_id: { type: "integer", minimum: 1, nullable: true, description: "0 clears it" },
+            designation_id: { type: "integer", minimum: 1, nullable: true, description: "0 clears it" },
+            manager_id: { type: "integer", minimum: 1, nullable: true, description: "0 clears it" },
+            start_date: { type: "string", format: "date", nullable: true, description: "YYYY-MM-DD" },
+            work_hours: { type: "string", maxLength: 50, nullable: true },
+            work_location: { type: "string", enum: ["onsite", "remote", "hybrid"], nullable: true },
+            github_url: { type: "string", format: "uri", maxLength: 255, nullable: true },
+            discord_username: {
+              type: "string",
+              nullable: true,
+              pattern: "^[a-z0-9_.]{2,32}$",
+              description: "2-32 letters, numbers, _ or . — converted to lowercase before validation",
+            },
+            emergency_contact_name: { type: "string", maxLength: 150, nullable: true },
+            emergency_contact_relation: { type: "string", maxLength: 30, nullable: true },
+            emergency_contact_phone: {
+              type: "string",
+              nullable: true,
+              pattern: "^\\+?[0-9\\s-]{7,15}$",
+              description: "Same rules as phone",
+            },
+            emergency_contact_address: { type: "string", maxLength: 60, nullable: true },
+            emergency_contact_email: { type: "string", format: "email", maxLength: 150, nullable: true },
+            account_holder_name: { type: "string", maxLength: 100, nullable: true },
+            account_number: { type: "string", maxLength: 50, nullable: true },
+            account_type: { type: "string", maxLength: 50, nullable: true },
+            bank_name: { type: "string", maxLength: 50, nullable: true },
+            bank_branch_name: { type: "string", maxLength: 50, nullable: true },
           },
         },
         UploadResponse: {
@@ -2011,44 +2104,50 @@ const options = {
         },
         ClockStatus: {
           type: "string",
-          enum: ["idle", "running", "paused", "done"],
+          enum: ["idle", "running", "paused"],
           description:
-            "idle = no clock-in record for the date, running = clocked in, paused = a pause has no resume yet, done = clocked out.",
+            "State of the caller's open shift. idle = no open shift, running = open shift with no unfinished pause, paused = open shift with a pause that has no resume yet.",
         },
 
-        ClockRecord: {
+        ClockLatitude: {
+          oneOf: [{ type: "number" }, { type: "string" }],
+          minimum: -90,
+          maximum: 90,
+          description: "Latitude, -90 to 90. Numeric strings are accepted. Rounded to 6 decimals.",
+          example: 27.7172,
+        },
+
+        ClockLongitude: {
+          oneOf: [{ type: "number" }, { type: "string" }],
+          minimum: -180,
+          maximum: 180,
+          description: "Longitude, -180 to 180. Numeric strings are accepted. Rounded to 6 decimals.",
+          example: 85.324,
+        },
+
+        ClockInRequest: {
           type: "object",
           description:
-            "A row from employee_daily_clock. Confirm columns against your drizzle model.",
+            "Web clock-ins must send both lat and lng. Desktop clock-ins (source: desktop) may omit both; sending only one of them is always a 400.",
           properties: {
-            id: { type: "integer", example: 101 },
-            employeeId: { type: "integer", example: 7 },
-            clockDate: {
+            lat: { $ref: "#/components/schemas/ClockLatitude" },
+            lng: { $ref: "#/components/schemas/ClockLongitude" },
+            source: {
               type: "string",
-              format: "date",
-              example: "2026-10-20",
+              enum: ["web", "desktop"],
+              default: "web",
+              description: 'Any value other than "desktop" is treated as "web".',
             },
-            clockIn: { type: "string", format: "date-time" },
-            clockOut: { type: "string", format: "date-time", nullable: true },
           },
         },
 
-        ClockPause: {
+        ClockOutRequest: {
           type: "object",
           description:
-            "A row from employee_clock_pauses. Confirm columns against your drizzle model.",
+            "Location rules follow the source the open shift was started from (not anything sent here): a web shift needs both lat and lng; a desktop shift may omit both.",
           properties: {
-            id: { type: "integer", example: 55 },
-            clockId: { type: "integer", example: 101 },
-            pause: { type: "string", format: "date-time" },
-            resume: {
-              type: "string",
-              format: "date-time",
-              nullable: true,
-              description: "null while the clock is still paused.",
-            },
-            reason: { type: "string", nullable: true, example: "Lunch break" },
-            createdAt: { type: "string", format: "date-time" },
+            lat: { $ref: "#/components/schemas/ClockLatitude" },
+            lng: { $ref: "#/components/schemas/ClockLongitude" },
           },
         },
 
@@ -2059,9 +2158,87 @@ const options = {
             reason: {
               type: "string",
               minLength: 1,
+              maxLength: 255,
               example: "Lunch break",
-              description: "Must not be blank.",
+              description: "Must not be blank (whitespace only counts as blank).",
             },
+            source: {
+              type: "string",
+              enum: ["manual", "idle_auto"],
+              default: "manual",
+              description:
+                'idle_auto = paused automatically because the user did not answer the idle prompt. Any value other than "idle_auto" is treated as "manual".',
+            },
+          },
+        },
+
+        ClockIdlePromptRequest: {
+          type: "object",
+          required: ["responseSeconds"],
+          properties: {
+            responseSeconds: {
+              type: "number",
+              exclusiveMinimum: 0,
+              example: 60,
+              description:
+                "How long the user has to answer before the client auto-pauses. Numeric strings are accepted.",
+            },
+          },
+        },
+
+        ClockRecord: {
+          type: "object",
+          description: "A shift: one row of employee_daily_clock.",
+          properties: {
+            id: { type: "integer", example: 101 },
+            employeeId: { type: "integer", example: 7 },
+            clockIn: { type: "string", format: "date-time" },
+            clockOut: { type: "string", format: "date-time", nullable: true },
+            clockDate: {
+              type: "string",
+              format: "date",
+              description: "Nepal calendar date the shift started on.",
+              example: "2026-12-04",
+            },
+            clockInLat: { type: "number", nullable: true, example: 27.7172 },
+            clockInLng: { type: "number", nullable: true, example: 85.324 },
+            clockOutLat: { type: "number", nullable: true },
+            clockOutLng: { type: "number", nullable: true },
+            openFlag: {
+              type: "integer",
+              nullable: true,
+              description: "1 while the shift is open, null once closed. Internal; used to enforce one open shift per employee.",
+            },
+            clockOutEstimated: {
+              type: "boolean",
+              description:
+                "true when clockOut was set by the stale-shift auto-close job rather than reported by the employee.",
+            },
+            source: { type: "string", enum: ["web", "desktop"] },
+            idlePromptStartedAt: { type: "string", format: "date-time", nullable: true },
+            idlePromptResponseSeconds: { type: "integer", nullable: true },
+            createdAt: { type: "string", format: "date-time" },
+            updatedAt: { type: "string", format: "date-time" },
+          },
+        },
+
+        ClockPause: {
+          type: "object",
+          description: "One row of employee_clock_pauses.",
+          properties: {
+            id: { type: "integer", example: 55 },
+            clockId: { type: "integer", example: 101 },
+            pause: { type: "string", format: "date-time" },
+            resume: {
+              type: "string",
+              format: "date-time",
+              nullable: true,
+              description: "null while the pause is still running.",
+            },
+            reason: { type: "string", nullable: true, example: "Lunch break" },
+            source: { type: "string", enum: ["manual", "idle_auto"] },
+            createdAt: { type: "string", format: "date-time" },
+            updatedAt: { type: "string", format: "date-time" },
           },
         },
 
@@ -2083,22 +2260,16 @@ const options = {
 
         ClockPauseEntry: {
           type: "object",
-          description: "Pause entry inside the current user's clock summary.",
+          description: "A pause on the caller's open shift.",
           properties: {
-            id: {
-              type: "integer",
-              nullable: true,
-              description:
-                "null when the day has no pauses (see note on GET /clock).",
-            },
-            pause: { type: "string", format: "date-time", nullable: true },
+            pause: { type: "string", format: "date-time" },
             resume: { type: "string", format: "date-time", nullable: true },
             reason: { type: "string", nullable: true },
+            pauseSource: { type: "string", enum: ["manual", "idle_auto"] },
             pauseDuration: {
               type: "integer",
               nullable: true,
-              description:
-                "Seconds. Measured to the resume time, or to clock-out if never resumed. null while still paused and not clocked out.",
+              description: "Seconds, measured to resume (or to clock-out if never resumed). null while the pause is still running.",
             },
           },
         },
@@ -2107,18 +2278,42 @@ const options = {
           type: "object",
           properties: {
             status: { $ref: "#/components/schemas/ClockStatus" },
-            clockIn: { type: "string", format: "date-time", nullable: true },
-            clockOut: { type: "string", format: "date-time", nullable: true },
+            employeeId: { type: "integer", example: 7 },
+            clockId: {
+              type: "integer",
+              nullable: true,
+              description: "id of the open shift; null when status is idle.",
+            },
+            clockIn: {
+              type: "string",
+              format: "date-time",
+              nullable: true,
+              description: "Start of the open shift; null when status is idle.",
+            },
+            totalSecondsEarlierToday: {
+              type: "integer",
+              description:
+                "Clocked seconds (net of pauses) from the date's already-closed shifts. A closed desktop shift counts its verified (screenshot-backed) seconds instead. Add the open shift's live time on top of this.",
+              example: 10800,
+            },
             totalPauseDuration: {
               type: "integer",
-              description: "Total paused seconds for the date.",
-              example: 1800,
+              description: "Sum of pauseDuration (seconds) for the open shift's pauses; 0 when idle.",
+              example: 900,
             },
-            employeeId: { type: "integer", nullable: true },
             pauses: {
               type: "array",
+              description: "Pauses on the open shift only; [] when idle.",
               items: { $ref: "#/components/schemas/ClockPauseEntry" },
             },
+            idlePromptStartedAt: {
+              type: "string",
+              format: "date-time",
+              nullable: true,
+              description:
+                "When the current idle prompt started; null when no prompt is active. Remaining time = idlePromptResponseSeconds - (now - idlePromptStartedAt).",
+            },
+            idlePromptResponseSeconds: { type: "integer", nullable: true },
           },
         },
 
@@ -2134,7 +2329,7 @@ const options = {
             result: {
               type: "array",
               items: { $ref: "#/components/schemas/ClockPause" },
-              description: "All pause rows for the day's clock record.",
+              description: "Every pause on the open shift, including the new one.",
             },
           },
         },
@@ -2145,40 +2340,68 @@ const options = {
             result: {
               type: "array",
               items: { $ref: "#/components/schemas/ClockPause" },
-              description: "All pause rows for the day's clock record.",
+              description: "Every pause on the open shift, including the one just resumed.",
             },
           },
         },
 
         ClockTodayPause: {
           type: "object",
-          description:
-            "Pause entry in the team view. pauseDuration is not included here.",
           properties: {
             pause: { type: "string", format: "date-time" },
             resume: { type: "string", format: "date-time", nullable: true },
             reason: { type: "string", nullable: true },
+            pauseDuration: {
+              type: "integer",
+              nullable: true,
+              description: "Seconds; null while the pause is still running.",
+            },
           },
         },
 
         ClockTodayEntry: {
           type: "object",
+          description:
+            "One employee with at least one shift today. Contact details (email, phone, address) are deliberately not included.",
           properties: {
             employeeId: { type: "integer" },
             name: { type: "string" },
-            email: { type: "string", format: "email" },
-            address: { type: "string", nullable: true },
-            profilePicture: { type: "string", nullable: true },
-            phone: { type: "string", nullable: true },
-            clockId: { type: "integer" },
-            clockIn: { type: "string", format: "date-time" },
-            clockOut: { type: "string", format: "date-time", nullable: true },
+            clockId: {
+              type: "integer",
+              description: "The open shift, or for done the shift that ended last.",
+            },
+            clockIn: {
+              type: "string",
+              format: "date-time",
+              description: "Start of the open shift, or for done the start of the shift that ended last.",
+            },
+            clockOut: {
+              type: "string",
+              format: "date-time",
+              nullable: true,
+              description: "null while running/paused; for done the latest clock-out today.",
+            },
             clockDate: { type: "string", format: "date" },
             pauses: {
               type: "array",
+              description: "Pauses on the open shift; always [] for done.",
               items: { $ref: "#/components/schemas/ClockTodayPause" },
             },
-            status: { type: "string", enum: ["running", "paused", "done"] },
+            status: {
+              type: "string",
+              enum: ["running", "paused", "done"],
+              description: "done = every shift today is closed.",
+            },
+            isLate: {
+              type: "boolean",
+              description:
+                "Whether the day's first clock-in (the open shift's, while running/paused) was after the company work start time plus the late grace period. Always false until an admin sets the work start time.",
+            },
+            totalSeconds: {
+              type: "integer",
+              nullable: true,
+              description: "done only: clocked seconds across all of today's shifts, net of pauses. null while running/paused.",
+            },
           },
         },
 
@@ -2199,27 +2422,37 @@ const options = {
             pause: { type: "string", format: "date-time" },
             resume: { type: "string", format: "date-time", nullable: true },
             reason: { type: "string", nullable: true },
+            pauseSource: { type: "string", enum: ["manual", "idle_auto"] },
             pauseDuration: {
               type: "integer",
               nullable: true,
-              description: "Seconds.",
+              description: "Seconds, measured to resume (or to clock-out if never resumed). null while still running.",
             },
           },
         },
 
         AttendanceRecord: {
           type: "object",
+          description: "One shift, with its employee and pauses.",
           properties: {
             clockId: { type: "integer" },
             employeeId: { type: "integer" },
             name: { type: "string" },
             email: { type: "string", format: "email" },
-            address: { type: "string", nullable: true },
-            profilePicture: { type: "string", nullable: true },
+            address: { type: "string", nullable: true, description: "The employee's current address." },
             phone: { type: "string", nullable: true },
             clockIn: { type: "string", format: "date-time" },
             clockOut: { type: "string", format: "date-time", nullable: true },
             clockDate: { type: "string", format: "date" },
+            clockOutEstimated: {
+              type: "boolean",
+              description: "true when clockOut was set by the stale-shift auto-close job, not reported by the employee.",
+            },
+            clockInLat: { type: "number", nullable: true },
+            clockInLng: { type: "number", nullable: true },
+            clockOutLat: { type: "number", nullable: true },
+            clockOutLng: { type: "number", nullable: true },
+            source: { type: "string", enum: ["web", "desktop"] },
             pauses: {
               type: "array",
               items: { $ref: "#/components/schemas/AttendancePause" },
@@ -2228,6 +2461,17 @@ const options = {
               type: "integer",
               description: "Sum of pauseDuration in seconds.",
               example: 1800,
+            },
+            totalClockInDuration: {
+              type: "integer",
+              description:
+                "Seconds worked. A closed desktop shift reports its verified (screenshot-backed) seconds. Otherwise clock-in to clock-out (or to now, while open) minus totalPauseDuration.",
+              example: 27000,
+            },
+            isLate: {
+              type: "boolean",
+              description:
+                "Clock-in was after the company work start time plus the late grace period. Always false until an admin sets the work start time.",
             },
           },
         },
@@ -2239,10 +2483,10 @@ const options = {
             limit: { type: "integer", example: 20 },
             total: {
               type: "integer",
-              description: "Total matching clock records.",
+              description: "Total matching shifts.",
               example: 134,
             },
-            totalPages: { type: "integer", example: 7 },
+            totalPages: { type: "integer", description: "At least 1, even when total is 0.", example: 7 },
           },
         },
 
@@ -2869,7 +3113,8 @@ const options = {
               },
             },
             400: {
-              description: "Missing email or password",
+              description:
+                "Validation failed. `error` is one of: \"Email and password required\" (missing/empty field), \"Invalid email address\".",
               content: {
                 "application/json": {
                   schema: { $ref: "#/components/schemas/Error" },
@@ -2885,7 +3130,8 @@ const options = {
               },
             },
             403: {
-              description: "Email domain not allowed",
+              description:
+                "Email domain not on the allow-list: \"Access restricted to organization members only. Please use your company email.\" Only checked after the email passes the format check.",
               content: {
                 "application/json": {
                   schema: { $ref: "#/components/schemas/Error" },
@@ -2919,7 +3165,8 @@ const options = {
               },
             },
             400: {
-              description: "Password too short",
+              description:
+                "Validation failed. `error` is the first failing field's message: \"Current password is required\" (checked first), then \"New password must be at least 6 characters\".",
               content: {
                 "application/json": {
                   schema: { $ref: "#/components/schemas/Error" },
@@ -2927,7 +3174,7 @@ const options = {
               },
             },
             401: {
-              description: "Current password incorrect / not authenticated",
+              description: "\"Current password is incorrect\", or not authenticated",
               content: {
                 "application/json": {
                   schema: { $ref: "#/components/schemas/Error" },
@@ -2942,7 +3189,7 @@ const options = {
           tags: ["Auth"],
           summary: "Request a password reset email",
           description:
-            "Always responds with the same message regardless of whether the email exists, to prevent enumeration.",
+            "Responds 200 with the same message whether or not the email belongs to an active employee, to prevent enumeration; a reset email is only sent when it does.",
           requestBody: {
             required: true,
             content: {
@@ -2957,6 +3204,16 @@ const options = {
               content: {
                 "application/json": {
                   schema: { $ref: "#/components/schemas/MessageResponse" },
+                  example: { message: "If that email is registered, a reset link has been sent." },
+                },
+              },
+            },
+            400: {
+              description:
+                "Validation failed. `error` is one of: \"Email required\", \"Invalid email address\".",
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/Error" },
                 },
               },
             },
@@ -7003,7 +7260,7 @@ const options = {
           tags: ["Profile"],
           summary: "Update editable profile fields",
           description:
-            'Setting dob also upserts a "birthday" culture event for the employee.',
+            'Partial update: send only the fields to change (see ProfileUpdateInput for the per-field rules). Setting dob also upserts a "birthday" culture event for the employee.',
           security: [{ bearerAuth: [] }],
           requestBody: {
             required: true,
@@ -7023,7 +7280,8 @@ const options = {
               },
             },
             400: {
-              description: "Nothing to update",
+              description:
+                "Validation failed. `error` is one of: \"Request body must be a JSON object\", \"Nothing to update\" (no known field sent), \"name: cannot be empty\" / \"email: cannot be empty\", or \"<field>: <reason>\" for the first invalid field (e.g. \"dob: cannot be in the future\", \"current_address: must be at most 60 characters\").",
               content: {
                 "application/json": {
                   schema: { $ref: "#/components/schemas/Error" },
@@ -8985,13 +9243,22 @@ const options = {
         },
       },
 
-      "/clock/in": {
+      "/api/clock/in": {
         post: {
           tags: ["Clock"],
-          summary: "Clock in for today",
+          summary: "Clock in (start a shift)",
           description:
-            "Creates today's clock record for the authenticated user. Only one clock-in per day is allowed. Clock-in is restricted by server-local hour (from 8 AM; see note below).",
+            "Opens a new shift for the caller, dated by the Nepal calendar day. Split shifts are allowed (clock in again later the same day after clocking out), but only one shift can be open at a time. " +
+            CLOCK_SYNC_NOTE,
           security: [{ bearerAuth: [] }],
+          requestBody: {
+            required: false,
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/ClockInRequest" },
+              },
+            },
+          },
           responses: {
             201: {
               description: "Clocked in",
@@ -9001,40 +9268,25 @@ const options = {
                 },
               },
             },
-            400: {
-              description: "Outside the allowed clock-in hours",
-              content: {
-                "application/json": {
-                  schema: { $ref: "#/components/schemas/Error" },
-                },
-              },
-            },
-            401: {
-              description: "Unauthenticated",
-              content: {
-                "application/json": {
-                  schema: { $ref: "#/components/schemas/Error" },
-                },
-              },
-            },
-            409: {
-              description: "Already clocked in today",
-              content: {
-                "application/json": {
-                  schema: { $ref: "#/components/schemas/Error" },
-                },
-              },
-            },
+            400: ERR(
+              `Invalid location. \`error\` is one of: ${CLOCK_LOCATION_ERRORS}.`,
+            ),
+            401: ERR401,
+            409: ERR(
+              'A shift is already open: "You\'re already clocked in — clock out first." (also returned if two clock-ins race).',
+            ),
           },
         },
       },
 
-      "/clock": {
+      "/api/clock": {
         get: {
           tags: ["Clock"],
-          summary: "Get my clock status for a date",
+          summary: "Get my clock status",
           description:
-            "Returns the authenticated user's status, clock-in/out times, and pauses for the date. If there is no record, `status` is `idle` and the times are null. Days with no pauses return a single pause entry with all-null fields.",
+            "The caller's open shift (status, start time, pauses, idle-prompt state) plus the clocked time already banked from closed shifts on the date. " +
+            "status, clockId, clockIn, pauses and the idle-prompt fields describe the open shift only. For today (the default) that is the caller's open shift whatever date it started on, so a shift begun before Nepal midnight still shows as running/paused; for any other date only a shift that started on that date counts, so past dates are normally idle/null/[] and only totalSecondsEarlierToday is useful. " +
+            "Clients should refetch this on the `clock:sync` socket event.",
           security: [{ bearerAuth: [] }],
           parameters: [
             {
@@ -9042,7 +9294,8 @@ const options = {
               in: "query",
               required: false,
               schema: { type: "string", format: "date" },
-              description: "YYYY-MM-DD. Defaults to today (UTC date).",
+              description:
+                "YYYY-MM-DD (Nepal calendar date). Defaults to today in Nepal time. Not validated: a malformed value just matches no shifts.",
             },
           ],
           responses: {
@@ -9054,25 +9307,28 @@ const options = {
                 },
               },
             },
-            401: {
-              description: "Unauthenticated",
-              content: {
-                "application/json": {
-                  schema: { $ref: "#/components/schemas/Error" },
-                },
-              },
-            },
+            401: ERR401,
           },
         },
       },
 
-      "/clock/out": {
+      "/api/clock/out": {
         post: {
           tags: ["Clock"],
-          summary: "Clock out for today",
+          summary: "Clock out (end the open shift)",
           description:
-            "Sets today's clock-out time for the authenticated user.",
+            "Closes the caller's open shift. Whether lat/lng are required depends on the source the shift was started from (web: required, desktop: optional). " +
+            "If the shift is paused, that pause is resumed at clock-out time first. " +
+            CLOCK_SYNC_NOTE,
           security: [{ bearerAuth: [] }],
+          requestBody: {
+            required: false,
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/ClockOutRequest" },
+              },
+            },
+          },
           responses: {
             200: {
               description: "Clocked out",
@@ -9082,48 +9338,31 @@ const options = {
                 },
               },
             },
-            401: {
-              description: "Unauthenticated",
-              content: {
-                "application/json": {
-                  schema: { $ref: "#/components/schemas/Error" },
-                },
-              },
-            },
-            404: {
-              description: "No clock-in record for today",
-              content: {
-                "application/json": {
-                  schema: { $ref: "#/components/schemas/Error" },
-                },
-              },
-            },
-            409: {
-              description: "Already clocked out today",
-              content: {
-                "application/json": {
-                  schema: { $ref: "#/components/schemas/Error" },
-                },
-              },
-            },
+            400: ERR(
+              `\`error\` is one of: ${NOT_CLOCKED_IN} (no open shift), ${CLOCK_LOCATION_ERRORS}.`,
+            ),
+            401: ERR401,
+            404: ERR(
+              '"No open shift found." The shift was closed by another request (or the auto-close job) between the check and the update.',
+            ),
           },
         },
       },
 
-      "/clock/pause": {
+      "/api/clock/pause": {
         post: {
           tags: ["Clock"],
-          summary: "Pause the clock",
+          summary: "Pause the open shift",
           description:
-            "Starts a pause on today's clock record. A reason is required, and only one pause can be open at a time.",
+            "Starts a pause on the caller's open shift. Only one pause can be running at a time. " +
+            "If an idle prompt is active it is cleared, and `tracker:idle-sync` is emitted to the caller's room with null fields. " +
+            CLOCK_SYNC_NOTE,
           security: [{ bearerAuth: [] }],
           requestBody: {
             required: true,
             content: {
               "application/json": {
-                schema: {
-                  $ref: "#/components/schemas/ClockPauseReasonRequest",
-                },
+                schema: { $ref: "#/components/schemas/ClockPauseReasonRequest" },
               },
             },
           },
@@ -9132,46 +9371,24 @@ const options = {
               description: "Paused",
               content: {
                 "application/json": {
-                  schema: {
-                    $ref: "#/components/schemas/ClockPauseListResponse",
-                  },
+                  schema: { $ref: "#/components/schemas/ClockPauseListResponse" },
                 },
               },
             },
-            400: {
-              description: "Already paused, or reason is blank",
-              content: {
-                "application/json": {
-                  schema: { $ref: "#/components/schemas/Error" },
-                },
-              },
-            },
-            401: {
-              description: "Unauthenticated",
-              content: {
-                "application/json": {
-                  schema: { $ref: "#/components/schemas/Error" },
-                },
-              },
-            },
-            409: {
-              description: "Already clocked out today",
-              content: {
-                "application/json": {
-                  schema: { $ref: "#/components/schemas/Error" },
-                },
-              },
-            },
+            400: ERR(
+              `\`error\` is one of, in the order checked: ${NOT_CLOCKED_IN}, "You have already paused the timer", "Cannot pause clock without valid reason".`,
+            ),
+            401: ERR401,
           },
         },
       },
 
-      "/clock/resume": {
+      "/api/clock/resume": {
         post: {
           tags: ["Clock"],
-          summary: "Resume the clock",
+          summary: "Resume the open shift",
           description:
-            "Closes the currently open pause on today's clock record. No request body.",
+            "Ends the running pause on the caller's open shift. No request body. " + CLOCK_SYNC_NOTE,
           security: [{ bearerAuth: [] }],
           responses: {
             200: {
@@ -9182,78 +9399,113 @@ const options = {
                 },
               },
             },
-            400: {
-              description:
-                "Clock is not paused, or resume time is before pause time",
-              content: {
-                "application/json": {
-                  schema: { $ref: "#/components/schemas/Error" },
-                },
-              },
-            },
-            401: {
-              description: "Unauthenticated",
-              content: {
-                "application/json": {
-                  schema: { $ref: "#/components/schemas/Error" },
-                },
-              },
-            },
-            409: {
-              description: "Already clocked out today",
-              content: {
-                "application/json": {
-                  schema: { $ref: "#/components/schemas/Error" },
-                },
-              },
-            },
+            400: ERR(
+              `\`error\` is one of, in the order checked: ${NOT_CLOCKED_IN}, "You have not paused the clock.", "Resume time cannot be before pause time." (server clock is behind the pause timestamp).`,
+            ),
+            401: ERR401,
           },
         },
       },
 
-      "/clock/all": {
-        get: {
+      "/api/clock/idle-prompt": {
+        post: {
           tags: ["Clock"],
-          summary: "Everyone's clock records for a date",
+          summary: 'Start the "still working?" idle prompt',
           description:
-            "Returns every employee's clock record for the date, with pauses and a derived status. Any authenticated user can call it (no role check).",
+            "Records that an idle prompt is now showing on the caller's open shift, so every client can show the same countdown (GET /api/clock returns idlePromptStartedAt/idlePromptResponseSeconds). " +
+            "Emits `tracker:idle-sync` `{ idlePromptStartedAt, idlePromptResponseSeconds }` to the caller's `user:<id>` room. " +
+            "Calling it again restarts the countdown. The prompt is cleared by POST /api/clock/idle-confirm or POST /api/clock/pause.",
           security: [{ bearerAuth: [] }],
-          parameters: [
-            {
-              name: "date",
-              in: "query",
-              required: false,
-              schema: { type: "string", format: "date" },
-              description: "YYYY-MM-DD. Defaults to today (UTC date).",
+          requestBody: {
+            required: true,
+            content: {
+              "application/json": {
+                schema: { $ref: "#/components/schemas/ClockIdlePromptRequest" },
+              },
             },
-          ],
+          },
           responses: {
             200: {
-              description: "Clock records",
+              description: "Prompt started",
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/MessageResponse" },
+                  example: { message: "Idle prompt started" },
+                },
+              },
+            },
+            400: {
+              description:
+                'Either responseSeconds is missing, not a number or not > 0, returned as `{ "message": "responseSeconds must be a positive number" }` (note: `message`, not `error`); ' +
+                `or there is no open shift, returned as \`{ "error": ${NOT_CLOCKED_IN} }\`.`,
+              content: {
+                "application/json": {
+                  schema: {
+                    oneOf: [
+                      { $ref: "#/components/schemas/MessageResponse" },
+                      { $ref: "#/components/schemas/Error" },
+                    ],
+                  },
+                },
+              },
+            },
+            401: ERR401,
+          },
+        },
+      },
+
+      "/api/clock/idle-confirm": {
+        post: {
+          tags: ["Clock"],
+          summary: 'Answer the idle prompt with "Yes, I\'m here"',
+          description:
+            "Clears the idle prompt on the caller's open shift and emits `tracker:idle-sync` with null fields to the caller's `user:<id>` room, so other devices stop their countdown. No request body. Succeeds even when no prompt is active.",
+          security: [{ bearerAuth: [] }],
+          responses: {
+            200: {
+              description: "Prompt cleared",
+              content: {
+                "application/json": {
+                  schema: { $ref: "#/components/schemas/MessageResponse" },
+                  example: { message: "Idle prompt confirmed" },
+                },
+              },
+            },
+            400: ERR(`${NOT_CLOCKED_IN} (no open shift).`),
+            401: ERR401,
+          },
+        },
+      },
+
+      "/api/clock/all": {
+        get: {
+          tags: ["Clock"],
+          summary: "Today's team roster",
+          description:
+            "Any logged-in user. One entry per employee who has a shift today (Nepal date), whether it is still open or already closed. " +
+            "Split shifts are merged into one entry per employee. Always today: there is no date parameter.",
+          security: [{ bearerAuth: [] }],
+          responses: {
+            200: {
+              description: "Roster",
               content: {
                 "application/json": {
                   schema: { $ref: "#/components/schemas/ClockTodayResponse" },
                 },
               },
             },
-            401: {
-              description: "Unauthenticated",
-              content: {
-                "application/json": {
-                  schema: { $ref: "#/components/schemas/Error" },
-                },
-              },
-            },
+            401: ERR401,
           },
         },
       },
 
-      "/clock/attendance": {
+      "/api/clock/attendance": {
         get: {
           tags: ["Clock"],
-          summary: "Paginated attendance history",
+          summary: "Attendance history (all employees)",
           description:
-            "Clock records for active employees, newest first by default, with each record's pauses and total pause time. Pagination counts clock records, not pauses. Any authenticated user can call it (no role check).",
+            "Admin or lead only. Paginated shifts, each with its employee's contact details, pauses, worked time and late flag. " +
+            "Only shifts of employees whose status is exactly `active` are returned (not on_leave, probation, etc.). Pagination counts shifts, not pauses.",
           security: [{ bearerAuth: [] }],
           parameters: [
             {
@@ -9263,49 +9515,7 @@ const options = {
               schema: { type: "integer", minimum: 1 },
               description: "Filter to one employee.",
             },
-            {
-              name: "startDate",
-              in: "query",
-              required: false,
-              schema: { type: "string", format: "date" },
-              description: "Inclusive lower bound on clockDate.",
-            },
-            {
-              name: "endDate",
-              in: "query",
-              required: false,
-              schema: { type: "string", format: "date" },
-              description: "Inclusive upper bound on clockDate.",
-            },
-            {
-              name: "page",
-              in: "query",
-              required: false,
-              schema: { type: "integer", minimum: 1, default: 1 },
-            },
-            {
-              name: "limit",
-              in: "query",
-              required: false,
-              schema: {
-                type: "integer",
-                minimum: 1,
-                maximum: 100,
-                default: 20,
-              },
-              description: "Values above 100 are capped at 100.",
-            },
-            {
-              name: "sortDir",
-              in: "query",
-              required: false,
-              schema: {
-                type: "string",
-                enum: ["asc", "desc"],
-                default: "desc",
-              },
-              description: "Sorted by clock-in time.",
-            },
+            ...ATTENDANCE_QUERY_PARAMS,
           ],
           responses: {
             200: {
@@ -9316,14 +9526,31 @@ const options = {
                 },
               },
             },
-            401: {
-              description: "Unauthenticated",
+            401: ERR401,
+            403: ERR("Caller is not an admin or lead"),
+          },
+        },
+      },
+
+      "/api/clock/attendance/me": {
+        get: {
+          tags: ["Clock"],
+          summary: "My attendance history",
+          description:
+            "Any logged-in user. Same response as GET /api/clock/attendance, always scoped to the caller (an employeeId query parameter is ignored). " +
+            "Like that endpoint it only returns shifts while the caller's status is exactly `active`.",
+          security: [{ bearerAuth: [] }],
+          parameters: ATTENDANCE_QUERY_PARAMS,
+          responses: {
+            200: {
+              description: "Attendance page",
               content: {
                 "application/json": {
-                  schema: { $ref: "#/components/schemas/Error" },
+                  schema: { $ref: "#/components/schemas/AttendanceResponse" },
                 },
               },
             },
+            401: ERR401,
           },
         },
       },
