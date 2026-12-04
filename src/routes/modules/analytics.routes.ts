@@ -6,7 +6,8 @@ import { authenticate, requireRole } from '../../middleware/auth';
 
 const router = express.Router();
 
-router.get('/leave-balance', authenticate, requireRole('admin', 'lead'), ctrl.leaveBalance);
+// Self-serve: every role may call it; the service limits employees and interns to their own row.
+router.get('/leave-balance', authenticate, requireRole('admin', 'lead', 'employee', 'intern'), ctrl.leaveBalance);
 router.get('/headcount', authenticate, requireRole('admin', 'lead'), ctrl.headcount);
 router.get('/attendance-summary', authenticate, requireRole('admin', 'lead'), ctrl.attendanceSummary);
 router.get('/department-breakdown', authenticate, requireRole('admin', 'lead'), ctrl.departmentBreakdown);
@@ -14,8 +15,10 @@ router.get('/tenure', authenticate, requireRole('admin', 'lead'), ctrl.tenure);
 router.get('/hires-exits', authenticate, requireRole('admin', 'lead'), ctrl.hiresExits);
 router.get('/appraisal-results', authenticate, requireRole('admin', 'lead'), ctrl.appraisalResults);
 router.get('/goal-status', authenticate, requireRole('admin', 'lead'), ctrl.goalStatus);
+router.get('/overtime', authenticate, requireRole('admin', 'lead'), ctrl.overtime);
 // Salary and payroll reports: admin only.
 router.get('/salary-distribution', authenticate, requireRole('admin'), ctrl.salaryDistribution);
 router.get('/salary-sheet', authenticate, requireRole('admin'), ctrl.salarySheet);
+router.get('/tax-summary', authenticate, requireRole('admin'), ctrl.taxSummary);
 
 export default router;

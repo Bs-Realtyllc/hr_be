@@ -3,7 +3,7 @@ import * as analyticsService from '../services/analytics.service';
 import {
   attendanceSummaryQuerySchema, headcountQuerySchema, leaveBalanceQuerySchema, salarySheetQuerySchema,
   departmentBreakdownQuerySchema, hiresExitsQuerySchema, salaryDistributionQuerySchema, tenureQuerySchema,
-  appraisalResultsQuerySchema, goalStatusQuerySchema,
+  appraisalResultsQuerySchema, goalStatusQuerySchema, overtimeQuerySchema, taxSummaryQuerySchema,
 } from '../dtos/analytics.dto';
 import { bindAndValidate } from '../pkg/validation';
 import asyncHandler from '../middleware/asyncHandler';
@@ -66,4 +66,16 @@ export const appraisalResults = asyncHandler(async (req: any, res: Response) => 
 export const goalStatus = asyncHandler(async (req: any, res: Response) => {
   const query = bindAndValidate(goalStatusQuerySchema, req.query);
   res.json(await analyticsService.goalStatus(req.user, query));
+});
+
+// GET /api/analytics/overtime?year=&month=&departmentId=
+export const overtime = asyncHandler(async (req: any, res: Response) => {
+  const query = bindAndValidate(overtimeQuerySchema, req.query);
+  res.json(await analyticsService.overtime(req.user, query));
+});
+
+// GET /api/analytics/tax-summary?year=&month=&departmentId=
+export const taxSummary = asyncHandler(async (req: any, res: Response) => {
+  const query = bindAndValidate(taxSummaryQuerySchema, req.query);
+  res.json(await analyticsService.taxSummary(query));
 });

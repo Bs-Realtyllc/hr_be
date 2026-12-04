@@ -4,7 +4,7 @@ import { db } from '../config/database';
 import { alias } from 'drizzle-orm/mysql-core';
 import {
   departments, designations, employeeDailyClock, employeeOffboarding, employees, goals, holidays, leaveBalances,
-  performanceReviews,
+  employeeTaxProfiles, overtimeRequests, performanceReviews,
 } from '../../drizzle/schema';
 
 /** Employees who are actually on the roster (not still onboarding, not gone). */
@@ -182,4 +182,43 @@ export async function findGoals({ employeeIds, departmentId }: RosterFilters) {
       employeeIds ? inArray(goals.employeeId, employeeIds) : undefined,
       departmentId ? eq(employees.departmentId, departmentId) : undefined,
     ));
+}
+
+/** Overtime requests (any status) with a work date in [from, to] for these employees. */
+export async function findOvertimeRequests(from: string, to: string, employeeIds: number[]) {
+  if (!employeeIds.length) return [];
+  return db
+    .select({
+      employeeId: overtimeRequests.employeeId,
+      requestType: overtimeRequests.requestType,
+      status: overtimeRequests.status,
+      hours: overtimeRequests.hours,
+      actualHours: overtimeRequests.actualHours,
+    })
+    .from(overtimeRequests)
+    .where(and(
+      between(overtimeRequests.workDate, from, to),
+      inArray(overtimeRequests.employeeId, employeeIds),
+    ));
+}
+
+/**
+ * PAN per rostered employee, and whether the month has a stored TDS amount
+ * on their tax profile (the same lookup payroll uses; without one, payroll
+ * falls back to the bracket estimate).
+ */
+export async function findTaxIdentities(year: number, month: number) {
+  return db
+    .select({
+      employeeId: employees.id,
+      panNo: employees.panNo,
+      profileTaxAmount: employeeTaxProfiles.taxAmount,
+    })
+    .from(employees)
+    .leftJoin(employeeTaxProfiles, and(
+      eq(employeeTaxProfiles.panNo, employees.panNo),
+      eq(employeeTaxProfiles.month, month),
+      eq(employeeTaxProfiles.year, year),
+    ))
+    .where(ON_ROSTER);
 }

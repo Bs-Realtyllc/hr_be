@@ -1,5 +1,6 @@
 import '../openapi/zod-extend';
 import { z } from 'zod';
+import { isIsoDate } from '../pkg/dateRange';
 
 // Leave types that have a yearly balance (keys of employeeRepo.DEFAULT_LEAVE_ALLOTMENT).
 export const BALANCE_LEAVE_TYPES = ['sick', 'bereavement', 'maternity', 'paternity'] as const;
@@ -65,11 +66,18 @@ export const headcountReportSchema = z.object({
 // ── Attendance Summary ──
 export const ATTENDANCE_THRESHOLD_PCT = 85;
 
+/** 'YYYY-MM-DD', a real calendar date. */
+export const isoDateParam = z.string().refine(isIsoDate, { message: 'Must be a date in YYYY-MM-DD form.' });
+
 export const attendanceSummaryQuerySchema = z.object({
+  from: isoDateParam.optional()
+    .openapi({ description: 'First day, YYYY-MM-DD. Give with "to"; takes precedence over year/month. At most 731 days.' }),
+  to: isoDateParam.optional()
+    .openapi({ description: 'Last day, YYYY-MM-DD. Days from today on are not counted yet.' }),
   year: z.coerce.number().int().min(2000).max(2100).optional()
-    .openapi({ description: 'Defaults to the current year (Nepal time).' }),
+    .openapi({ description: 'Without from/to: the month\'s year. Defaults to the current year (Nepal time).' }),
   month: z.coerce.number().int().min(1).max(12).optional()
-    .openapi({ description: '1–12. Defaults to the current month (Nepal time).' }),
+    .openapi({ description: 'Without from/to: 1–12. Defaults to the current month (Nepal time).' }),
   departmentId: z.coerce.number().int().positive().optional()
     .openapi({ description: 'Only employees in this department.' }),
 });
@@ -77,7 +85,8 @@ export type AttendanceSummaryQuery = z.infer<typeof attendanceSummaryQuerySchema
 
 export const attendanceSummaryReportSchema = z.object({
   from: z.string().openapi({ description: 'First day counted, YYYY-MM-DD.' }),
-  to: z.string().openapi({ description: 'Last day counted — the month end, or yesterday for the current month.' }),
+  to: z.string().openapi({ description: 'Last day counted — the end of the range, or yesterday if the range runs to today or later.' }),
+  requestedTo: z.string().openapi({ description: 'End of the range asked for, YYYY-MM-DD.' }),
   thresholdPct: z.number(),
   lateTracking: z.boolean().openapi({ description: 'False until company work hours are set; nobody is marked late then.' }),
   holidays: z.number().int().openapi({ description: 'Public holidays (Sun–Fri) inside the period.' }),
@@ -143,10 +152,18 @@ const personSchema = z.object({
   designation: z.string().nullable(),
 });
 
-export const departmentBreakdownQuerySchema = z.object({ months: monthsParam });
+export const departmentBreakdownQuerySchema = z.object({
+  from: isoDateParam.optional()
+    .openapi({ description: 'First day, YYYY-MM-DD. Give with "to"; takes precedence over months. At most 731 days.' }),
+  to: isoDateParam.optional()
+    .openapi({ description: 'Last day, YYYY-MM-DD. Counted up to today at most.' }),
+  months: monthsParam,
+});
 export type DepartmentBreakdownQuery = z.infer<typeof departmentBreakdownQuerySchema>;
 export const departmentBreakdownReportSchema = z.object({
-  from: z.string(), asOf: z.string(),
+  from: z.string().openapi({ description: 'First day counted, YYYY-MM-DD.' }),
+  to: z.string().openapi({ description: 'Last day counted — the end of the range, or today if that is earlier.' }),
+  asOf: z.string().openapi({ description: 'Today (Nepal time); headcount is as of this day.' }),
   rows: z.array(z.object({
     department: z.string(),
     headcount: z.number().int().openapi({ description: 'On the roster today.' }),
@@ -170,10 +187,19 @@ export const tenureReportSchema = z.object({
   })),
 }).openapi('TenureReport');
 
-export const hiresExitsQuerySchema = z.object({ months: monthsParam, departmentId: departmentParam });
+export const hiresExitsQuerySchema = z.object({
+  from: isoDateParam.optional()
+    .openapi({ description: 'First day, YYYY-MM-DD. Give with "to"; takes precedence over months. At most 731 days.' }),
+  to: isoDateParam.optional()
+    .openapi({ description: 'Last day, YYYY-MM-DD. Counted up to today at most.' }),
+  months: monthsParam,
+  departmentId: departmentParam,
+});
 export type HiresExitsQuery = z.infer<typeof hiresExitsQuerySchema>;
 export const hiresExitsReportSchema = z.object({
-  from: z.string(), asOf: z.string(),
+  from: z.string().openapi({ description: 'First day counted, YYYY-MM-DD.' }),
+  to: z.string().openapi({ description: 'Last day counted — the end of the range, or today if that is earlier.' }),
+  asOf: z.string().openapi({ description: 'Today (Nepal time).' }),
   trend: z.array(z.object({ month: z.string(), hires: z.number().int(), exits: z.number().int(), net: z.number().int() })),
   hires: z.array(personSchema.extend({ date: z.string() })),
   exits: z.array(personSchema.extend({ date: z.string(), exitType: z.string().nullable() })),
@@ -238,3 +264,77 @@ export const goalStatusReportSchema = z.object({
     achievedPct: z.number().nullable(),
   })),
 }).openapi('GoalStatusReport');
+
+// ── Overtime & Caps ──
+export const overtimeQuerySchema = z.object({
+  year: z.coerce.number().int().min(2000).max(2100).optional()
+    .openapi({ description: 'Defaults to the current year (Nepal time).' }),
+  month: z.coerce.number().int().min(1).max(12).optional()
+    .openapi({ description: '1–12. Defaults to the current month (Nepal time).' }),
+  departmentId: z.coerce.number().int().positive().optional()
+    .openapi({ description: 'Only employees in this department.' }),
+});
+export type OvertimeQuery = z.infer<typeof overtimeQuerySchema>;
+
+export const overtimeReportSchema = z.object({
+  from: z.string().openapi({ description: 'First day of the month, YYYY-MM-DD.' }),
+  to: z.string().openapi({ description: 'Last day of the month, YYYY-MM-DD.' }),
+  capHours: z.number().openapi({ description: 'Monthly overtime cap per employee (fixed at 40 until it is a company setting).' }),
+  rows: z.array(z.object({
+    employeeId: z.number().int(),
+    employeeName: z.string(),
+    department: z.string().nullable(),
+    designation: z.string().nullable(),
+    hours: z.number().openapi({ description: "Approved overtime hours: 'worked' requests, and 'planned' ones once reconciled (actual hours)." }),
+    pendingHours: z.number().openapi({ description: 'Requested, not yet reviewed. Not counted toward the cap.' }),
+    awaitingHours: z.number().openapi({ description: "Approved 'planned' hours not yet reconciled against clocked time. Not counted toward the cap." }),
+    overCapBy: z.number(),
+    exceeded: z.boolean(),
+  })).openapi({ description: 'Only employees with any overtime in the month, most hours first.' }),
+}).openapi('OvertimeReport');
+
+// ── Tax Summary ──
+export const taxSummaryQuerySchema = z.object({
+  year: z.coerce.number().int().min(2000).max(2100).optional()
+    .openapi({ description: 'Defaults to the current year (Nepal time).' }),
+  month: z.coerce.number().int().min(1).max(12).optional()
+    .openapi({ description: '1–12. Defaults to the current month (Nepal time).' }),
+  departmentId: z.coerce.number().int().positive().optional()
+    .openapi({ description: 'Only employees in this department.' }),
+});
+export type TaxSummaryQuery = z.infer<typeof taxSummaryQuerySchema>;
+
+const bsDateSchema = z.object({
+  year: z.number().int(),
+  month: z.number().int().openapi({ description: '1–12, Baisakh = 1.' }),
+  day: z.number().int(),
+  monthName: z.string(),
+  label: z.string().openapi({ example: '15 Magh 2083' }),
+});
+
+export const taxSummaryReportSchema = z.object({
+  year: z.number().int(),
+  month: z.number().int(),
+  periodBs: z.object({ from: bsDateSchema, to: bsDateSchema })
+    .openapi({ description: 'The AD month expressed in Nepali dates.' }),
+  etds: z.object({
+    payDate: z.string().openapi({ description: 'Last day of the AD month, YYYY-MM-DD — when salary and its TDS are paid.' }),
+    payDateBs: bsDateSchema,
+    dueDate: z.string().openapi({ description: 'eTDS due date, YYYY-MM-DD.' }),
+    dueDateBs: bsDateSchema,
+    dueDay: z.number().int().openapi({ description: 'Day of the following Nepali month the deposit is due on.' }),
+  }),
+  rows: z.array(z.object({
+    employeeId: z.number().int(),
+    employeeName: z.string(),
+    designation: z.string().nullable(),
+    department: z.string().nullable(),
+    panNo: z.string().nullable().openapi({ description: 'Null when no PAN is on file — needed for eTDS filing.' }),
+    monthlyGross: z.number().openapi({ description: "The month's base salary + overtime, as on the Salary Sheet." }),
+    annualisedGross: z.number().openapi({ description: 'monthlyGross × 12' }),
+    monthlyTds: z.number().openapi({ description: "The month's TDS, as on the Salary Sheet." }),
+    estimatedAnnualTds: z.number().openapi({ description: 'monthlyTds × 12' }),
+    taxSource: z.enum(['profile', 'estimate'])
+      .openapi({ description: "'profile' = TDS stored on the tax profile for this month; 'estimate' = bracket estimate on the annual salary." }),
+  }).openapi('TaxSummaryRow')),
+}).openapi('TaxSummaryReport');

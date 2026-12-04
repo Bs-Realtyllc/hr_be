@@ -7,6 +7,7 @@ import {
   departmentBreakdownQuerySchema, departmentBreakdownReportSchema, tenureQuerySchema, tenureReportSchema,
   hiresExitsQuerySchema, hiresExitsReportSchema, salaryDistributionQuerySchema, salaryDistributionReportSchema,
   appraisalResultsQuerySchema, appraisalResultsReportSchema, goalStatusQuerySchema, goalStatusReportSchema,
+  overtimeQuerySchema, overtimeReportSchema, taxSummaryQuerySchema, taxSummaryReportSchema,
 } from './analytics.dto';
 
 createApiDoc({
@@ -14,11 +15,11 @@ createApiDoc({
   path: '/api/analytics/leave-balance',
   tags: ['Analytics'],
   summary: 'Leave balance report',
-  description: 'Remaining leave days per balance type for each rostered employee. Admins see everyone; leads see themselves and their direct reports.',
+  description: 'Remaining leave days per balance type for each rostered employee. Admins see everyone; leads see themselves and their direct reports; employees and interns see only their own row.',
   query: leaveBalanceQuerySchema,
   response: leaveBalanceReportSchema,
   auth: true,
-  roles: ['admin', 'lead'],
+  roles: ['admin', 'lead', 'employee', 'intern'],
 });
 
 createApiDoc({
@@ -38,7 +39,7 @@ createApiDoc({
   path: '/api/analytics/attendance-summary',
   tags: ['Analytics'],
   summary: 'Attendance summary report',
-  description: 'Attendance % per employee for a month. Working days are Sunday–Friday minus public holidays; approved leave days are left out of working days; late uses the company work start + grace minutes. Rows below thresholdPct are flagged. Admins (who do not clock in) are excluded. Admins see everyone; leads see themselves and their direct reports.',
+  description: 'Attendance % per employee for a date range (from/to), or a month (year/month) when no range is given. Working days are Sunday–Friday minus public holidays; approved leave days are left out of working days; late uses the company work start + grace minutes. Rows below thresholdPct are flagged. Admins (who do not clock in) are excluded. Admins see everyone; leads see themselves and their direct reports.',
   query: attendanceSummaryQuerySchema,
   response: attendanceSummaryReportSchema,
   auth: true,
@@ -60,7 +61,7 @@ createApiDoc({
 createApiDoc({
   method: 'get', path: '/api/analytics/department-breakdown', tags: ['Analytics'],
   summary: 'Department breakdown report',
-  description: 'Per department: headcount today, plus joins and exits over the period (from start dates and completed offboardings). Admins see everyone; leads see themselves and their direct reports.',
+  description: 'Per department: headcount today, plus joins and exits over a date range (from/to, counted up to today), or the last N months when no range is given (from start dates and completed offboardings). Admins see everyone; leads see themselves and their direct reports.',
   query: departmentBreakdownQuerySchema, response: departmentBreakdownReportSchema, auth: true, roles: ['admin', 'lead'],
 });
 
@@ -74,7 +75,7 @@ createApiDoc({
 createApiDoc({
   method: 'get', path: '/api/analytics/hires-exits', tags: ['Analytics'],
   summary: 'New hires and exits report',
-  description: 'Monthly hires and exits with the net change, plus who joined and who left. Admins see everyone; leads see themselves and their direct reports.',
+  description: 'Monthly hires and exits with the net change, plus who joined and who left, over a date range (from/to, counted up to today) or the last N months when no range is given. Month counts are built from the same lists, so they always agree. Admins see everyone; leads see themselves and their direct reports.',
   query: hiresExitsQuerySchema, response: hiresExitsReportSchema, auth: true, roles: ['admin', 'lead'],
 });
 
@@ -97,4 +98,28 @@ createApiDoc({
   summary: 'Goal status report',
   description: "Goals grouped by the half-year of their due date ('2026-H1'), split into achieved, in progress and missed. Admins see everyone; leads see themselves and their direct reports.",
   query: goalStatusQuerySchema, response: goalStatusReportSchema, auth: true, roles: ['admin', 'lead'],
+});
+
+createApiDoc({
+  method: 'get',
+  path: '/api/analytics/overtime',
+  tags: ['Analytics'],
+  summary: 'Overtime & caps report',
+  description: "Approved overtime hours per employee for a month against the monthly cap (40 h). Pending and not-yet-reconciled planned hours are reported separately and never counted. Admins see everyone; leads see themselves and their direct reports.",
+  query: overtimeQuerySchema,
+  response: overtimeReportSchema,
+  auth: true,
+  roles: ['admin', 'lead'],
+});
+
+createApiDoc({
+  method: 'get',
+  path: '/api/analytics/tax-summary',
+  tags: ['Analytics'],
+  summary: 'Tax (TDS) summary report',
+  description: "Per-employee monthly TDS with PAN, annualised gross and estimated annual TDS, for preparing eTDS. Same live payroll figures as the salary sheet: the month's tax-profile TDS when stored, otherwise the bracket estimate on the current annual salary. Also gives the month in Nepali dates and the eTDS due date (day 15 of the Nepali month after pay day).",
+  query: taxSummaryQuerySchema,
+  response: taxSummaryReportSchema,
+  auth: true,
+  roles: ['admin'],
 });

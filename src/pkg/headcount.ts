@@ -71,3 +71,36 @@ export function buildHeadcountTrend(roster: RosterEntry[], asOf: string, months:
 
   return { trend, gaps };
 }
+
+/** 'YYYY-MM' keys of every month touching [from, to], oldest first. */
+export function monthKeysBetween(from: string, to: string): string[] {
+  let year = Number(from.slice(0, 4));
+  let month = Number(from.slice(5, 7));
+  const last = to.slice(0, 7);
+  const out: string[] = [];
+  for (;;) {
+    const key = `${year}-${String(month).padStart(2, '0')}`;
+    if (key > last) break;
+    out.push(key);
+    month += 1;
+    if (month === 13) { month = 1; year += 1; }
+  }
+  return out;
+}
+
+/**
+ * Hires and exits per month over [from, to], from the same dated lists the
+ * report shows — so the chart and the lists always agree. Months with no
+ * movement are kept as zeros.
+ */
+export function monthlyMovement(
+  from: string,
+  to: string,
+  hireDates: string[],
+  exitDates: string[],
+): Array<{ month: string; hires: number; exits: number; net: number }> {
+  const counts = new Map(monthKeysBetween(from, to).map(k => [k, { hires: 0, exits: 0 }]));
+  for (const d of hireDates) counts.get(d.slice(0, 7))!.hires++;
+  for (const d of exitDates) counts.get(d.slice(0, 7))!.exits++;
+  return [...counts].map(([month, c]) => ({ month, ...c, net: c.hires - c.exits }));
+}

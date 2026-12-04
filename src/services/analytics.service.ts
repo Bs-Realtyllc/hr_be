@@ -9,11 +9,14 @@ import {
   ATTENDANCE_THRESHOLD_PCT, BALANCE_LEAVE_TYPES,
   type AttendanceSummaryQuery, type HeadcountQuery, type LeaveBalanceQuery, type SalarySheetQuery,
   type DepartmentBreakdownQuery, type HiresExitsQuery, type SalaryDistributionQuery, type TenureQuery,
-  type AppraisalResultsQuery, type GoalStatusQuery,
+  type AppraisalResultsQuery, type GoalStatusQuery, type OvertimeQuery, type TaxSummaryQuery,
 } from '../dtos/analytics.dto';
 import { computeAttendance, eachDate, isWorkingDay } from '../pkg/attendance';
-import { buildHeadcountTrend, monthRange } from '../pkg/headcount';
+import { buildHeadcountTrend, monthRange, monthlyMovement } from '../pkg/headcount';
+import { ETDS_DUE_DAY, adToBs, etdsDueDate } from '../pkg/nepaliCalendar';
+import { OVERTIME_CAP_HOURS_PER_MONTH, overCap, sumOvertime } from '../pkg/overtime';
 import { TENURE_BANDS, median, salaryHistogram, tenureBand, yearsBetween } from '../pkg/people';
+import { monthBounds, resolveDateRange } from '../pkg/dateRange';
 import { nepalDateString } from '../pkg/timezone';
 
 interface AuthUser {
@@ -23,11 +26,12 @@ interface AuthUser {
 
 /**
  * Which employees a report may include for this user: admins see everyone
- * (undefined = no restriction), leads see themselves and their direct reports.
- * Routes already reject other roles via requireRole.
+ * (undefined = no restriction), leads see themselves and their direct reports,
+ * and anyone else (employee, intern) sees only themselves.
  */
 async function scopeFor(user: AuthUser): Promise<number[] | undefined> {
   if (user.role === 'admin') return undefined;
+  if (user.role !== 'lead') return [user.id];
   const reportIds = await employeeRepo.findDirectReportIds(user.id);
   return [user.id, ...reportIds];
 }
@@ -133,13 +137,13 @@ function previousDay(date: string): string {
 
 export async function attendanceSummary(user: AuthUser, query: AttendanceSummaryQuery) {
   const today = nepalDateString();
-  const year = query.year ?? Number(today.slice(0, 4));
-  const month = query.month ?? Number(today.slice(5, 7));
-  const from = `${year}-${String(month).padStart(2, '0')}-01`;
-  const monthEnd = new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10);
-  // Today isn't over yet, so the current month is counted through yesterday.
+  const { from, to: requestedTo } = resolveDateRange(query, () => monthBounds(
+    query.year ?? Number(today.slice(0, 4)),
+    query.month ?? Number(today.slice(5, 7)),
+  ));
+  // Today isn't over yet, so a range reaching today or later is counted through yesterday.
   const yesterday = previousDay(today);
-  const to = monthEnd < yesterday ? monthEnd : yesterday;
+  const to = requestedTo < yesterday ? requestedTo : yesterday;
 
   const roster = await analyticsRepo.findAttendanceRoster({
     employeeIds: await scopeFor(user),
@@ -193,11 +197,46 @@ export async function attendanceSummary(user: AuthUser, query: AttendanceSummary
   return {
     from,
     to,
+    requestedTo,
     thresholdPct: ATTENDANCE_THRESHOLD_PCT,
     lateTracking: !!settings?.work_start,
     holidays: hasPeriod ? holidayDates.filter(d => isWorkingDay(d, new Set())).length : 0,
     rows,
   };
+}
+
+/** Approved overtime hours per employee for a month, against the monthly cap. */
+export async function overtime(user: AuthUser, query: OvertimeQuery) {
+  const today = nepalDateString();
+  const year = query.year ?? Number(today.slice(0, 4));
+  const month = query.month ?? Number(today.slice(5, 7));
+  const from = `${year}-${String(month).padStart(2, '0')}-01`;
+  const to = new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10);
+  const capHours = OVERTIME_CAP_HOURS_PER_MONTH;
+
+  const roster = await analyticsRepo.findAttendanceRoster({
+    employeeIds: await scopeFor(user),
+    departmentId: query.departmentId,
+  });
+  const requests = await analyticsRepo.findOvertimeRequests(from, to, roster.map(r => r.employeeId));
+  const totals = sumOvertime(requests);
+
+  const rows = roster
+    .filter(e => totals.has(e.employeeId))
+    .map(e => {
+      const t = totals.get(e.employeeId)!;
+      return {
+        employeeId: e.employeeId,
+        employeeName: e.employeeName,
+        department: e.department ?? e.departmentText ?? null,
+        designation: e.designation ?? e.designationText ?? null,
+        ...t,
+        ...overCap(t.hours, capHours),
+      };
+    })
+    .sort((a, b) => b.hours - a.hours || a.employeeName.localeCompare(b.employeeName));
+
+  return { from, to, capHours, rows };
 }
 
 /**
@@ -230,18 +269,62 @@ export async function getPayrollForMonth(year: number, month: number) {
   });
 }
 
+/** Payroll rows carry the department name, not its id. */
+async function onlyDepartment<T extends { department: string | null }>(rows: T[], departmentId?: number): Promise<T[]> {
+  if (!departmentId) return rows;
+  const departments = await departmentService.list();
+  const name = departments.find(d => d.id === departmentId)?.name;
+  return rows.filter(r => r.department === name);
+}
+
+/**
+ * Per-employee TDS for a month with PAN, for preparing eTDS. Uses the same
+ * payroll figures as the Salary Sheet, so the two always agree.
+ */
+export async function taxSummary(query: TaxSummaryQuery) {
+  const today = nepalDateString();
+  const year = query.year ?? Number(today.slice(0, 4));
+  const month = query.month ?? Number(today.slice(5, 7));
+
+  const [payroll, identities] = await Promise.all([
+    getPayrollForMonth(year, month),
+    analyticsRepo.findTaxIdentities(year, month),
+  ]);
+  const byEmployee = new Map(identities.map(i => [i.employeeId, i]));
+
+  const rows = (await onlyDepartment(payroll, query.departmentId)).map(r => {
+    const id = byEmployee.get(r.employeeId);
+    return {
+      employeeId: r.employeeId,
+      employeeName: r.employeeName,
+      designation: r.designation,
+      department: r.department,
+      panNo: id?.panNo?.trim() || null,
+      monthlyGross: r.grossPay,
+      annualisedGross: r.grossPay * 12,
+      monthlyTds: r.tax,
+      estimatedAnnualTds: r.tax * 12,
+      taxSource: (id?.profileTaxAmount != null ? 'profile' : 'estimate') as 'profile' | 'estimate',
+    };
+  });
+
+  const mm = String(month).padStart(2, '0');
+  const lastDay = new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10);
+  return {
+    year,
+    month,
+    periodBs: { from: adToBs(`${year}-${mm}-01`), to: adToBs(lastDay) },
+    etds: { ...etdsDueDate(year, month), dueDay: ETDS_DUE_DAY },
+    rows,
+  };
+}
+
 export async function salarySheet(query: SalarySheetQuery) {
   const today = nepalDateString();
   const year = query.year ?? Number(today.slice(0, 4));
   const month = query.month ?? Number(today.slice(5, 7));
 
-  let rows = await getPayrollForMonth(year, month);
-
-  if (query.departmentId) {
-    const departments = await departmentService.list();
-    const name = departments.find(d => d.id === query.departmentId)?.name;
-    rows = rows.filter(r => r.department === name);
-  }
+  let rows = await onlyDepartment(await getPayrollForMonth(year, month), query.departmentId);
   if (query.employmentType) {
     const interns = query.employmentType === 'intern';
     rows = rows.filter(r => (r.role === 'intern') === interns);
@@ -269,17 +352,20 @@ function periodStart(asOf: string, months: number): string {
   return `${y}-${String(m).padStart(2, '0')}-01`;
 }
 
-/** Hire/exit dates that fall inside [from, asOf]. Exits only count once someone is terminated. */
-function joinedIn(r: RosterRow, from: string, asOf: string) {
-  return r.status !== 'onboarding' && !!r.startDate && r.startDate >= from && r.startDate <= asOf;
+/** Hire/exit dates that fall inside [from, to]. Exits only count once someone is terminated. */
+function joinedIn(r: RosterRow, from: string, to: string) {
+  return r.status !== 'onboarding' && !!r.startDate && r.startDate >= from && r.startDate <= to;
 }
-function leftIn(r: RosterRow, from: string, asOf: string) {
-  return r.status === 'terminated' && !!r.exitDate && r.exitDate >= from && r.exitDate <= asOf;
+function leftIn(r: RosterRow, from: string, to: string) {
+  return r.status === 'terminated' && !!r.exitDate && r.exitDate >= from && r.exitDate <= to;
 }
 
 export async function departmentBreakdown(user: AuthUser, query: DepartmentBreakdownQuery) {
   const asOf = nepalDateString();
-  const from = periodStart(asOf, query.months ?? 12);
+  const range = resolveDateRange(query, () => ({ from: periodStart(asOf, query.months ?? 12), to: asOf }));
+  const from = range.from;
+  // Nothing has happened after today yet (and future start dates are still onboarding).
+  const to = range.to < asOf ? range.to : asOf;
   const roster = await analyticsRepo.findRosterHistory({ employeeIds: await scopeFor(user) });
   const { gaps } = buildHeadcountTrend(roster, asOf, 1);
 
@@ -291,12 +377,13 @@ export async function departmentBreakdown(user: AuthUser, query: DepartmentBreak
   };
   for (const r of roster) {
     if (isOnRoster(r)) bucket(r).headcount++;
-    if (joinedIn(r, from, asOf)) bucket(r).joined++;
-    if (leftIn(r, from, asOf)) bucket(r).left++;
+    if (joinedIn(r, from, to)) bucket(r).joined++;
+    if (leftIn(r, from, to)) bucket(r).left++;
   }
 
   return {
     from,
+    to,
     asOf,
     rows: [...byDept.values()]
       .map(d => ({ ...d, net: d.joined - d.left }))
@@ -339,26 +426,33 @@ export async function tenure(user: AuthUser, query: TenureQuery) {
 
 export async function hiresExits(user: AuthUser, query: HiresExitsQuery) {
   const asOf = nepalDateString();
-  const months = query.months ?? 12;
-  const from = periodStart(asOf, months);
+  const range = resolveDateRange(query, () => ({ from: periodStart(asOf, query.months ?? 12), to: asOf }));
+  const from = range.from;
+  // Nothing has happened after today yet (and future start dates are still onboarding).
+  const to = range.to < asOf ? range.to : asOf;
   const roster = await analyticsRepo.findRosterHistory({
     employeeIds: await scopeFor(user),
     departmentId: query.departmentId,
   });
-  const { trend, gaps } = buildHeadcountTrend(roster, asOf, months);
+  const { gaps } = buildHeadcountTrend(roster, asOf, 1);
+
+  const hires = roster
+    .filter(r => joinedIn(r, from, to))
+    .map(r => ({ ...person(r), date: r.startDate! }))
+    .sort((a, b) => b.date.localeCompare(a.date));
+  const exits = roster
+    .filter(r => leftIn(r, from, to))
+    .map(r => ({ ...person(r), date: r.exitDate!, exitType: r.exitType ?? null }))
+    .sort((a, b) => b.date.localeCompare(a.date));
 
   return {
     from,
+    to,
     asOf,
-    trend: trend.map(p => ({ month: p.month, hires: p.hires, exits: p.exits, net: p.hires - p.exits })),
-    hires: roster
-      .filter(r => joinedIn(r, from, asOf))
-      .map(r => ({ ...person(r), date: r.startDate! }))
-      .sort((a, b) => b.date.localeCompare(a.date)),
-    exits: roster
-      .filter(r => leftIn(r, from, asOf))
-      .map(r => ({ ...person(r), date: r.exitDate!, exitType: r.exitType ?? null }))
-      .sort((a, b) => b.date.localeCompare(a.date)),
+    // A range that ends before it starts (e.g. entirely in the future) has no months to show.
+    trend: from <= to ? monthlyMovement(from, to, hires.map(h => h.date), exits.map(e => e.date)) : [],
+    hires,
+    exits,
     dataGaps: gaps,
   };
 }
