@@ -1,8 +1,10 @@
 // Read-only queries behind the Reports hub (/api/analytics/...).
 import { and, asc, between, eq, inArray, ne, notInArray, sql } from 'drizzle-orm';
 import { db } from '../config/database';
+import { alias } from 'drizzle-orm/mysql-core';
 import {
-  departments, designations, employeeDailyClock, employeeOffboarding, employees, holidays, leaveBalances,
+  departments, designations, employeeDailyClock, employeeOffboarding, employees, goals, holidays, leaveBalances,
+  performanceReviews,
 } from '../../drizzle/schema';
 
 /** Employees who are actually on the roster (not still onboarding, not gone). */
@@ -56,17 +58,28 @@ export async function findRosterHistory({ employeeIds, departmentId }: RosterFil
     SELECT MAX(${employeeOffboarding.lastWorkingDay}) FROM ${employeeOffboarding}
     WHERE ${employeeOffboarding.empId} = ${employees.id} AND ${employeeOffboarding.status} = 'completed'
   )`;
+  // Exit type of that same (latest) completed offboarding.
+  const exitType = sql<string | null>`(
+    SELECT ${employeeOffboarding.exitType} FROM ${employeeOffboarding}
+    WHERE ${employeeOffboarding.empId} = ${employees.id} AND ${employeeOffboarding.status} = 'completed'
+    ORDER BY ${employeeOffboarding.lastWorkingDay} DESC LIMIT 1
+  )`;
   return db
     .select({
       employeeId: employees.id,
+      employeeName: employees.name,
       status: employees.status,
       startDate: employees.startDate,
       exitDate: exitDate,
+      exitType: exitType,
       department: departments.name,
       departmentText: employees.department,
+      designation: designations.title,
+      designationText: employees.designation,
     })
     .from(employees)
     .leftJoin(departments, eq(departments.id, employees.departmentId))
+    .leftJoin(designations, eq(designations.id, employees.designationId))
     .where(and(
       employeeIds ? inArray(employees.id, employeeIds) : undefined,
       departmentId ? eq(employees.departmentId, departmentId) : undefined,
@@ -120,4 +133,53 @@ export async function findFirstClockIns(from: string, to: string, employeeIds: n
       inArray(employeeDailyClock.employeeId, employeeIds),
     ))
     .groupBy(employeeDailyClock.employeeId, employeeDailyClock.clockDate);
+}
+
+const reviewer = alias(employees, 'reviewer');
+
+/** Performance reviews with the employee's department/designation and the reviewer's name. */
+export async function findReviews({ employeeIds, departmentId }: RosterFilters) {
+  return db
+    .select({
+      reviewId: performanceReviews.id,
+      employeeId: employees.id,
+      employeeName: employees.name,
+      department: departments.name,
+      departmentText: employees.department,
+      designation: designations.title,
+      designationText: employees.designation,
+      reviewerName: reviewer.name,
+      period: performanceReviews.reviewPeriod,
+      overallRating: performanceReviews.overallRating,
+      categoryRatings: performanceReviews.categoryRatings,
+      status: performanceReviews.status,
+      submittedAt: performanceReviews.submittedAt,
+    })
+    .from(performanceReviews)
+    .innerJoin(employees, eq(employees.id, performanceReviews.employeeId))
+    .leftJoin(departments, eq(departments.id, employees.departmentId))
+    .leftJoin(designations, eq(designations.id, employees.designationId))
+    .leftJoin(reviewer, eq(reviewer.id, performanceReviews.reviewerId))
+    .where(and(
+      employeeIds ? inArray(employees.id, employeeIds) : undefined,
+      departmentId ? eq(employees.departmentId, departmentId) : undefined,
+    ))
+    .orderBy(asc(employees.name));
+}
+
+export async function findGoals({ employeeIds, departmentId }: RosterFilters) {
+  return db
+    .select({
+      goalId: goals.id,
+      employeeId: goals.employeeId,
+      category: goals.category,
+      status: goals.status,
+      dueDate: goals.dueDate,
+    })
+    .from(goals)
+    .innerJoin(employees, eq(employees.id, goals.employeeId))
+    .where(and(
+      employeeIds ? inArray(goals.employeeId, employeeIds) : undefined,
+      departmentId ? eq(employees.departmentId, departmentId) : undefined,
+    ));
 }

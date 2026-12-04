@@ -8,9 +8,12 @@ import * as departmentService from './department.service';
 import {
   ATTENDANCE_THRESHOLD_PCT, BALANCE_LEAVE_TYPES,
   type AttendanceSummaryQuery, type HeadcountQuery, type LeaveBalanceQuery, type SalarySheetQuery,
+  type DepartmentBreakdownQuery, type HiresExitsQuery, type SalaryDistributionQuery, type TenureQuery,
+  type AppraisalResultsQuery, type GoalStatusQuery,
 } from '../dtos/analytics.dto';
 import { computeAttendance, eachDate, isWorkingDay } from '../pkg/attendance';
-import { buildHeadcountTrend } from '../pkg/headcount';
+import { buildHeadcountTrend, monthRange } from '../pkg/headcount';
+import { TENURE_BANDS, median, salaryHistogram, tenureBand, yearsBetween } from '../pkg/people';
 import { nepalDateString } from '../pkg/timezone';
 
 interface AuthUser {
@@ -245,4 +248,223 @@ export async function salarySheet(query: SalarySheetQuery) {
   }
 
   return { year, month, rows };
+}
+
+// ── People reports ──
+
+type RosterRow = Awaited<ReturnType<typeof analyticsRepo.findRosterHistory>>[number];
+
+const isOnRoster = (r: RosterRow) => r.status !== 'onboarding' && r.status !== 'terminated';
+const deptOf = (r: RosterRow) => r.department ?? r.departmentText ?? null;
+const person = (r: RosterRow) => ({
+  employeeId: r.employeeId,
+  employeeName: r.employeeName,
+  department: deptOf(r),
+  designation: r.designation ?? r.designationText ?? null,
+});
+
+/** First day of the period covering the last `months` months (current month included). */
+function periodStart(asOf: string, months: number): string {
+  const [y, m] = monthRange(asOf, months)[0];
+  return `${y}-${String(m).padStart(2, '0')}-01`;
+}
+
+/** Hire/exit dates that fall inside [from, asOf]. Exits only count once someone is terminated. */
+function joinedIn(r: RosterRow, from: string, asOf: string) {
+  return r.status !== 'onboarding' && !!r.startDate && r.startDate >= from && r.startDate <= asOf;
+}
+function leftIn(r: RosterRow, from: string, asOf: string) {
+  return r.status === 'terminated' && !!r.exitDate && r.exitDate >= from && r.exitDate <= asOf;
+}
+
+export async function departmentBreakdown(user: AuthUser, query: DepartmentBreakdownQuery) {
+  const asOf = nepalDateString();
+  const from = periodStart(asOf, query.months ?? 12);
+  const roster = await analyticsRepo.findRosterHistory({ employeeIds: await scopeFor(user) });
+  const { gaps } = buildHeadcountTrend(roster, asOf, 1);
+
+  const byDept = new Map<string, { department: string; headcount: number; joined: number; left: number }>();
+  const bucket = (r: RosterRow) => {
+    const department = deptOf(r) ?? 'No department';
+    if (!byDept.has(department)) byDept.set(department, { department, headcount: 0, joined: 0, left: 0 });
+    return byDept.get(department)!;
+  };
+  for (const r of roster) {
+    if (isOnRoster(r)) bucket(r).headcount++;
+    if (joinedIn(r, from, asOf)) bucket(r).joined++;
+    if (leftIn(r, from, asOf)) bucket(r).left++;
+  }
+
+  return {
+    from,
+    asOf,
+    rows: [...byDept.values()]
+      .map(d => ({ ...d, net: d.joined - d.left }))
+      .sort((a, b) => b.headcount - a.headcount || a.department.localeCompare(b.department)),
+    dataGaps: gaps,
+  };
+}
+
+export async function tenure(user: AuthUser, query: TenureQuery) {
+  const asOf = nepalDateString();
+  const roster = (await analyticsRepo.findRosterHistory({
+    employeeIds: await scopeFor(user),
+    departmentId: query.departmentId,
+  })).filter(isOnRoster);
+
+  const rows = roster.map(r => {
+    const known = !!r.startDate && r.startDate <= asOf;
+    return {
+      ...person(r),
+      startDate: r.startDate ?? null,
+      years: known ? Math.round(yearsBetween(r.startDate!, asOf) * 10) / 10 : null,
+      band: tenureBand(r.startDate ?? null, asOf),
+    };
+  });
+
+  const counts = new Map<string, number>();
+  for (const r of rows) counts.set(r.band, (counts.get(r.band) ?? 0) + 1);
+  const known = rows.filter(r => r.years !== null).map(r => r.years!);
+
+  return {
+    asOf,
+    bands: [
+      ...TENURE_BANDS.map(b => ({ key: b.key as string, label: b.label as string, count: counts.get(b.key) ?? 0 })),
+      { key: 'unknown', label: 'No start date', count: counts.get('unknown') ?? 0 },
+    ],
+    averageYears: known.length ? Math.round((known.reduce((s, y) => s + y, 0) / known.length) * 10) / 10 : null,
+    rows,
+  };
+}
+
+export async function hiresExits(user: AuthUser, query: HiresExitsQuery) {
+  const asOf = nepalDateString();
+  const months = query.months ?? 12;
+  const from = periodStart(asOf, months);
+  const roster = await analyticsRepo.findRosterHistory({
+    employeeIds: await scopeFor(user),
+    departmentId: query.departmentId,
+  });
+  const { trend, gaps } = buildHeadcountTrend(roster, asOf, months);
+
+  return {
+    from,
+    asOf,
+    trend: trend.map(p => ({ month: p.month, hires: p.hires, exits: p.exits, net: p.hires - p.exits })),
+    hires: roster
+      .filter(r => joinedIn(r, from, asOf))
+      .map(r => ({ ...person(r), date: r.startDate! }))
+      .sort((a, b) => b.date.localeCompare(a.date)),
+    exits: roster
+      .filter(r => leftIn(r, from, asOf))
+      .map(r => ({ ...person(r), date: r.exitDate!, exitType: r.exitType ?? null }))
+      .sort((a, b) => b.date.localeCompare(a.date)),
+    dataGaps: gaps,
+  };
+}
+
+export async function salaryDistribution(query: SalaryDistributionQuery) {
+  const today = nepalDateString();
+  let rows = await getPayrollForMonth(Number(today.slice(0, 4)), Number(today.slice(5, 7)));
+  if (query.departmentId) {
+    const name = (await departmentService.list()).find(d => d.id === query.departmentId)?.name;
+    rows = rows.filter(r => r.department === name);
+  }
+
+  const salaries = rows.map(r => r.baseSalary).filter(s => s > 0);
+  const avg = salaries.length ? Math.round(salaries.reduce((s, v) => s + v, 0) / salaries.length) : null;
+  return {
+    bins: salaryHistogram(salaries),
+    stats: {
+      count: salaries.length,
+      median: median(salaries),
+      average: avg,
+      min: salaries.length ? Math.min(...salaries) : null,
+      max: salaries.length ? Math.max(...salaries) : null,
+    },
+    missingSalary: rows.length - salaries.length,
+  };
+}
+
+// ── Performance reports ──
+
+/** category_ratings is JSON; older rows may hold it as a string. */
+function parseRatings(v: unknown): Record<string, number> {
+  let obj = v;
+  if (typeof v === 'string') {
+    try { obj = JSON.parse(v); } catch { return {}; }
+  }
+  if (!obj || typeof obj !== 'object') return {};
+  return Object.fromEntries(
+    Object.entries(obj as Record<string, unknown>)
+      .filter(([, n]) => n !== null && n !== '' && !Number.isNaN(Number(n)))
+      .map(([k, n]) => [k, Number(n)]),
+  );
+}
+
+export async function appraisalResults(user: AuthUser, query: AppraisalResultsQuery) {
+  const all = await analyticsRepo.findReviews({
+    employeeIds: await scopeFor(user),
+    departmentId: query.departmentId,
+  });
+  const periods = [...new Set(all.map(r => r.period))].sort().reverse();
+
+  const rows = all
+    .filter(r => query.includeDrafts || r.status !== 'draft')
+    .filter(r => !query.period || r.period === query.period)
+    .map(r => ({
+      reviewId: r.reviewId,
+      employeeId: r.employeeId,
+      employeeName: r.employeeName,
+      department: r.department ?? r.departmentText ?? null,
+      designation: r.designation ?? r.designationText ?? null,
+      reviewerName: r.reviewerName ?? null,
+      period: r.period,
+      overallRating: r.overallRating === null ? null : Number(r.overallRating),
+      categoryRatings: parseRatings(r.categoryRatings),
+      status: r.status ?? 'draft',
+      submittedAt: r.submittedAt ? r.submittedAt.toISOString() : null,
+    }));
+
+  const rated = rows.map(r => r.overallRating).filter((n): n is number => n !== null);
+  return {
+    periods,
+    categories: [...new Set(rows.flatMap(r => Object.keys(r.categoryRatings)))],
+    averageRating: rated.length ? Math.round((rated.reduce((s, n) => s + n, 0) / rated.length) * 100) / 100 : null,
+    rows,
+  };
+}
+
+/** '2026-03-15' → '2026-H1' (same shape as review periods). */
+function halfYear(date: string | null): string {
+  if (!date) return 'No due date';
+  return `${date.slice(0, 4)}-H${Number(date.slice(5, 7)) <= 6 ? 1 : 2}`;
+}
+
+export async function goalStatus(user: AuthUser, query: GoalStatusQuery) {
+  const rows = (await analyticsRepo.findGoals({
+    employeeIds: await scopeFor(user),
+    departmentId: query.departmentId,
+  })).filter(g => !query.category || g.category === query.category);
+
+  const byPeriod = new Map<string, { period: string; total: number; achieved: number; inProgress: number; atRisk: number; missed: number }>();
+  for (const g of rows) {
+    const period = halfYear(g.dueDate);
+    if (!byPeriod.has(period)) byPeriod.set(period, { period, total: 0, achieved: 0, inProgress: 0, atRisk: 0, missed: 0 });
+    const p = byPeriod.get(period)!;
+    p.total++;
+    if (g.status === 'completed') p.achieved++;
+    else if (g.status === 'missed') p.missed++;
+    else {
+      p.inProgress++;
+      if (g.status === 'at_risk') p.atRisk++;
+    }
+  }
+
+  return {
+    periods: [...byPeriod.values()]
+      // Oldest period first; 'No due date' last.
+      .sort((a, b) => (a.period === 'No due date' ? 1 : b.period === 'No due date' ? -1 : a.period.localeCompare(b.period)))
+      .map(p => ({ ...p, achievedPct: p.total ? Math.round((p.achieved / p.total) * 1000) / 10 : null })),
+  };
 }

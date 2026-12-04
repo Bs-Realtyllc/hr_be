@@ -2,6 +2,8 @@ import { Response } from 'express';
 import * as analyticsService from '../services/analytics.service';
 import {
   attendanceSummaryQuerySchema, headcountQuerySchema, leaveBalanceQuerySchema, salarySheetQuerySchema,
+  departmentBreakdownQuerySchema, hiresExitsQuerySchema, salaryDistributionQuerySchema, tenureQuerySchema,
+  appraisalResultsQuerySchema, goalStatusQuerySchema,
 } from '../dtos/analytics.dto';
 import { bindAndValidate } from '../pkg/validation';
 import asyncHandler from '../middleware/asyncHandler';
@@ -28,4 +30,40 @@ export const attendanceSummary = asyncHandler(async (req: any, res: Response) =>
 export const salarySheet = asyncHandler(async (req: any, res: Response) => {
   const query = bindAndValidate(salarySheetQuerySchema, req.query);
   res.json(await analyticsService.salarySheet(query));
+});
+
+// GET /api/analytics/department-breakdown?months=
+export const departmentBreakdown = asyncHandler(async (req: any, res: Response) => {
+  const query = bindAndValidate(departmentBreakdownQuerySchema, req.query);
+  res.json(await analyticsService.departmentBreakdown(req.user, query));
+});
+
+// GET /api/analytics/tenure?departmentId=
+export const tenure = asyncHandler(async (req: any, res: Response) => {
+  const query = bindAndValidate(tenureQuerySchema, req.query);
+  res.json(await analyticsService.tenure(req.user, query));
+});
+
+// GET /api/analytics/hires-exits?months=&departmentId=
+export const hiresExits = asyncHandler(async (req: any, res: Response) => {
+  const query = bindAndValidate(hiresExitsQuerySchema, req.query);
+  res.json(await analyticsService.hiresExits(req.user, query));
+});
+
+// GET /api/analytics/salary-distribution?departmentId=
+export const salaryDistribution = asyncHandler(async (req: any, res: Response) => {
+  const query = bindAndValidate(salaryDistributionQuerySchema, req.query);
+  res.json(await analyticsService.salaryDistribution(query));
+});
+
+// GET /api/analytics/appraisal-results?period=&includeDrafts=&departmentId=
+export const appraisalResults = asyncHandler(async (req: any, res: Response) => {
+  const query = bindAndValidate(appraisalResultsQuerySchema, req.query);
+  res.json(await analyticsService.appraisalResults(req.user, query));
+});
+
+// GET /api/analytics/goal-status?category=&departmentId=
+export const goalStatus = asyncHandler(async (req: any, res: Response) => {
+  const query = bindAndValidate(goalStatusQuerySchema, req.query);
+  res.json(await analyticsService.goalStatus(req.user, query));
 });

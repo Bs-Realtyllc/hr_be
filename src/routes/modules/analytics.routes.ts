@@ -9,7 +9,13 @@ const router = express.Router();
 router.get('/leave-balance', authenticate, requireRole('admin', 'lead'), ctrl.leaveBalance);
 router.get('/headcount', authenticate, requireRole('admin', 'lead'), ctrl.headcount);
 router.get('/attendance-summary', authenticate, requireRole('admin', 'lead'), ctrl.attendanceSummary);
-// Payroll reports: admin only.
+router.get('/department-breakdown', authenticate, requireRole('admin', 'lead'), ctrl.departmentBreakdown);
+router.get('/tenure', authenticate, requireRole('admin', 'lead'), ctrl.tenure);
+router.get('/hires-exits', authenticate, requireRole('admin', 'lead'), ctrl.hiresExits);
+router.get('/appraisal-results', authenticate, requireRole('admin', 'lead'), ctrl.appraisalResults);
+router.get('/goal-status', authenticate, requireRole('admin', 'lead'), ctrl.goalStatus);
+// Salary and payroll reports: admin only.
+router.get('/salary-distribution', authenticate, requireRole('admin'), ctrl.salaryDistribution);
 router.get('/salary-sheet', authenticate, requireRole('admin'), ctrl.salarySheet);
 
 export default router;
