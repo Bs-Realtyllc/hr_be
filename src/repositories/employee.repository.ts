@@ -8,13 +8,15 @@ import {
   departments,
   designations,
   leaveRequests,
+  leaveBalances,
 } from "../../drizzle/schema";
 import type {
   EmployeeCreateInput,
   EmployeeUpdateInput,
 } from "../dtos/employee.dto";
 import AppError from "../pkg/AppError";
-import * as leavePolicyRepo from "./leavePolicy.repository";
+import { carryInto, yearAllotment, yearEndLeftover } from '../pkg/leaveBalance';
+import * as leaveTypeRepo from "./leaveType.repository";
 
 type Db = typeof db;
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
@@ -403,19 +405,37 @@ export async function create(
   });
 }
 
-/** Creates the year's balance rows from the admin-set leave policy (Settings → Leave Policy). */
+/**
+ * Creates the year's missing balance rows, one per active type that keeps a
+ * balance (Settings → Leave Policy). Each row gets the year's allotment (from the
+ * start month for someone who joined this year) and what carries over from last
+ * year's row under the type's rule. Safe to call again: existing rows are left
+ * alone, so a type added mid-year still reaches everyone.
+ */
 export async function seedLeaveBalances(
   employeeId: number | string,
   year: number,
 ) {
-  const a = await leavePolicyRepo.getAllotment();
-  await db.execute(sql`
-    INSERT IGNORE INTO leave_balances (employee_id, leave_type, total, taken, year) VALUES
-     (${employeeId}, 'sick', ${a.sick}, 0, ${year}),
-     (${employeeId}, 'bereavement', ${a.bereavement}, 0, ${year}),
-     (${employeeId}, 'maternity', ${a.maternity}, 0, ${year}),
-     (${employeeId}, 'paternity', ${a.paternity}, 0, ${year})
-  `);
+  const types = await leaveTypeRepo.findTracked();
+  if (!types.length) return;
+  const [emp] = await db.select({ startDate: employees.startDate }).from(employees).where(eq(employees.id, Number(employeeId))).limit(1);
+  const lastYear = await db
+    .select({ leaveType: leaveBalances.leaveType, total: leaveBalances.total, taken: leaveBalances.taken, carriedOver: leaveBalances.carriedOver, adjusted: leaveBalances.adjusted })
+    .from(leaveBalances)
+    .where(and(eq(leaveBalances.employeeId, Number(employeeId)), eq(leaveBalances.year, year - 1)));
+
+  const values = sql.join(
+    types.map((t) => {
+      const prev = lastYear.find((r) => r.leaveType === t.key);
+      const leftover = prev
+        ? yearEndLeftover({ carriedOver: Number(prev.carriedOver ?? 0), total: Number(prev.total ?? 0), adjusted: Number(prev.adjusted ?? 0), taken: Number(prev.taken ?? 0) })
+        : 0;
+      const total = yearAllotment(t, year, emp?.startDate);
+      return sql`(${employeeId}, ${t.key}, ${total}, 0, ${carryInto(t, leftover)}, ${year})`;
+    }),
+    sql`, `,
+  );
+  await db.execute(sql`INSERT IGNORE INTO leave_balances (employee_id, leave_type, total, taken, carried_over, year) VALUES ${values}`);
 }
 
 // Update-request field (snake_case, as sent by the frontend) -> employees column key.

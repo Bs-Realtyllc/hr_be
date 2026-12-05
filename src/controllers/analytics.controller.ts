@@ -1,12 +1,18 @@
 import { Response } from 'express';
 import * as analyticsService from '../services/analytics.service';
 import {
-  attendanceSummaryQuerySchema, dailyPunchesQuerySchema, headcountQuerySchema, leaveBalanceQuerySchema, salarySheetQuerySchema,
+  attendanceSummaryQuerySchema, dailyPunchesQuerySchema, headcountQuerySchema, leaveBalanceQuerySchema, leaveMonthlyQuerySchema, salarySheetQuerySchema,
   departmentBreakdownQuerySchema, hiresExitsQuerySchema, salaryDistributionQuerySchema, tenureQuerySchema,
   appraisalResultsQuerySchema, goalStatusQuerySchema, overtimeQuerySchema, taxSummaryQuerySchema,
 } from '../dtos/analytics.dto';
 import { bindAndValidate } from '../pkg/validation';
 import asyncHandler from '../middleware/asyncHandler';
+
+// GET /api/analytics/leave-monthly?year=&leaveType=&departmentId=
+export const leaveMonthly = asyncHandler(async (req: any, res: Response) => {
+  const query = bindAndValidate(leaveMonthlyQuerySchema, req.query);
+  res.json(await analyticsService.leaveMonthly(req.user, query));
+});
 
 // GET /api/analytics/leave-balance?year=&departmentId=
 export const leaveBalance = asyncHandler(async (req: any, res: Response) => {

@@ -75,6 +75,8 @@ export const companySettings = mysqlTable("company_settings", {
 	weeklyOffDays: varchar("weekly_off_days", { length: 20 }).default('6').notNull(),
 	// Approved overtime hours per employee per month before the overtime report flags them.
 	overtimeCapHours: int("overtime_cap_hours").default(40).notNull(),
+	// Attendance below this percentage is flagged in the Attendance Summary report.
+	attendanceThresholdPct: int("attendance_threshold_pct").default(85).notNull(),
 	updatedAt: timestamp("updated_at", { mode: 'date' }).defaultNow().onUpdateNow(),
 	updatedBy: int("updated_by"),
 },
@@ -680,9 +682,16 @@ export type InboxVoicePresence = typeof inboxVoicePresence.$inferSelect;
 export const leaveBalances = mysqlTable("leave_balances", {
 	id: int().autoincrement().notNull(),
 	employeeId: int("employee_id").notNull().references(() => employees.id, { onDelete: "cascade" } ),
-	leaveType: mysqlEnum("leave_type", ['sick','bereavement','maternity','paternity']).notNull(),
-	total: int().default(0),
-	taken: int().default(0),
+	// leave_types.key (admin-defined types, Settings → Leave Policy).
+	leaveType: varchar("leave_type", { length: 40 }).notNull(),
+	// Half days allowed (e.g. 1.5 days earned per month).
+	// Whole-year allotment (monthly types: from the start month for someone who joined this year).
+	total: decimal({ precision: 6, scale: 1, mode: "number" }).default(0),
+	taken: decimal({ precision: 6, scale: 1, mode: "number" }).default(0),
+	// Unused days brought from last year, per the type's carry-over rule.
+	carriedOver: decimal("carried_over", { precision: 6, scale: 1, mode: "number" }).default(0).notNull(),
+	// Sum of leave_balance_adjustments for this row (starting balances, manual corrections); can be negative.
+	adjusted: decimal({ precision: 6, scale: 1, mode: "number" }).default(0).notNull(),
 	year: year().notNull(),
 },
 (table) => [
@@ -690,30 +699,68 @@ export const leaveBalances = mysqlTable("leave_balances", {
 	unique("unique_balance").on(table.employeeId, table.leaveType, table.year),
 ]);
 export type LeaveBalance = typeof leaveBalances.$inferSelect;
+
+// Every change an admin makes to a balance outside leave requests, with the reason —
+// starting balances imported from the old sheet and manual corrections.
+export const leaveBalanceAdjustments = mysqlTable("leave_balance_adjustments", {
+	id: int().autoincrement().notNull(),
+	employeeId: int("employee_id").notNull().references(() => employees.id, { onDelete: "cascade" } ),
+	leaveType: varchar("leave_type", { length: 40 }).notNull(),
+	year: year().notNull(),
+	// Days added (positive) or taken away (negative); half days allowed.
+	days: decimal({ precision: 6, scale: 1, mode: "number" }).notNull(),
+	reason: varchar({ length: 255 }).notNull(),
+	createdBy: int("created_by").references(() => employees.id, { onDelete: "set null" } ),
+	createdAt: timestamp("created_at", { mode: 'date' }).defaultNow().notNull(),
+},
+(table) => [
+	primaryKey({ columns: [table.id], name: "leave_balance_adjustments_id"}),
+	index("idx_leave_adjustments_balance").on(table.employeeId, table.leaveType, table.year),
+]);
+export type LeaveBalanceAdjustment = typeof leaveBalanceAdjustments.$inferSelect;
 export type NewLeaveBalance = typeof leaveBalances.$inferInsert;
 
-// Days per leave type every employee gets each year, set by an admin in Settings.
-// leave_balances.total is copied from here when a year's balance row is created;
-// saving a new value also updates the current year's rows (see leavePolicy.repository).
-export const leavePolicies = mysqlTable("leave_policies", {
-	leaveType: mysqlEnum("leave_type", ['sick','bereavement','maternity','paternity']).notNull(),
-	daysPerYear: int("days_per_year").notNull(),
+// Leave types, managed by admins in Settings → Leave Policy. `key` is what
+// leave_requests.leave_type and leave_balances.leave_type store; it never changes,
+// so a type is deactivated rather than deleted once it has been used.
+export const leaveTypes = mysqlTable("leave_types", {
+	key: varchar({ length: 40 }).notNull(),
+	name: varchar({ length: 80 }).notNull(),
+	// How the balance is earned: per month, per year, per occasion (each request may use up to `days`, no balance kept), or not tracked.
+	accrual: mysqlEnum(['monthly','yearly','per_leave','none']).notNull(),
+	// Days earned per month / per year, or allowed per request (half days allowed); ignored when accrual is 'none'.
+	days: decimal({ precision: 5, scale: 1, mode: "number" }).default(0).notNull(),
+	// Unused days at the end of the year: all move to next year, up to carryOverLimit, or none.
+	carryOver: mysqlEnum("carry_over", ['all','limit','none']).default('none').notNull(),
+	carryOverLimit: decimal("carry_over_limit", { precision: 5, scale: 1, mode: "number" }),
+	// Unpaid types are deducted from salary for every day taken.
+	paid: boolean().default(true).notNull(),
+	// 'female' = not offered to men; 'male' = not offered to women (unknown gender sees both).
+	appliesTo: mysqlEnum("applies_to", ['all','female','male']).default('all').notNull(),
+	active: boolean().default(true).notNull(),
+	sortOrder: int("sort_order").default(0).notNull(),
 	updatedAt: timestamp("updated_at", { mode: 'date' }).defaultNow().onUpdateNow(),
 	updatedBy: int("updated_by"),
 },
 (table) => [
-	primaryKey({ columns: [table.leaveType], name: "leave_policies_leave_type"}),
+	primaryKey({ columns: [table.key], name: "leave_types_key"}),
 ]);
-export type LeavePolicy = typeof leavePolicies.$inferSelect;
+export type LeaveType = typeof leaveTypes.$inferSelect;
 
 export const leaveRequests = mysqlTable("leave_requests", {
 	id: int().autoincrement().notNull(),
 	employeeId: int("employee_id").notNull().references(() => employees.id, { onDelete: "cascade" } ),
-	leaveType: mysqlEnum("leave_type", ['sick','bereavement','maternity','paternity','casual','annual']).notNull(),
+	// leave_types.key
+	leaveType: varchar("leave_type", { length: 40 }).notNull(),
 	// you can use { mode: 'date' }, if you want to have Date as type for this column
 	startDate: date("start_date", { mode: 'string' }).notNull(),
 	// you can use { mode: 'date' }, if you want to have Date as type for this column
 	endDate: date("end_date", { mode: 'string' }).notNull(),
+	// Half a day off; only for one-day requests (start = end), counts as 0.5 days.
+	halfDay: boolean("half_day").default(false).notNull(),
+	// Days of this leave that weren't covered (beyond the balance, beyond the per-occasion
+	// allowance, or an unpaid type), worked out on approval. Only the rest come off the balance.
+	unpaidDays: decimal("unpaid_days", { precision: 6, scale: 1, mode: "number" }).default(0).notNull(),
 	reason: text(),
 	status: mysqlEnum(['pending','approved','rejected']).default('pending'),
 	reviewedBy: int("reviewed_by").references(() => employees.id, { onDelete: "set null" } ),
@@ -1566,3 +1613,14 @@ export const reportRequests = mysqlTable("report_requests", {
 ]);
 export type ReportRequest = typeof reportRequests.$inferSelect;
 export type NewReportRequest = typeof reportRequests.$inferInsert;
+
+// Email domains whose accounts may sign in (Settings → Sign-in). Login refuses any other domain.
+export const signInDomains = mysqlTable("sign_in_domains", {
+	domain: varchar({ length: 253 }).notNull(),
+	createdBy: int("created_by").references(() => employees.id, { onDelete: "set null" } ),
+	createdAt: timestamp("created_at", { mode: 'date' }).defaultNow().notNull(),
+},
+(table) => [
+	primaryKey({ columns: [table.domain], name: "sign_in_domains_domain"}),
+]);
+export type SignInDomain = typeof signInDomains.$inferSelect;

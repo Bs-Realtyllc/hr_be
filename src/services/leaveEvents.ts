@@ -1,5 +1,6 @@
 import * as employeeRepo from '../repositories/employee.repository';
 import * as leaveRepo from '../repositories/leave.repository';
+import * as leaveTypeRepo from '../repositories/leaveType.repository';
 
 const DEFAULT_LEAVE_TYPE = 'sick';
 
@@ -21,7 +22,9 @@ export async function handleLeaveApproved({
     return;
   }
 
-  const type = leave_type || DEFAULT_LEAVE_TYPE;
+  // Unknown or switched-off types fall back to sick leave rather than saving a type the app doesn't know.
+  const requested = leave_type ? await leaveTypeRepo.findByKey(leave_type) : null;
+  const type = requested?.active ? requested.key : DEFAULT_LEAVE_TYPE;
   const today = new Date().toISOString().split('T')[0];
 
   const leaveId = await leaveRepo.create({

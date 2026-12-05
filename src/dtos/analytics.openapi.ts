@@ -2,7 +2,7 @@ import { createApiDoc } from '../openapi/create-api-doc';
 import {
   attendanceSummaryQuerySchema, attendanceSummaryReportSchema, dailyPunchesQuerySchema, dailyPunchesReportSchema,
   headcountQuerySchema, headcountReportSchema,
-  leaveBalanceQuerySchema, leaveBalanceReportSchema,
+  leaveBalanceQuerySchema, leaveBalanceReportSchema, leaveMonthlyQuerySchema, leaveMonthlyReportSchema,
   salarySheetQuerySchema, salarySheetReportSchema,
   departmentBreakdownQuerySchema, departmentBreakdownReportSchema, tenureQuerySchema, tenureReportSchema,
   hiresExitsQuerySchema, hiresExitsReportSchema, salaryDistributionQuerySchema, salaryDistributionReportSchema,
@@ -20,6 +20,19 @@ createApiDoc({
   response: leaveBalanceReportSchema,
   auth: true,
   roles: ['admin', 'lead', 'employee', 'intern'],
+});
+
+createApiDoc({
+  method: 'get',
+  path: '/api/analytics/leave-monthly',
+  tags: ['Analytics'],
+  summary: 'Monthly leave report',
+  description: 'One leave type for a year, like a leave sheet: approved days per month for each employee, unpaid days, and for a type that keeps a balance the carried-over, adjusted, earned, taken and remaining days. Admins see everyone; leads see themselves and their direct reports; employees and interns see only their own row.',
+  query: leaveMonthlyQuerySchema,
+  response: leaveMonthlyReportSchema,
+  auth: true,
+  roles: ['admin', 'lead', 'employee', 'intern'],
+  errors: { 400: 'Unknown leave type' },
 });
 
 createApiDoc({

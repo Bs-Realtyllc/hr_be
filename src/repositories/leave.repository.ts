@@ -9,14 +9,27 @@ const leaveBalancesColumns = {
   leave_type: leaveBalances.leaveType,
   total: leaveBalances.total,
   taken: leaveBalances.taken,
+  carried_over: leaveBalances.carriedOver,
+  adjusted: leaveBalances.adjusted,
   year: leaveBalances.year,
 };
+
+// Balance rows of types that still keep a balance (earned monthly or yearly). Rows
+// left from a type that's now per-occasion or untracked are history, not leave owed.
+const keepsBalanceType = sql`${leaveBalances.leaveType} IN (SELECT \`key\` FROM leave_types WHERE accrual IN ('monthly', 'yearly'))`;
+
+/** End-of-year view of a stored balance: carried over + the whole year + adjustments − taken. */
+function yearEndRemaining(r: { total: number | null; taken: number | null; carried_over: number | null; adjusted: number | null }) {
+  return round1(Number(r.carried_over ?? 0) + Number(r.total ?? 0) + Number(r.adjusted ?? 0) - Number(r.taken ?? 0));
+}
 const leaveRequestsColumns = {
   id: leaveRequests.id,
   employee_id: leaveRequests.employeeId,
   leave_type: leaveRequests.leaveType,
   start_date: leaveRequests.startDate,
   end_date: leaveRequests.endDate,
+  half_day: leaveRequests.halfDay,
+  unpaid_days: leaveRequests.unpaidDays,
   reason: leaveRequests.reason,
   status: leaveRequests.status,
   reviewed_by: leaveRequests.reviewedBy,
@@ -26,6 +39,8 @@ const leaveRequestsColumns = {
   created_by: leaveRequests.createdBy,
   updated_by: leaveRequests.updatedBy,
 };
+
+const round1 = (n: number) => Math.round(n * 10) / 10;
 
 function insertedId(result: any): number {
   return result[0].insertId as number;
@@ -74,8 +89,8 @@ export async function findBalances(employeeId: number | string, year: number) {
   const rows = await db
     .select(leaveBalancesColumns)
     .from(leaveBalances)
-    .where(and(eq(leaveBalances.employeeId, Number(employeeId)), eq(leaveBalances.year, year)));
-  return rows.map((r) => ({ ...r, remaining: (r.total ?? 0) - (r.taken ?? 0) }));
+    .where(and(eq(leaveBalances.employeeId, Number(employeeId)), eq(leaveBalances.year, year), keepsBalanceType));
+  return rows.map((r) => ({ ...r, remaining: yearEndRemaining(r) }));
 }
 
 export async function findBalanceForType(employeeId: number | string, leaveType: string, year: number) {
@@ -91,16 +106,17 @@ export async function findBalanceForType(employeeId: number | string, leaveType:
     )
     .limit(1);
   const row = rows[0];
-  return row ? { ...row, remaining: (row.total ?? 0) - (row.taken ?? 0) } : null;
+  return row ? { ...row, remaining: yearEndRemaining(row) } : null;
 }
 
 export async function findBalanceTotalsForYear(year: number) {
   const result: any = await db.execute(sql`
     SELECT e.id AS employee_id, e.name AS employee_name,
-           COALESCE(SUM(lb.total), 0) AS total_leaves,
+           COALESCE(SUM(lb.total + lb.carried_over + lb.adjusted), 0) AS total_leaves,
            COALESCE(SUM(lb.taken), 0) AS total_taken
     FROM employees e
     LEFT JOIN leave_balances lb ON lb.employee_id = e.id AND lb.year = ${year}
+      AND lb.leave_type IN (SELECT \`key\` FROM leave_types WHERE accrual IN ('monthly', 'yearly'))
     WHERE e.status NOT IN ('onboarding', 'terminated')
     GROUP BY e.id, e.name
     ORDER BY e.name
@@ -110,7 +126,7 @@ export async function findBalanceTotalsForYear(year: number) {
 
 export async function findApprovedRangesForAllInRange(rangeStart: string, rangeEnd: string) {
   return db
-    .select({ employee_id: leaveRequests.employeeId, start_date: leaveRequests.startDate, end_date: leaveRequests.endDate })
+    .select({ employee_id: leaveRequests.employeeId, start_date: leaveRequests.startDate, end_date: leaveRequests.endDate, half_day: leaveRequests.halfDay })
     .from(leaveRequests)
     .where(
       and(
@@ -182,7 +198,7 @@ export async function findOverlapping(
 }
 
 export async function create(
-  { employee_id, leave_type, start_date, end_date, reason }: any,
+  { employee_id, leave_type, start_date, end_date, half_day, reason }: any,
   actorId: number | null = null
 ) {
   const result = await db.insert(leaveRequests).values({
@@ -190,6 +206,7 @@ export async function create(
     leaveType: leave_type,
     startDate: start_date,
     endDate: end_date,
+    halfDay: Boolean(half_day),
     reason,
     createdBy: actorId,
     updatedBy: actorId,
@@ -218,6 +235,11 @@ export async function findWithEmployeeById(id: number | string) {
     .where(eq(leaveRequests.id, Number(id)))
     .limit(1);
   return rows[0] || null;
+}
+
+/** Stores how many of a leave's days are unpaid (set on approval). */
+export async function setUnpaidDays(id: number | string, days: number) {
+  await db.update(leaveRequests).set({ unpaidDays: days }).where(eq(leaveRequests.id, Number(id)));
 }
 
 export async function approve(id: number | string, reviewerId: number | null = null) {
@@ -287,12 +309,12 @@ export async function incrementBalanceTaken(employeeId: number | string, leaveTy
 
 export async function update(
   id: number | string,
-  { leave_type, start_date, end_date, reason }: any,
+  { leave_type, start_date, end_date, half_day, reason }: any,
   actorId: number | null = null
 ) {
   await db
     .update(leaveRequests)
-    .set({ leaveType: leave_type, startDate: start_date, endDate: end_date, reason, updatedBy: actorId })
+    .set({ leaveType: leave_type, startDate: start_date, endDate: end_date, halfDay: half_day, reason, updatedBy: actorId })
     .where(eq(leaveRequests.id, Number(id)));
 }
 

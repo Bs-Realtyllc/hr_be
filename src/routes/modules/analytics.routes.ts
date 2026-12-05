@@ -8,6 +8,7 @@ const router = express.Router();
 
 // Self-serve: every role may call it; the service limits employees and interns to their own row.
 router.get('/leave-balance', authenticate, requireRole('admin', 'lead', 'employee', 'intern'), ctrl.leaveBalance);
+router.get('/leave-monthly', authenticate, requireRole('admin', 'lead', 'employee', 'intern'), ctrl.leaveMonthly);
 router.get('/headcount', authenticate, requireRole('admin', 'lead'), ctrl.headcount);
 router.get('/attendance-summary', authenticate, requireRole('admin', 'lead'), ctrl.attendanceSummary);
 router.get('/daily-punches', authenticate, requireRole('admin', 'lead'), ctrl.dailyPunches);

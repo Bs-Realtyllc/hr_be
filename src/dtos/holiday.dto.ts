@@ -32,6 +32,45 @@ function daysInclusive(from: string, to: string): number {
   return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000) + 1;
 }
 
+/** Most rows one bulk request may carry. */
+export const MAX_BULK_HOLIDAYS = 100;
+
+const bulkItemSchema = z
+  .object({
+    name: z.string().trim().min(1, 'name is required'),
+    holiday_date: isoDate('holiday_date'),
+    end_date: optionalNullable(isoDate('end_date')),
+    message: optionalNullable(z.string()),
+  })
+  .refine((b) => !b.end_date || b.end_date >= b.holiday_date, { message: 'End date cannot be before the start date', path: ['end_date'] })
+  .refine((b) => !b.end_date || daysInclusive(b.holiday_date, b.end_date) <= MAX_HOLIDAY_RANGE_DAYS, {
+    message: `A holiday range can be at most ${MAX_HOLIDAY_RANGE_DAYS} days`,
+    path: ['end_date'],
+  });
+
+export const bulkCreateBodySchema = z
+  .object({
+    holidays: z
+      .array(bulkItemSchema)
+      .min(1, 'Add at least one holiday')
+      .max(MAX_BULK_HOLIDAYS, `At most ${MAX_BULK_HOLIDAYS} holidays at a time`)
+      .openapi({ description: 'Each item is one holiday, or one per day from holiday_date to end_date.' }),
+  })
+  .openapi('HolidayBulkCreateRequest');
+
+export type HolidayBulkCreateInput = Omit<HolidayCreateInput, 'year'>[];
+
+export function toBulkCreateInput(body: unknown): HolidayBulkCreateInput {
+  const b = body as Record<string, unknown>;
+  const parsed = bindAndValidate(bulkCreateBodySchema, { holidays: b?.holidays });
+  return parsed.holidays.map((h) => ({
+    name: h.name,
+    holiday_date: h.holiday_date,
+    end_date: h.end_date && h.end_date !== h.holiday_date ? h.end_date : null,
+    message: h.message?.trim() || null,
+  }));
+}
+
 export const holidayResponseSchema = z
   .object({
     id: z.number().int(),

@@ -4,7 +4,7 @@ import { db } from '../config/database';
 import { alias } from 'drizzle-orm/mysql-core';
 import {
   departments, designations, employeeClockPauses, employeeCompensationHistory, employeeDailyClock, employeeOffboarding, employees, goals, holidays, leaveBalances,
-  employeeTaxProfiles, overtimeRequests, performanceReviews,
+  employeeTaxProfiles, overtimeRequests, performanceReviews, leaveRequests, leaveBalanceAdjustments,
 } from '../../drizzle/schema';
 
 /** Employees who are actually on the roster (not still onboarding, not gone). */
@@ -32,6 +32,8 @@ export async function findLeaveBalances({ year, employeeIds, departmentId }: Lea
       leaveType: leaveBalances.leaveType,
       total: leaveBalances.total,
       taken: leaveBalances.taken,
+      carriedOver: leaveBalances.carriedOver,
+      adjusted: leaveBalances.adjusted,
     })
     .from(employees)
     .leftJoin(departments, eq(departments.id, employees.departmentId))
@@ -43,6 +45,42 @@ export async function findLeaveBalances({ year, employeeIds, departmentId }: Lea
       departmentId ? eq(employees.departmentId, departmentId) : undefined,
     ))
     .orderBy(asc(employees.name));
+}
+
+/** Approved leave of one type that touches `year`, for the given employees. */
+export async function findApprovedLeaves({ year, leaveType, employeeIds }: { year: number; leaveType: string; employeeIds: number[] }) {
+  if (!employeeIds.length) return [];
+  return db
+    .select({
+      employeeId: leaveRequests.employeeId,
+      startDate: leaveRequests.startDate,
+      endDate: leaveRequests.endDate,
+      halfDay: leaveRequests.halfDay,
+      unpaidDays: leaveRequests.unpaidDays,
+    })
+    .from(leaveRequests)
+    .where(and(
+      eq(leaveRequests.status, 'approved'),
+      eq(leaveRequests.leaveType, leaveType),
+      inArray(leaveRequests.employeeId, employeeIds),
+      sql`${leaveRequests.startDate} <= ${`${year}-12-31`}`,
+      sql`${leaveRequests.endDate} >= ${`${year}-01-01`}`,
+    ));
+}
+
+/** Balance adjustments of one type in `year`, summed per employee and month (1–12, by when they were made). */
+export async function findAdjustmentsByMonth({ year, leaveType, employeeIds }: { year: number; leaveType: string; employeeIds: number[] }) {
+  if (!employeeIds.length) return [];
+  const month = sql<number>`MONTH(${leaveBalanceAdjustments.createdAt})`;
+  return db
+    .select({ employeeId: leaveBalanceAdjustments.employeeId, month, days: sql<number>`SUM(${leaveBalanceAdjustments.days})` })
+    .from(leaveBalanceAdjustments)
+    .where(and(
+      eq(leaveBalanceAdjustments.year, year),
+      eq(leaveBalanceAdjustments.leaveType, leaveType),
+      inArray(leaveBalanceAdjustments.employeeId, employeeIds),
+    ))
+    .groupBy(leaveBalanceAdjustments.employeeId, month);
 }
 
 export interface RosterFilters {

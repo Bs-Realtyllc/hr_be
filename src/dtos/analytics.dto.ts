@@ -2,10 +2,7 @@ import '../openapi/zod-extend';
 import { z } from 'zod';
 import { isIsoDate } from '../pkg/dateRange';
 
-import { BALANCE_LEAVE_TYPES } from '../pkg/leaveTypes';
 
-// Leave types that have a yearly balance — re-exported for existing imports.
-export { BALANCE_LEAVE_TYPES };
 
 export const leaveBalanceQuerySchema = z.object({
   year: z.coerce.number().int().min(2000).max(2100).optional()
@@ -15,10 +12,48 @@ export const leaveBalanceQuerySchema = z.object({
 });
 export type LeaveBalanceQuery = z.infer<typeof leaveBalanceQuerySchema>;
 
+export const leaveMonthlyQuerySchema = leaveBalanceQuerySchema.extend({
+  leaveType: z.string().trim().min(1).max(40).optional()
+    .openapi({ description: 'Leave type key. Defaults to the first type that keeps a balance.' }),
+});
+export type LeaveMonthlyQuery = z.infer<typeof leaveMonthlyQuerySchema>;
+
+export const leaveMonthlyRowSchema = z.object({
+  employeeId: z.number().int(),
+  employeeName: z.string(),
+  department: z.string().nullable(),
+  designation: z.string().nullable(),
+  months: z.array(z.number()).length(12).openapi({ description: 'Approved leave days in each month, January first (half days count 0.5; a leave over a month end is split by date).' }),
+  paidMonths: z.array(z.number()).length(12).openapi({ description: 'Of each month’s days, those taken from the balance (paid).' }),
+  unpaidMonths: z.array(z.number()).length(12).openapi({ description: 'Of each month’s days, those that were unpaid (a leave’s last days, beyond what was available).' }),
+  earnedMonths: z.array(z.number()).length(12).nullable().openapi({ description: 'Days earned in each month (null for types without a balance). With carriedOver, adjustedMonths and paidMonths this gives each month’s opening and closing balance.' }),
+  adjustedMonths: z.array(z.number()).length(12).nullable().openapi({ description: 'Starting balance and corrections in each month, by when they were made (null for types without a balance). Sums to adjusted.' }),
+  daysOff: z.number().openapi({ description: 'Approved leave days this year (sum of months).' }),
+  unpaid: z.number().openapi({ description: 'Of those, days that were unpaid (beyond the balance or allowance, or an unpaid type).' }),
+  carriedOver: z.number().nullable().openapi({ description: 'Brought from last year. Null for types without a balance (also below).' }),
+  adjusted: z.number().nullable().openapi({ description: 'Starting balance and manual corrections.' }),
+  earned: z.number().nullable().openapi({ description: 'Earned this year so far.' }),
+  taken: z.number().nullable().openapi({ description: 'Paid days taken from the balance.' }),
+  remaining: z.number().nullable().openapi({ description: 'carriedOver + adjusted + earned − taken.' }),
+});
+
+export const leaveMonthlyReportSchema = z.object({
+  year: z.number().int(),
+  leaveType: z.string(),
+  leaveTypeName: z.string(),
+  keepsBalance: z.boolean(),
+  monthsSoFar: z.number().int().openapi({ description: 'Months of the year that have started (12 for past years).' }),
+  leaveTypes: z.array(z.object({ key: z.string(), name: z.string(), keepsBalance: z.boolean() })).openapi({ description: 'Types to pick from.' }),
+  rows: z.array(leaveMonthlyRowSchema),
+}).openapi('LeaveMonthlyReport');
+
 const balanceSchema = z.object({
-  total: z.number().int(),
-  taken: z.number().int(),
-  remaining: z.number().int(),
+  total: z.number().openapi({ description: 'Days available so far: carried over + adjustments + earned to date (monthly types earn each month; yearly types get all days on 1 January).' }),
+  taken: z.number(),
+  remaining: z.number().openapi({ description: 'total − taken. Negative when more was taken than earned (those days were unpaid).' }),
+  carriedOver: z.number().openapi({ description: 'Unused days brought from last year.' }),
+  adjusted: z.number().openapi({ description: 'Starting balance and manual corrections by an admin (can be negative).' }),
+  yearTotal: z.number().openapi({ description: 'Carried over + adjustments + the whole year’s allotment (what it will be by December).' }),
 });
 
 export const leaveBalanceRowSchema = z.object({
@@ -27,13 +62,14 @@ export const leaveBalanceRowSchema = z.object({
   department: z.string().nullable(),
   designation: z.string().nullable(),
   balances: z.record(z.string(), balanceSchema)
-    .openapi({ description: "Keyed by leave type. Types with no stored row yet show the default allotment with nothing taken. Maternity is omitted for men and paternity for women (unless days were taken); no recorded gender keeps both." }),
+    .openapi({ description: "Keyed by leave type. Types with no stored row yet show the type's allotment with nothing taken. A type limited to women is omitted for men and vice versa (unless days were taken); no recorded gender keeps both." }),
   totalTaken: z.number().int().openapi({ description: 'Days taken this year across the balance types shown.' }),
 }).openapi('LeaveBalanceReportRow');
 
 export const leaveBalanceReportSchema = z.object({
   year: z.number().int(),
-  leaveTypes: z.array(z.enum(BALANCE_LEAVE_TYPES)),
+  leaveTypes: z.array(z.string()).openapi({ description: 'Keys of the active leave types that keep a balance, in display order.' }),
+  leaveTypeNames: z.record(z.string(), z.string()).openapi({ description: 'Leave type key → name, for headings.' }),
   rows: z.array(leaveBalanceRowSchema),
 }).openapi('LeaveBalanceReport');
 
@@ -67,7 +103,8 @@ export const headcountReportSchema = z.object({
 }).openapi('HeadcountReport');
 
 // ── Attendance Summary ──
-export const ATTENDANCE_THRESHOLD_PCT = 85;
+/** Used until an admin sets one in Settings → Work Week. */
+export const DEFAULT_ATTENDANCE_THRESHOLD_PCT = 85;
 
 /** 'YYYY-MM-DD', a real calendar date. */
 export const isoDateParam = z.string().refine(isIsoDate, { message: 'Must be a date in YYYY-MM-DD form.' });
@@ -90,7 +127,7 @@ export const attendanceSummaryReportSchema = z.object({
   from: z.string().openapi({ description: 'First day counted, YYYY-MM-DD.' }),
   to: z.string().openapi({ description: 'Last day counted — the end of the range, or yesterday if the range runs to today or later.' }),
   requestedTo: z.string().openapi({ description: 'End of the range asked for, YYYY-MM-DD.' }),
-  thresholdPct: z.number(),
+  thresholdPct: z.number().openapi({ description: 'Attendance below this % is flagged (Settings → Work Week, default 85).' }),
   lateTracking: z.boolean().openapi({ description: 'False until company work hours are set; nobody is marked late then.' }),
   holidays: z.number().int().openapi({ description: 'Public holidays on working days (not weekly days off) inside the period.' }),
   weeklyOffDays: z.array(z.number().int()).openapi({ description: 'Weekly days off from Settings → Work Week: 0 = Sunday … 6 = Saturday.', example: [6] }),

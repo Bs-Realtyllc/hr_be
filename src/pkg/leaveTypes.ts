@@ -1,18 +1,25 @@
-// Which balance leave types apply to an employee.
-
-/** Leave types that have a yearly balance (one leave_policies row each). */
-export const BALANCE_LEAVE_TYPES = ['sick', 'bereavement', 'maternity', 'paternity'] as const;
-export type BalanceLeaveType = (typeof BALANCE_LEAVE_TYPES)[number];
+// Leave-type rules that don't need the database.
 
 type Gender = 'male' | 'female' | 'other' | 'prefer_not_to_say' | null | undefined;
+export type AppliesTo = 'all' | 'female' | 'male';
 
 /**
- * Maternity doesn't apply to men and paternity doesn't apply to women; with
- * any other or no recorded gender both stay. Used to blank out the column
- * on the leave balance report, not to change anyone's allotment.
+ * Whether a leave type applies to someone, from its applies_to setting:
+ * 'female' types (e.g. maternity) aren't for men, 'male' types (e.g. paternity)
+ * aren't for women; any other or no recorded gender sees both.
  */
-export function leaveTypeApplies(type: string, gender: Gender): boolean {
-  if (type === 'maternity') return gender !== 'male';
-  if (type === 'paternity') return gender !== 'female';
+export function leaveTypeApplies(appliesTo: AppliesTo, gender: Gender): boolean {
+  if (appliesTo === 'female') return gender !== 'male';
+  if (appliesTo === 'male') return gender !== 'female';
   return true;
+}
+
+/** "Home Leave" → "home_leave": the stored key of a new leave type. */
+export function leaveTypeKey(name: string): string {
+  return name
+    .toLowerCase()
+    .normalize('NFKD')
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .slice(0, 32) || 'leave';
 }

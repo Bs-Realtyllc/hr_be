@@ -14,6 +14,12 @@ export const create = asyncHandler(async (req: any, res: Response) => {
   res.status(201).json({ id: ids[0], ids });
 });
 
+export const createBulk = asyncHandler(async (req: any, res: Response) => {
+  const input = holidayDto.toBulkCreateInput(req.body);
+  const ids = await holidayService.createBulk(input, req.user?.id ?? null);
+  res.status(201).json({ ids, count: ids.length });
+});
+
 export const remove = asyncHandler(async (req: Request, res: Response) => {
   await holidayService.remove(req.params.id);
   res.json({ success: true });

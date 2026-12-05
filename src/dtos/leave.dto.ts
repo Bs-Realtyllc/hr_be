@@ -2,16 +2,19 @@ import '../openapi/zod-extend';
 import { z } from 'zod';
 import { bindAndValidate, optionalNullable } from '../pkg/validation';
 
-const LEAVE_TYPES = ['sick', 'bereavement', 'maternity', 'paternity'] as const;
+// A leave_types key (Settings → Leave Policy); the service checks it is an active type.
+const leaveTypeKey = z.string().trim().min(1, 'leave_type is required').max(40).openapi({ example: 'sick' });
+const halfDay = z.boolean().openapi({ description: 'Half a day off. Only for one-day requests (start_date = end_date); counts as 0.5 days.' });
 
 const dateString = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'must be a date in YYYY-MM-DD format');
 
 export const createBodySchema = z
   .object({
     employee_id: z.coerce.number().int().positive().openapi({ example: 12 }),
-    leave_type: z.enum(LEAVE_TYPES),
+    leave_type: leaveTypeKey,
     start_date: dateString.openapi({ example: '2026-12-24' }),
     end_date: dateString.openapi({ example: '2026-12-26' }),
+    half_day: halfDay.optional(),
     reason: z.string().trim().min(1, 'reason is required'),
     notify: z
       .array(z.coerce.number().int().positive())
@@ -22,13 +25,18 @@ export const createBodySchema = z
     message: 'end_date cannot be before start_date',
     path: ['end_date'],
   })
+  .refine((data) => !data.half_day || data.start_date === data.end_date, {
+    message: 'a half day must start and end on the same date',
+    path: ['half_day'],
+  })
   .openapi('LeaveCreateRequest');
 
 export const updateBodySchema = z
   .object({
-    leave_type: optionalNullable(z.enum(LEAVE_TYPES)),
+    leave_type: optionalNullable(leaveTypeKey),
     start_date: optionalNullable(dateString),
     end_date: optionalNullable(dateString),
+    half_day: optionalNullable(halfDay),
     reason: optionalNullable(z.string().trim().min(1, 'reason is required')),
   })
   .refine(
@@ -50,6 +58,8 @@ export const leaveResponseSchema = z
     leave_type: z.string(),
     start_date: z.string(),
     end_date: z.string(),
+    half_day: z.boolean(),
+    unpaid_days: z.number().openapi({ description: 'Days of this leave that were unpaid (set when approved): beyond the balance, beyond the per-occasion allowance, or an unpaid type.' }),
     reason: z.string().nullable(),
     status: z.enum(['pending', 'approved', 'rejected']),
     reviewer_name: z.string().nullable().optional(),
@@ -60,10 +70,13 @@ export const leaveResponseSchema = z
 
 export const leaveBalanceSchema = z
   .object({
-    leave_type: z.enum(LEAVE_TYPES),
-    total: z.number().int(),
-    taken: z.number().int(),
-    remaining: z.number().int(),
+    leave_type: z.string(),
+    total: z.number().openapi({ description: 'Available so far: carried over + adjustments + earned to date.' }),
+    taken: z.number(),
+    remaining: z.number().openapi({ description: 'total − taken; negative when more was taken than earned (unpaid).' }),
+    carried_over: z.number().openapi({ description: 'Unused days brought from last year.' }),
+    adjusted: z.number().openapi({ description: 'Starting balance and manual corrections by an admin (can be negative).' }),
+    year_total: z.number().openapi({ description: 'Carried over + adjustments + the whole year’s allotment.' }),
     year: z.number().int(),
   })
   .openapi('LeaveBalance');
@@ -77,11 +90,9 @@ export const leaveReportRowSchema = z
       .openapi({ description: 'Total allocated leave days for the current year, summed across leave types.', example: 105 }),
     taken_previous_month: z
       .number()
-      .int()
       .openapi({ description: 'Approved leave days that fall in the previous calendar month.', example: 2 }),
     taken_this_month: z
       .number()
-      .int()
       .openapi({ description: 'Approved leave days that fall in the current calendar month.', example: 1 }),
     remaining_leaves: z
       .number()
@@ -111,17 +122,19 @@ export const outWeekSchema = z
 
 export interface LeaveCreateInput {
   employee_id: number;
-  leave_type: (typeof LEAVE_TYPES)[number];
+  leave_type: string;
   start_date: string;
   end_date: string;
+  half_day?: boolean;
   reason: string;
   notify?: number[];
 }
 
 export interface LeaveUpdateInput {
-  leave_type?: (typeof LEAVE_TYPES)[number] | null;
+  leave_type?: string | null;
   start_date?: string | null;
   end_date?: string | null;
+  half_day?: boolean | null;
   reason?: string | null;
 }
 
@@ -134,6 +147,8 @@ export interface LeaveResponse {
   leave_type: string;
   start_date: string;
   end_date: string;
+  half_day: boolean;
+  unpaid_days: number;
   reason: string | null;
   status: string;
   reviewer_name?: string | null;
@@ -160,6 +175,8 @@ export function toResponse(leave: Record<string, any> | null): LeaveResponse | n
     leave_type: leave.leave_type,
     start_date: leave.start_date,
     end_date: leave.end_date,
+    half_day: Boolean(leave.half_day),
+    unpaid_days: Number(leave.unpaid_days ?? 0),
     reason: leave.reason,
     status: leave.status,
     reviewer_name: leave.reviewer_name,
