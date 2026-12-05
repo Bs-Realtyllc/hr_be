@@ -24,6 +24,8 @@ import '../dtos/document.openapi';
 import '../dtos/formLayout.openapi';
 import '../dtos/offboarding.openapi';
 import '../dtos/companySettings.openapi';
+import '../dtos/leavePolicy.openapi';
+import '../dtos/workPolicy.openapi';
 import '../dtos/discord.openapi';
 import '../dtos/google.openapi';
 import '../dtos/meeting.openapi';

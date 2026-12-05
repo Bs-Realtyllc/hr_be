@@ -1,5 +1,9 @@
 // Which balance leave types apply to an employee.
 
+/** Leave types that have a yearly balance (one leave_policies row each). */
+export const BALANCE_LEAVE_TYPES = ['sick', 'bereavement', 'maternity', 'paternity'] as const;
+export type BalanceLeaveType = (typeof BALANCE_LEAVE_TYPES)[number];
+
 type Gender = 'male' | 'female' | 'other' | 'prefer_not_to_say' | null | undefined;
 
 /**

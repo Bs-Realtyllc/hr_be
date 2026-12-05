@@ -10,8 +10,8 @@ export const list = asyncHandler(async (req: Request, res: Response) => {
 
 export const create = asyncHandler(async (req: any, res: Response) => {
   const input = holidayDto.toCreateInput(req.body);
-  const id = await holidayService.create(input, req.user?.id ?? null);
-  res.status(201).json({ id });
+  const ids = await holidayService.create(input, req.user?.id ?? null);
+  res.status(201).json({ id: ids[0], ids });
 });
 
 export const remove = asyncHandler(async (req: Request, res: Response) => {

@@ -39,7 +39,7 @@ createApiDoc({
   path: '/api/analytics/attendance-summary',
   tags: ['Analytics'],
   summary: 'Attendance summary report',
-  description: 'Attendance % per employee for a date range (from/to), or a month (year/month) when no range is given. Working days are Sunday–Friday minus public holidays; approved leave days are left out of working days; late uses the company work start + grace minutes. Rows below thresholdPct are flagged. Admins (who do not clock in) are excluded. Admins see everyone; leads see themselves and their direct reports.',
+  description: 'Attendance % per employee for a date range (from/to), or a month (year/month) when no range is given. Working days are every day except the weekly days off (Settings → Work Week, Saturday by default) minus public holidays; approved leave days are left out of working days; late uses the company work start + grace minutes. Rows below thresholdPct are flagged. Admins (who do not clock in) are excluded. Admins see everyone; leads see themselves and their direct reports.',
   query: attendanceSummaryQuerySchema,
   response: attendanceSummaryReportSchema,
   auth: true,

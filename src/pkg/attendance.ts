@@ -1,13 +1,25 @@
 // Attendance % for a date range. Rules (agreed for the Reports hub):
-//  - Working days are Sunday–Friday (Saturday is the weekly day off),
-//    minus public holidays.
+//  - Working days are every day except the company's weekly days off
+//    (Settings → Work Week, Saturday by default), minus public holidays.
 //  - An approved leave day is taken out of the working days, so leave never
 //    lowers someone's %. If they clocked in anyway, it counts as present.
 //  - Days before the employee's start date don't count.
 //  - Present = at least one clock-in that day; late = the day's first clock-in was late.
 // Dates are 'YYYY-MM-DD' strings throughout.
 
-export const SATURDAY = 6;
+/** JS day numbers (0 = Sunday … 6 = Saturday) that are off when nothing is configured. */
+export const DEFAULT_WEEKLY_OFF_DAYS: readonly number[] = [6];
+
+/**
+ * Stored "0,6" → [0, 6]; "" → [] (no weekly day off). Null/undefined → the default.
+ * Anything that isn't a day number 0–6 is ignored.
+ */
+export function parseWeeklyOffDays(value: string | null | undefined): number[] {
+  if (value === null || value === undefined) return [...DEFAULT_WEEKLY_OFF_DAYS];
+  return [...new Set(value.split(',').filter((part) => part.trim() !== '').map(Number))]
+    .filter((d) => Number.isInteger(d) && d >= 0 && d <= 6)
+    .sort((a, b) => a - b);
+}
 
 export interface AttendanceInput {
   from: string;
@@ -19,6 +31,8 @@ export interface AttendanceInput {
   /** Approved leave ranges overlapping the period. */
   leaves: Array<{ startDate: string; endDate: string }>;
   isLate: (clockIn: Date, clockDate: string) => boolean;
+  /** Weekly days off (0 = Sunday … 6 = Saturday). */
+  weeklyOffDays: ReadonlySet<number>;
 }
 
 export interface AttendanceResult {
@@ -43,18 +57,18 @@ export function eachDate(from: string, to: string): string[] {
   return out;
 }
 
-export function isWorkingDay(date: string, holidays: Set<string>): boolean {
-  return new Date(`${date}T00:00:00Z`).getUTCDay() !== SATURDAY && !holidays.has(date);
+export function isWorkingDay(date: string, holidays: Set<string>, weeklyOffDays: ReadonlySet<number>): boolean {
+  return !weeklyOffDays.has(new Date(`${date}T00:00:00Z`).getUTCDay()) && !holidays.has(date);
 }
 
 export function computeAttendance(input: AttendanceInput): AttendanceResult {
-  const { from, to, holidays, employee, clockIns, leaves, isLate } = input;
+  const { from, to, holidays, employee, clockIns, leaves, isLate, weeklyOffDays } = input;
   const start = employee.startDate && employee.startDate > from ? employee.startDate : from;
   const onLeave = (date: string) => leaves.some(l => l.startDate <= date && l.endDate >= date);
 
   let working = 0, present = 0, late = 0, leave = 0;
   for (const date of start <= to ? eachDate(start, to) : []) {
-    if (!isWorkingDay(date, holidays)) continue;
+    if (!isWorkingDay(date, holidays, weeklyOffDays)) continue;
     const clockIn = clockIns.get(date);
     if (clockIn) {
       working++;

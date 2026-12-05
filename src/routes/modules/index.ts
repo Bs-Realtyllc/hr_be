@@ -32,6 +32,8 @@ import notificationPreferenceRoutes from './notificationPreference.routes'
 import inboxRoutes from './inbox.routes'
 import offboardingRoutes from './offboarding.routes'
 import companySettingsRoutes from './companySettings.routes'
+import leavePolicyRoutes from './leavePolicy.routes';
+import workPolicyRoutes from './workPolicy.routes';
 import departmentRoutes from './department.routes'
 import designationRoutes from './designation.routes'
 import orgChartRoutes from './orgChart.routes'
@@ -78,6 +80,8 @@ const modules: Array<{ path: string; router: Router }> = [
   { path: '/inbox',         router: inboxRoutes },
   { path: '/offboarding',   router: offboardingRoutes },
   { path: '/company',      router: companySettingsRoutes },
+  { path: '/leave-policy', router: leavePolicyRoutes },
+  { path: '/work-policy',  router: workPolicyRoutes },
   { path: '/departments',  router: departmentRoutes },
   { path: '/designations', router: designationRoutes },
   { path: '/org-chart',    router: orgChartRoutes },

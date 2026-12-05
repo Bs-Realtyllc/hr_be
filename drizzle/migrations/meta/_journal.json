@@ -260,6 +260,20 @@
       "when": 1796402814748,
       "tag": "0036_reports_indexes",
       "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "5",
+      "when": 1796466635334,
+      "tag": "0037_leave_policies",
+      "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "5",
+      "when": 1796467011478,
+      "tag": "0038_work_policy",
+      "breakpoints": true
     }
   ]
 }

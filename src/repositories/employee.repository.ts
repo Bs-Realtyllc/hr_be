@@ -14,6 +14,7 @@ import type {
   EmployeeUpdateInput,
 } from "../dtos/employee.dto";
 import AppError from "../pkg/AppError";
+import * as leavePolicyRepo from "./leavePolicy.repository";
 
 type Db = typeof db;
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
@@ -402,19 +403,12 @@ export async function create(
   });
 }
 
-/** Days per leave type every employee gets each year. Balance rows are created lazily from this. */
-export const DEFAULT_LEAVE_ALLOTMENT = {
-  sick: 12,
-  bereavement: 3,
-  maternity: 60,
-  paternity: 30,
-} as const;
-
+/** Creates the year's balance rows from the admin-set leave policy (Settings → Leave Policy). */
 export async function seedLeaveBalances(
   employeeId: number | string,
   year: number,
 ) {
-  const a = DEFAULT_LEAVE_ALLOTMENT;
+  const a = await leavePolicyRepo.getAllotment();
   await db.execute(sql`
     INSERT IGNORE INTO leave_balances (employee_id, leave_type, total, taken, year) VALUES
      (${employeeId}, 'sick', ${a.sick}, 0, ${year}),

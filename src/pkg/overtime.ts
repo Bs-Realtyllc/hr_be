@@ -1,11 +1,10 @@
 // Pure helpers for the Overtime & Caps report.
 
 /**
- * Monthly overtime cap per employee. There is no company setting for it yet
- * (company_settings has no overtime_cap_hours column), so this is the
- * reference default; move it to company settings when the policy is configurable.
+ * Monthly overtime cap per employee when none is configured. The real value is
+ * company_settings.overtime_cap_hours, set in Settings → Work Week.
  */
-export const OVERTIME_CAP_HOURS_PER_MONTH = 40;
+export const DEFAULT_OVERTIME_CAP_HOURS = 40;
 
 type Decimal = string | number | null | undefined;
 

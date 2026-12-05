@@ -2,14 +2,35 @@ import '../openapi/zod-extend';
 import { z } from 'zod';
 import { bindAndValidate, optionalNullable } from '../pkg/validation';
 
+/** Longest range one request may add (a festival is at most a couple of weeks). */
+export const MAX_HOLIDAY_RANGE_DAYS = 31;
+
+const isoDate = (field: string) => z.string().regex(/^\d{4}-\d{2}-\d{2}$/, `${field} must be in YYYY-MM-DD format`);
+
 export const createBodySchema = z
   .object({
     name: z.string().trim().min(1, 'name is required'),
-    holiday_date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'holiday_date must be in YYYY-MM-DD format'),
-    year: optionalNullable(z.coerce.number().int()).openapi({ description: 'Defaults to the year of holiday_date if omitted.' }),
+    holiday_date: isoDate('holiday_date'),
+    end_date: optionalNullable(isoDate('end_date')).openapi({
+      description: `Optional last day, inclusive. Adds one holiday per day from holiday_date to end_date (at most ${MAX_HOLIDAY_RANGE_DAYS} days), each with the same name and message.`,
+      example: '2026-10-06',
+    }),
+    year: optionalNullable(z.coerce.number().int()).openapi({ description: 'Defaults to the year of holiday_date if omitted. Ignored for a range: each day uses its own year.' }),
     message: optionalNullable(z.string()),
   })
+  .refine((b) => !b.end_date || b.end_date >= b.holiday_date, {
+    message: 'End date cannot be before the start date',
+    path: ['end_date'],
+  })
+  .refine((b) => !b.end_date || daysInclusive(b.holiday_date, b.end_date) <= MAX_HOLIDAY_RANGE_DAYS, {
+    message: `A holiday range can be at most ${MAX_HOLIDAY_RANGE_DAYS} days`,
+    path: ['end_date'],
+  })
   .openapi('HolidayCreateRequest');
+
+function daysInclusive(from: string, to: string): number {
+  return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000) + 1;
+}
 
 export const holidayResponseSchema = z
   .object({
@@ -25,6 +46,8 @@ export const holidayResponseSchema = z
 export interface HolidayCreateInput {
   name: string;
   holiday_date: string;
+  /** Last day of a range, inclusive; null for a single day. */
+  end_date: string | null;
   year: number;
   message: string | null;
 }
@@ -47,6 +70,7 @@ export function toCreateInput(body: unknown): HolidayCreateInput {
   return {
     name: parsed.name,
     holiday_date: parsed.holiday_date,
+    end_date: parsed.end_date && parsed.end_date !== parsed.holiday_date ? parsed.end_date : null,
     year: parsed.year as number,
     message: parsed.message || null,
   };

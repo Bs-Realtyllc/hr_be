@@ -2,6 +2,8 @@ import * as analyticsRepo from '../repositories/analytics.repository';
 import * as employeeRepo from '../repositories/employee.repository';
 import * as leaveRepo from '../repositories/leave.repository';
 import * as companySettingsRepo from '../repositories/companySettings.repository';
+import * as leavePolicyRepo from '../repositories/leavePolicy.repository';
+import * as workPolicyRepo from '../repositories/workPolicy.repository';
 import { buildLateChecker } from './clock.service';
 import * as payrollService from './payroll.service';
 import * as departmentService from './department.service';
@@ -15,7 +17,7 @@ import { computeAttendance, eachDate, isWorkingDay } from '../pkg/attendance';
 import { buildHeadcountTrend, monthRange, monthlyMovement } from '../pkg/headcount';
 import { ETDS_DUE_DAY, adToBs, etdsDueDate } from '../pkg/nepaliCalendar';
 import { leaveTypeApplies } from '../pkg/leaveTypes';
-import { OVERTIME_CAP_HOURS_PER_MONTH, overCap, sumOvertime } from '../pkg/overtime';
+import { overCap, sumOvertime } from '../pkg/overtime';
 import { TENURE_BANDS, median, salaryHistogram, tenureBand, yearsBetween } from '../pkg/people';
 import { daysBetween, monthBounds, resolveDateRange } from '../pkg/dateRange';
 import { nepalDateString } from '../pkg/timezone';
@@ -89,11 +91,12 @@ export async function leaveBalance(user: AuthUser, query: LeaveBalanceQuery) {
   }
 
   // Balance rows are created lazily (on first view or first approved leave),
-  // so a missing row means the default allotment with nothing taken yet.
+  // so a missing row means the policy's allotment with nothing taken yet.
+  const allotment = await leavePolicyRepo.getAllotment();
   for (const row of byEmployee.values()) {
     for (const type of BALANCE_LEAVE_TYPES) {
       if (!row.balances[type]) {
-        const total = employeeRepo.DEFAULT_LEAVE_ALLOTMENT[type];
+        const total = allotment[type];
         row.balances[type] = { total, taken: 0, remaining: total };
       }
       // A type that doesn't apply (maternity for men, paternity for women) is left
@@ -167,15 +170,17 @@ export async function attendanceSummary(user: AuthUser, query: AttendanceSummary
   const ids = roster.map(r => r.employeeId);
   const hasPeriod = from <= to;
 
-  const [holidayDates, clockRows, leaveRows, isLate, settings] = await Promise.all([
+  const [holidayDates, clockRows, leaveRows, isLate, settings, workPolicy] = await Promise.all([
     hasPeriod ? analyticsRepo.findHolidayDates(from, to) : Promise.resolve([]),
     hasPeriod ? analyticsRepo.findFirstClockIns(from, to, ids) : Promise.resolve([]),
     hasPeriod ? leaveRepo.findApprovedRangesForAllInRange(from, to) : Promise.resolve([]),
     buildLateChecker(),
     companySettingsRepo.find(),
+    workPolicyRepo.find(),
   ]);
 
   const holidays = new Set(holidayDates);
+  const weeklyOffDays = new Set(workPolicy.weeklyOffDays);
   const clocksByEmployee = new Map<number, Map<string, Date>>();
   for (const c of clockRows) {
     if (!c.clockDate) continue;
@@ -197,6 +202,7 @@ export async function attendanceSummary(user: AuthUser, query: AttendanceSummary
           clockIns: clocksByEmployee.get(e.employeeId) ?? new Map(),
           leaves: leavesByEmployee.get(e.employeeId) ?? [],
           isLate,
+          weeklyOffDays,
         })
       : { workingDays: 0, present: 0, late: 0, leave: 0, absent: 0, attendancePct: null };
     return {
@@ -215,7 +221,8 @@ export async function attendanceSummary(user: AuthUser, query: AttendanceSummary
     requestedTo,
     thresholdPct: ATTENDANCE_THRESHOLD_PCT,
     lateTracking: !!settings?.work_start,
-    holidays: hasPeriod ? holidayDates.filter(d => isWorkingDay(d, new Set())).length : 0,
+    holidays: hasPeriod ? holidayDates.filter(d => isWorkingDay(d, new Set(), weeklyOffDays)).length : 0,
+    weeklyOffDays: workPolicy.weeklyOffDays,
     rows,
   };
 }
@@ -227,7 +234,7 @@ export async function overtime(user: AuthUser, query: OvertimeQuery) {
   const month = query.month ?? Number(today.slice(5, 7));
   const from = `${year}-${String(month).padStart(2, '0')}-01`;
   const to = new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10);
-  const capHours = OVERTIME_CAP_HOURS_PER_MONTH;
+  const { overtimeCapHours: capHours } = await workPolicyRepo.find();
 
   const roster = await analyticsRepo.findAttendanceRoster({
     employeeIds: await scopeFor(user),

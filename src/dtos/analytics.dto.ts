@@ -2,8 +2,10 @@ import '../openapi/zod-extend';
 import { z } from 'zod';
 import { isIsoDate } from '../pkg/dateRange';
 
-// Leave types that have a yearly balance (keys of employeeRepo.DEFAULT_LEAVE_ALLOTMENT).
-export const BALANCE_LEAVE_TYPES = ['sick', 'bereavement', 'maternity', 'paternity'] as const;
+import { BALANCE_LEAVE_TYPES } from '../pkg/leaveTypes';
+
+// Leave types that have a yearly balance — re-exported for existing imports.
+export { BALANCE_LEAVE_TYPES };
 
 export const leaveBalanceQuerySchema = z.object({
   year: z.coerce.number().int().min(2000).max(2100).optional()
@@ -90,7 +92,8 @@ export const attendanceSummaryReportSchema = z.object({
   requestedTo: z.string().openapi({ description: 'End of the range asked for, YYYY-MM-DD.' }),
   thresholdPct: z.number(),
   lateTracking: z.boolean().openapi({ description: 'False until company work hours are set; nobody is marked late then.' }),
-  holidays: z.number().int().openapi({ description: 'Public holidays (Sun–Fri) inside the period.' }),
+  holidays: z.number().int().openapi({ description: 'Public holidays on working days (not weekly days off) inside the period.' }),
+  weeklyOffDays: z.array(z.number().int()).openapi({ description: 'Weekly days off from Settings → Work Week: 0 = Sunday … 6 = Saturday.', example: [6] }),
   rows: z.array(z.object({
     employeeId: z.number().int(),
     employeeName: z.string(),
@@ -318,7 +321,7 @@ export type OvertimeQuery = z.infer<typeof overtimeQuerySchema>;
 export const overtimeReportSchema = z.object({
   from: z.string().openapi({ description: 'First day of the month, YYYY-MM-DD.' }),
   to: z.string().openapi({ description: 'Last day of the month, YYYY-MM-DD.' }),
-  capHours: z.number().openapi({ description: 'Monthly overtime cap per employee (fixed at 40 until it is a company setting).' }),
+  capHours: z.number().openapi({ description: 'Monthly overtime cap per employee, from Settings → Work Week (40 by default).' }),
   rows: z.array(z.object({
     employeeId: z.number().int(),
     employeeName: z.string(),

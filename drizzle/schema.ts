@@ -70,6 +70,11 @@ export const companySettings = mysqlTable("company_settings", {
 	workStart: time("work_start"),
 	workEnd: time("work_end"),
 	lateGraceMinutes: int("late_grace_minutes").default(15),
+	// Work policy (Settings → Work Week; written only by /work-policy, not /company).
+	// Comma-separated JS day numbers that are the weekly day off: 0 = Sunday … 6 = Saturday.
+	weeklyOffDays: varchar("weekly_off_days", { length: 20 }).default('6').notNull(),
+	// Approved overtime hours per employee per month before the overtime report flags them.
+	overtimeCapHours: int("overtime_cap_hours").default(40).notNull(),
 	updatedAt: timestamp("updated_at", { mode: 'date' }).defaultNow().onUpdateNow(),
 	updatedBy: int("updated_by"),
 },
@@ -686,6 +691,20 @@ export const leaveBalances = mysqlTable("leave_balances", {
 ]);
 export type LeaveBalance = typeof leaveBalances.$inferSelect;
 export type NewLeaveBalance = typeof leaveBalances.$inferInsert;
+
+// Days per leave type every employee gets each year, set by an admin in Settings.
+// leave_balances.total is copied from here when a year's balance row is created;
+// saving a new value also updates the current year's rows (see leavePolicy.repository).
+export const leavePolicies = mysqlTable("leave_policies", {
+	leaveType: mysqlEnum("leave_type", ['sick','bereavement','maternity','paternity']).notNull(),
+	daysPerYear: int("days_per_year").notNull(),
+	updatedAt: timestamp("updated_at", { mode: 'date' }).defaultNow().onUpdateNow(),
+	updatedBy: int("updated_by"),
+},
+(table) => [
+	primaryKey({ columns: [table.leaveType], name: "leave_policies_leave_type"}),
+]);
+export type LeavePolicy = typeof leavePolicies.$inferSelect;
 
 export const leaveRequests = mysqlTable("leave_requests", {
 	id: int().autoincrement().notNull(),

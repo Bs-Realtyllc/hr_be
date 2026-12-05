@@ -1,4 +1,4 @@
-import { eq, asc } from 'drizzle-orm';
+import { eq, asc, inArray } from 'drizzle-orm';
 import { db } from '../config/database';
 import { holidays } from '../../drizzle/schema';
 
@@ -40,6 +40,39 @@ export async function create(
     createdAt: new Date(),
   } as any);
   return insertedId(result);
+}
+
+/** Holidays already on any of `dates` (YYYY-MM-DD). */
+export async function findByDates(dates: string[]) {
+  if (!dates.length) return [];
+  return db
+    .select({ name: holidays.name, holiday_date: holidays.holidayDate })
+    .from(holidays)
+    .where(inArray(holidays.holidayDate, dates))
+    .orderBy(asc(holidays.holidayDate));
+}
+
+/** Inserts every row or none (holiday_date is unique, so a clash rolls the whole batch back). */
+export async function createMany(
+  rows: { name: string; holiday_date: string; year: number; message: string | null }[],
+  actorId: number | null = null,
+) {
+  return db.transaction(async (tx) => {
+    const ids: number[] = [];
+    for (const r of rows) {
+      const result = await tx.insert(holidays).values({
+        name: r.name,
+        holidayDate: r.holiday_date,
+        year: r.year,
+        message: r.message,
+        createdBy: actorId,
+        updatedBy: actorId,
+        createdAt: new Date(),
+      } as any);
+      ids.push(insertedId(result));
+    }
+    return ids;
+  });
 }
 
 export async function remove(id: number | string) {
