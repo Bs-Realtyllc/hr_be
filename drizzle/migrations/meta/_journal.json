@@ -253,6 +253,13 @@
       "when": 1796277593986,
       "tag": "0035_reports_hub_prefs_and_requests",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "5",
+      "when": 1796402814748,
+      "tag": "0036_reports_indexes",
+      "breakpoints": true
     }
   ]
 }

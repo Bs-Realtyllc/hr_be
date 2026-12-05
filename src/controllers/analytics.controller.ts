@@ -1,7 +1,7 @@
 import { Response } from 'express';
 import * as analyticsService from '../services/analytics.service';
 import {
-  attendanceSummaryQuerySchema, headcountQuerySchema, leaveBalanceQuerySchema, salarySheetQuerySchema,
+  attendanceSummaryQuerySchema, dailyPunchesQuerySchema, headcountQuerySchema, leaveBalanceQuerySchema, salarySheetQuerySchema,
   departmentBreakdownQuerySchema, hiresExitsQuerySchema, salaryDistributionQuerySchema, tenureQuerySchema,
   appraisalResultsQuerySchema, goalStatusQuerySchema, overtimeQuerySchema, taxSummaryQuerySchema,
 } from '../dtos/analytics.dto';
@@ -24,6 +24,12 @@ export const headcount = asyncHandler(async (req: any, res: Response) => {
 export const attendanceSummary = asyncHandler(async (req: any, res: Response) => {
   const query = bindAndValidate(attendanceSummaryQuerySchema, req.query);
   res.json(await analyticsService.attendanceSummary(req.user, query));
+});
+
+// GET /api/analytics/daily-punches?from=&to=&departmentId=&employeeId=
+export const dailyPunches = asyncHandler(async (req: any, res: Response) => {
+  const query = bindAndValidate(dailyPunchesQuerySchema, req.query);
+  res.json(await analyticsService.dailyPunches(req.user, query));
 });
 
 // GET /api/analytics/salary-sheet?year=&month=&departmentId=&employmentType=

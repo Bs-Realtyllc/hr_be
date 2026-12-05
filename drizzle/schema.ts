@@ -231,6 +231,8 @@ export const employeeDailyClock = mysqlTable("employee_daily_clock", {
 	// Split shifts are allowed (multiple closed shifts per employee per day);
 	// kept as a plain index (not unique) since employee_id is still an FK column.
 	index("employee_daily_clock_employee_id_idx").on(table.employeeId),
+	// Attendance reports read a date range for a set of employees.
+	index("idx_employee_daily_clock_employee_date").on(table.employeeId, table.clockDate),
 	unique("one_open_shift_per_employee").on(table.employeeId, table.openFlag),
 ]);
 
@@ -1007,6 +1009,8 @@ export const payrollAdjustments = mysqlTable("payroll_adjustments", {
 },
 (table) => [
 	index("employee_id").on(table.employeeId),
+	// Payroll totals for a period (financial report, Reports salary sheet) filter by year/month.
+	index("idx_payroll_adjustments_period").on(table.year, table.month),
 	primaryKey({ columns: [table.id], name: "payroll_adjustments_id"}),
 ]);
 export type PayrollAdjustment = typeof payrollAdjustments.$inferSelect;

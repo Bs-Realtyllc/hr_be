@@ -1,6 +1,6 @@
 import { createApiDoc } from '../openapi/create-api-doc';
 import {
-  attendanceSummaryQuerySchema, attendanceSummaryReportSchema,
+  attendanceSummaryQuerySchema, attendanceSummaryReportSchema, dailyPunchesQuerySchema, dailyPunchesReportSchema,
   headcountQuerySchema, headcountReportSchema,
   leaveBalanceQuerySchema, leaveBalanceReportSchema,
   salarySheetQuerySchema, salarySheetReportSchema,
@@ -42,6 +42,18 @@ createApiDoc({
   description: 'Attendance % per employee for a date range (from/to), or a month (year/month) when no range is given. Working days are Sunday–Friday minus public holidays; approved leave days are left out of working days; late uses the company work start + grace minutes. Rows below thresholdPct are flagged. Admins (who do not clock in) are excluded. Admins see everyone; leads see themselves and their direct reports.',
   query: attendanceSummaryQuerySchema,
   response: attendanceSummaryReportSchema,
+  auth: true,
+  roles: ['admin', 'lead'],
+});
+
+createApiDoc({
+  method: 'get',
+  path: '/api/analytics/daily-punches',
+  tags: ['Analytics'],
+  summary: 'Daily punches report',
+  description: 'One row per employee per day they clocked in: first clock-in, last clock-out, shift count, break and worked minutes, late flag, and whether a clock-out was auto-filled. Range defaults to the current month so far; at most 62 days. Days with no punch are not listed. Admins (who do not clock in) are excluded. Admins see everyone; leads see themselves and their direct reports.',
+  query: dailyPunchesQuerySchema,
+  response: dailyPunchesReportSchema,
   auth: true,
   roles: ['admin', 'lead'],
 });

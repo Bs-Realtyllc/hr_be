@@ -25,7 +25,8 @@ export const leaveBalanceRowSchema = z.object({
   department: z.string().nullable(),
   designation: z.string().nullable(),
   balances: z.record(z.string(), balanceSchema)
-    .openapi({ description: 'Keyed by leave type. Types with no stored row yet show the default allotment with nothing taken.' }),
+    .openapi({ description: "Keyed by leave type. Types with no stored row yet show the default allotment with nothing taken. Maternity is omitted for men and paternity for women (unless days were taken); no recorded gender keeps both." }),
+  totalTaken: z.number().int().openapi({ description: 'Days taken this year across the balance types shown.' }),
 }).openapi('LeaveBalanceReportRow');
 
 export const leaveBalanceReportSchema = z.object({
@@ -105,6 +106,43 @@ export const attendanceSummaryReportSchema = z.object({
   }).openapi('AttendanceSummaryRow')),
 }).openapi('AttendanceSummaryReport');
 
+// ── Daily Punches ──
+export const DAILY_PUNCHES_MAX_DAYS = 62;
+
+export const dailyPunchesQuerySchema = z.object({
+  from: isoDateParam.optional()
+    .openapi({ description: `First day, YYYY-MM-DD. Give with "to". At most ${DAILY_PUNCHES_MAX_DAYS} days. Defaults to the current month so far.` }),
+  to: isoDateParam.optional()
+    .openapi({ description: 'Last day, YYYY-MM-DD.' }),
+  departmentId: z.coerce.number().int().positive().optional()
+    .openapi({ description: 'Only employees in this department.' }),
+  employeeId: z.coerce.number().int().positive().optional()
+    .openapi({ description: 'Only this employee (must be in your scope).' }),
+});
+export type DailyPunchesQuery = z.infer<typeof dailyPunchesQuerySchema>;
+
+export const dailyPunchesReportSchema = z.object({
+  from: z.string(),
+  to: z.string(),
+  lateTracking: z.boolean().openapi({ description: 'False until company work hours are set; nobody is marked late then.' }),
+  rows: z.array(z.object({
+    employeeId: z.number().int(),
+    employeeName: z.string(),
+    department: z.string().nullable(),
+    designation: z.string().nullable(),
+    date: z.string().openapi({ description: 'Clock date, YYYY-MM-DD.' }),
+    firstIn: z.string().openapi({ description: 'Earliest clock-in that day, ISO timestamp.' }),
+    lastOut: z.string().nullable().openapi({ description: 'Latest clock-out, ISO timestamp; null while a shift is still open.' }),
+    shifts: z.number().int(),
+    breakMinutes: z.number().int().openapi({ description: 'Total paused time.' }),
+    workedMinutes: z.number().int().openapi({ description: 'Clocked time minus pauses; closed desktop shifts count verified (screenshot-backed) time only, as in the Attendance tab.' }),
+    late: z.boolean().openapi({ description: 'First clock-in after company work start + grace minutes.' }),
+    stillClockedIn: z.boolean(),
+    clockOutEstimated: z.boolean().openapi({ description: 'A clock-out that day was filled in by the auto-close job, not reported.' }),
+    sources: z.array(z.enum(['web', 'desktop'])),
+  }).openapi('DailyPunchesRow')),
+}).openapi('DailyPunchesReport');
+
 // ── Salary Sheet ──
 export const EMPLOYMENT_TYPES = ['staff', 'intern'] as const;
 
@@ -129,7 +167,8 @@ export const salarySheetReportSchema = z.object({
     designation: z.string().nullable(),
     department: z.string().nullable(),
     role: z.string(),
-    baseSalary: z.number().openapi({ description: 'Monthly equivalent of the current salary.' }),
+    salarySet: z.boolean().openapi({ description: 'False when no salary was in effect that month (never entered, or cleared); baseSalary is then 0.' }),
+    baseSalary: z.number().openapi({ description: 'Monthly equivalent of the salary in effect at the end of the month. Months before the first recorded salary use that first salary.' }),
     overtimePay: z.number(),
     grossPay: z.number().openapi({ description: 'baseSalary + overtimePay' }),
     leaveDeduction: z.number(),

@@ -7,17 +7,24 @@ import * as payrollService from './payroll.service';
 import * as departmentService from './department.service';
 import {
   ATTENDANCE_THRESHOLD_PCT, BALANCE_LEAVE_TYPES,
-  type AttendanceSummaryQuery, type HeadcountQuery, type LeaveBalanceQuery, type SalarySheetQuery,
+  type AttendanceSummaryQuery, type DailyPunchesQuery, DAILY_PUNCHES_MAX_DAYS, type HeadcountQuery, type LeaveBalanceQuery, type SalarySheetQuery,
   type DepartmentBreakdownQuery, type HiresExitsQuery, type SalaryDistributionQuery, type TenureQuery,
   type AppraisalResultsQuery, type GoalStatusQuery, type OvertimeQuery, type TaxSummaryQuery,
 } from '../dtos/analytics.dto';
 import { computeAttendance, eachDate, isWorkingDay } from '../pkg/attendance';
 import { buildHeadcountTrend, monthRange, monthlyMovement } from '../pkg/headcount';
 import { ETDS_DUE_DAY, adToBs, etdsDueDate } from '../pkg/nepaliCalendar';
+import { leaveTypeApplies } from '../pkg/leaveTypes';
 import { OVERTIME_CAP_HOURS_PER_MONTH, overCap, sumOvertime } from '../pkg/overtime';
 import { TENURE_BANDS, median, salaryHistogram, tenureBand, yearsBetween } from '../pkg/people';
-import { monthBounds, resolveDateRange } from '../pkg/dateRange';
+import { daysBetween, monthBounds, resolveDateRange } from '../pkg/dateRange';
 import { nepalDateString } from '../pkg/timezone';
+import { salariesInEffect } from '../pkg/compensation';
+import { toMonthlySalary } from '../pkg/payrollCalculator';
+import { estimateAnnualTax, toAnnualSalary } from '../pkg/taxCalculator';
+import { buildPunchDays } from '../pkg/punches';
+import * as trackerService from './tracker.service';
+import AppError from '../pkg/AppError';
 
 interface AuthUser {
   id: number;
@@ -51,7 +58,9 @@ export async function leaveBalance(user: AuthUser, query: LeaveBalanceQuery) {
     employeeName: string;
     department: string | null;
     designation: string | null;
+    gender: typeof rawRows[number]['gender'];
     balances: Record<string, Balance>;
+    totalTaken: number;
   }>();
 
   for (const r of rawRows) {
@@ -66,7 +75,9 @@ export async function leaveBalance(user: AuthUser, query: LeaveBalanceQuery) {
         // Prefer the linked department/designation; fall back to the legacy text column.
         department: r.department ?? r.departmentText ?? null,
         designation: r.designation ?? r.designationText ?? null,
+        gender: r.gender,
         balances: {},
+        totalTaken: 0,
       };
       byEmployee.set(r.employeeId, row);
     }
@@ -85,13 +96,17 @@ export async function leaveBalance(user: AuthUser, query: LeaveBalanceQuery) {
         const total = employeeRepo.DEFAULT_LEAVE_ALLOTMENT[type];
         row.balances[type] = { total, taken: 0, remaining: total };
       }
+      // A type that doesn't apply (maternity for men, paternity for women) is left
+      // out — unless days were actually taken, which is real data to keep showing.
+      if (!leaveTypeApplies(type, row.gender) && row.balances[type]!.taken === 0) delete row.balances[type];
     }
+    row.totalTaken = Object.values(row.balances).reduce((s, b) => s + b.taken, 0);
   }
 
   return {
     year,
     leaveTypes: [...BALANCE_LEAVE_TYPES],
-    rows: [...byEmployee.values()],
+    rows: [...byEmployee.values()].map(({ gender: _gender, ...row }) => row),
   };
 }
 
@@ -240,29 +255,129 @@ export async function overtime(user: AuthUser, query: OvertimeQuery) {
 }
 
 /**
+ * Daily Punches: one row per employee per day they clocked in — first in, last
+ * out, shifts, breaks and worked time. Days with no punch are not listed (the
+ * Attendance Summary covers absences). Admins see everyone; leads see
+ * themselves and their direct reports.
+ */
+export async function dailyPunches(user: AuthUser, query: DailyPunchesQuery) {
+  const today = nepalDateString();
+  const { from, to } = resolveDateRange(query, () => ({ from: `${today.slice(0, 7)}-01`, to: today }));
+  if (daysBetween(from, to) + 1 > DAILY_PUNCHES_MAX_DAYS) {
+    throw new AppError(`The date range can be at most ${DAILY_PUNCHES_MAX_DAYS} days.`, 400);
+  }
+
+  const scope = await scopeFor(user);
+  if (query.employeeId && scope && !scope.includes(query.employeeId)) {
+    throw new AppError('You can only view your own team.', 403);
+  }
+  const roster = await analyticsRepo.findAttendanceRoster({
+    employeeIds: query.employeeId ? [query.employeeId] : scope,
+    departmentId: query.departmentId,
+  });
+  const byId = new Map(roster.map(r => [r.employeeId, r]));
+
+  const shifts = (await analyticsRepo.findShifts(from, to, [...byId.keys()]))
+    .filter(s => s.clockIn && s.clockDate)
+    .map(s => ({
+      clockId: s.clockId,
+      employeeId: s.employeeId,
+      clockDate: s.clockDate as string,
+      clockIn: s.clockIn as Date,
+      clockOut: s.clockOut,
+      clockOutEstimated: Boolean(s.clockOutEstimated),
+      source: s.source,
+    }));
+  const closedDesktop = shifts.filter(s => s.source === 'desktop' && s.clockOut).map(s => s.clockId);
+  const [pauses, verified, isLate, settings] = await Promise.all([
+    analyticsRepo.findPauses(shifts.map(s => s.clockId)),
+    trackerService.getVerifiedSecondsByClockIds(closedDesktop),
+    buildLateChecker(),
+    companySettingsRepo.find(),
+  ]);
+
+  const days = buildPunchDays(
+    shifts,
+    pauses.filter(p => p.pause).map(p => ({ clockId: p.clockId, pause: p.pause as Date, resume: p.resume })),
+    verified,
+    new Date(),
+  );
+
+  const rows = days
+    .map(d => {
+      const e = byId.get(d.employeeId)!;
+      return {
+        employeeId: d.employeeId,
+        employeeName: e.employeeName,
+        department: e.department ?? e.departmentText ?? null,
+        designation: e.designation ?? e.designationText ?? null,
+        date: d.date,
+        firstIn: d.firstIn,
+        lastOut: d.lastOut,
+        shifts: d.shifts,
+        breakMinutes: d.breakMinutes,
+        workedMinutes: d.workedMinutes,
+        late: isLate(d.firstIn, d.date),
+        stillClockedIn: d.stillClockedIn,
+        clockOutEstimated: d.clockOutEstimated,
+        sources: d.sources,
+      };
+    })
+    .sort((a, b) => (a.date === b.date ? a.employeeName.localeCompare(b.employeeName) : b.date.localeCompare(a.date)));
+
+  return { from, to, lateTracking: !!settings?.work_start, rows };
+}
+
+/**
  * Payroll figures for one month, for every rostered employee.
  *
- * The single place the Reports hub reads payroll numbers from. Today it reuses
- * the live calculation behind /payroll/financial-report (current salary +
- * that month's overtime/leave adjustments − tax). When the pay-run module
- * lands, this should return a locked run's stored figures when one exists.
+ * The single place the Reports hub reads payroll numbers from. It reuses the
+ * live calculation behind /payroll/financial-report (that month's overtime and
+ * leave adjustments, stored tax), but swaps in the salary that was in effect
+ * at the end of that month: payroll's query always uses today's salary, so a
+ * raise would otherwise rewrite every past month. When no tax was stored for
+ * the month, the tax estimate is redone from that salary too.
+ * When the pay-run module lands, this should return a locked run's stored
+ * figures when one exists.
  */
 export async function getPayrollForMonth(year: number, month: number) {
-  const rows = await payrollService.buildFinancialReport(null, year, month);
+  const monthEnd = new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10);
+  const [rows, history, identities] = await Promise.all([
+    payrollService.buildFinancialReport(null, year, month),
+    analyticsRepo.findCompensationHistory(),
+    analyticsRepo.findTaxIdentities(year, month),
+  ]);
+  const salaryAt = salariesInEffect(history, monthEnd);
+  const storedTax = new Map(identities.map(i => [i.employeeId, i.profileTaxAmount]));
+
   return rows.map(r => {
-    const grossPay = r.base_salary + r.overtime_pay;
-    const totalDeductions = r.deducted_amount + r.tax_amount;
+    const id = r.id as number;
+    let baseSalary = r.base_salary;
+    let tax = r.tax_amount;
+    if (salaryAt.has(id)) {
+      const comp = salaryAt.get(id);
+      const salary = Number(comp?.salary ?? 0);
+      const frequency = comp?.payFrequency ?? 'monthly';
+      baseSalary = Math.round(toMonthlySalary(salary, frequency));
+      if (storedTax.get(id) == null) {
+        tax = Math.round(estimateAnnualTax(toAnnualSalary(salary, frequency)) / 12);
+      }
+    }
+    const grossPay = baseSalary + r.overtime_pay;
+    const totalDeductions = r.deducted_amount + tax;
     return {
-      employeeId: r.id as number,
+      employeeId: id,
       employeeName: r.name as string,
       designation: (r.designation ?? null) as string | null,
       department: (r.department ?? null) as string | null,
       role: r.role as string,
-      baseSalary: r.base_salary,
+      /** False when no salary was in effect that month (never entered, or cleared). */
+      salarySet: !!salaryAt.get(id),
+      baseSalary,
       overtimePay: r.overtime_pay,
       grossPay,
       leaveDeduction: r.deducted_amount,
-      tax: r.tax_amount,
+      tax,
       totalDeductions,
       netPay: grossPay - totalDeductions,
     };

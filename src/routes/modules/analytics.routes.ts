@@ -10,6 +10,7 @@ const router = express.Router();
 router.get('/leave-balance', authenticate, requireRole('admin', 'lead', 'employee', 'intern'), ctrl.leaveBalance);
 router.get('/headcount', authenticate, requireRole('admin', 'lead'), ctrl.headcount);
 router.get('/attendance-summary', authenticate, requireRole('admin', 'lead'), ctrl.attendanceSummary);
+router.get('/daily-punches', authenticate, requireRole('admin', 'lead'), ctrl.dailyPunches);
 router.get('/department-breakdown', authenticate, requireRole('admin', 'lead'), ctrl.departmentBreakdown);
 router.get('/tenure', authenticate, requireRole('admin', 'lead'), ctrl.tenure);
 router.get('/hires-exits', authenticate, requireRole('admin', 'lead'), ctrl.hiresExits);

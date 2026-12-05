@@ -1,0 +1,2 @@
+CREATE INDEX `idx_employee_daily_clock_employee_date` ON `employee_daily_clock` (`employee_id`,`clock_date`);--> statement-breakpoint
+CREATE INDEX `idx_payroll_adjustments_period` ON `payroll_adjustments` (`year`,`month`);

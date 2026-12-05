@@ -3,7 +3,7 @@ import { and, asc, between, eq, inArray, ne, notInArray, sql } from 'drizzle-orm
 import { db } from '../config/database';
 import { alias } from 'drizzle-orm/mysql-core';
 import {
-  departments, designations, employeeDailyClock, employeeOffboarding, employees, goals, holidays, leaveBalances,
+  departments, designations, employeeClockPauses, employeeCompensationHistory, employeeDailyClock, employeeOffboarding, employees, goals, holidays, leaveBalances,
   employeeTaxProfiles, overtimeRequests, performanceReviews,
 } from '../../drizzle/schema';
 
@@ -28,6 +28,7 @@ export async function findLeaveBalances({ year, employeeIds, departmentId }: Lea
       designation: designations.title,
       designationText: employees.designation,
       startDate: employees.startDate,
+      gender: employees.gender,
       leaveType: leaveBalances.leaveType,
       total: leaveBalances.total,
       taken: leaveBalances.taken,
@@ -135,6 +136,36 @@ export async function findFirstClockIns(from: string, to: string, employeeIds: n
     .groupBy(employeeDailyClock.employeeId, employeeDailyClock.clockDate);
 }
 
+/** Every clock shift on [from, to] for these employees, oldest first (Daily Punches). */
+export async function findShifts(from: string, to: string, employeeIds: number[]) {
+  if (!employeeIds.length) return [];
+  return db
+    .select({
+      clockId: employeeDailyClock.id,
+      employeeId: employeeDailyClock.employeeId,
+      clockDate: employeeDailyClock.clockDate,
+      clockIn: employeeDailyClock.clockIn,
+      clockOut: employeeDailyClock.clockOut,
+      clockOutEstimated: employeeDailyClock.clockOutEstimated,
+      source: employeeDailyClock.source,
+    })
+    .from(employeeDailyClock)
+    .where(and(
+      between(employeeDailyClock.clockDate, from, to),
+      inArray(employeeDailyClock.employeeId, employeeIds),
+    ))
+    .orderBy(asc(employeeDailyClock.clockIn));
+}
+
+/** Pauses inside these shifts. */
+export async function findPauses(clockIds: number[]) {
+  if (!clockIds.length) return [];
+  return db
+    .select({ clockId: employeeClockPauses.clockId, pause: employeeClockPauses.pause, resume: employeeClockPauses.resume })
+    .from(employeeClockPauses)
+    .where(inArray(employeeClockPauses.clockId, clockIds));
+}
+
 const reviewer = alias(employees, 'reviewer');
 
 /** Performance reviews with the employee's department/designation and the reviewer's name. */
@@ -207,6 +238,20 @@ export async function findOvertimeRequests(from: string, to: string, employeeIds
  * on their tax profile (the same lookup payroll uses; without one, payroll
  * falls back to the bracket estimate).
  */
+/** Every salary row ever recorded, oldest first; the service picks the one in effect. */
+export async function findCompensationHistory() {
+  return db
+    .select({
+      employeeId: employeeCompensationHistory.employeeId,
+      salary: employeeCompensationHistory.salary,
+      payFrequency: employeeCompensationHistory.payFrequency,
+      effectiveFrom: employeeCompensationHistory.effectiveFrom,
+      effectiveTo: employeeCompensationHistory.effectiveTo,
+    })
+    .from(employeeCompensationHistory)
+    .orderBy(asc(employeeCompensationHistory.employeeId), asc(employeeCompensationHistory.effectiveFrom));
+}
+
 export async function findTaxIdentities(year: number, month: number) {
   return db
     .select({
