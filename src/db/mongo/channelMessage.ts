@@ -5,6 +5,16 @@ interface IReaction {
   employeeIds: number[];
 }
 
+/** One uploaded file on a message. objectKey is the MinIO key (inbox-attachments
+ *  bucket) — never served directly, only via the signed proxy URL hydrated at
+ *  read time, same convention as the `__audio__:` content sentinel. */
+interface IAttachment {
+  objectKey: string;
+  fileName:  string;
+  mimeType:  string;
+  fileSize:  number;
+}
+
 export interface IChannelMessage extends Document {
   channelId:         number;
   employeeId:        number;
@@ -15,6 +25,7 @@ export interface IChannelMessage extends Document {
   replyToContent:    string | null;
   replyToAuthor:     string | null;
   reactions:         IReaction[];
+  attachments:       IAttachment[];
   isPinned:          boolean;
   isEdited:          boolean;
   isDeleted:         boolean;
@@ -29,6 +40,16 @@ const reactionSchema = new Schema<IReaction>(
   { _id: false },
 );
 
+const attachmentSchema = new Schema<IAttachment>(
+  {
+    objectKey: { type: String, required: true },
+    fileName:  { type: String, required: true },
+    mimeType:  { type: String, required: true },
+    fileSize:  { type: Number, required: true },
+  },
+  { _id: false },
+);
+
 const channelMessageSchema = new Schema<IChannelMessage>(
   {
     channelId:         { type: Number,  required: true, index: true },
@@ -40,6 +61,7 @@ const channelMessageSchema = new Schema<IChannelMessage>(
     replyToContent:    { type: String,  default: null },
     replyToAuthor:     { type: String,  default: null },
     reactions:         { type: [reactionSchema], default: [] },
+    attachments:       { type: [attachmentSchema], default: [] },
     isPinned:          { type: Boolean, default: false },
     isEdited:          { type: Boolean, default: false },
     isDeleted:         { type: Boolean, default: false },

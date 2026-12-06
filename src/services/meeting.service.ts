@@ -248,6 +248,7 @@ export async function getJoinToken(meetingId: string, user: AuthUser) {
     userId:      user.id,
     userName:    user.name,
     endDatetime: meeting.end_datetime,
+    role:        user.role,
   });
 
   return {

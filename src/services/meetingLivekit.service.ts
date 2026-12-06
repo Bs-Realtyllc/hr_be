@@ -50,6 +50,9 @@ export async function generateJoinToken(params: {
   userId: number;
   userName: string;
   endDatetime: string;
+  /** HR-wide role (admin/lead/employee) — carried in the token so every
+   *  client can see who's a moderator (VoiceRoom.tsx's MODERATOR_ROLES). */
+  role: string;
 }): Promise<string> {
   const { apiKey, apiSecret } = getLivekitConfig();
 
@@ -59,6 +62,7 @@ export async function generateJoinToken(params: {
     identity: String(params.userId),
     name:     params.userName,
     ttl:      `${ttlSeconds}s`,
+    metadata: JSON.stringify({ role: params.role }),
   });
 
   at.addGrant({

@@ -28,3 +28,10 @@ export async function ensureIssueAttachmentsBucket() {
   const exists = await minioClient.bucketExists(ISSUE_ATTACHMENTS_BUCKET);
   if (!exists) await minioClient.makeBucket(ISSUE_ATTACHMENTS_BUCKET, 'us-east-1');
 }
+
+export const INBOX_ATTACHMENTS_BUCKET = process.env.MINIO_INBOX_ATTACHMENTS_BUCKET || 'inbox-attachments';
+
+export async function ensureInboxAttachmentsBucket() {
+  const exists = await minioClient.bucketExists(INBOX_ATTACHMENTS_BUCKET);
+  if (!exists) await minioClient.makeBucket(INBOX_ATTACHMENTS_BUCKET, 'us-east-1');
+}
