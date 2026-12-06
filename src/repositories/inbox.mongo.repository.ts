@@ -19,10 +19,28 @@ export async function hydrateAudioUrl(content: string): Promise<string> {
   return `__audio__:${dur}:${API_BASE}/inbox/audio/${encodeURIComponent(key)}?token=${token}`;
 }
 
-async function hydrateMessages<T extends { content: string }>(msgs: T[]): Promise<T[]> {
+interface RawAttachment { objectKey: string; fileName: string; mimeType: string; fileSize: number; }
+interface HydratedAttachment { object_key: string; file_name: string; mime_type: string; file_size: number; url: string; }
+
+/** Mints a fresh signed proxy URL per attachment — same reason hydrateAudioUrl
+ *  re-signs on every read rather than storing a URL: the token expires. */
+function hydrateAttachments(attachments: RawAttachment[] | undefined): HydratedAttachment[] {
+  return (attachments ?? []).map(a => ({
+    object_key: a.objectKey,
+    file_name:  a.fileName,
+    mime_type:  a.mimeType,
+    file_size:  a.fileSize,
+    url: `${API_BASE}/inbox/attachments/${encodeURIComponent(a.objectKey)}?token=${signMediaToken(a.objectKey)}`,
+  }));
+}
+
+async function hydrateMessages<T extends { content: string; attachments?: RawAttachment[] }>(
+  msgs: T[],
+): Promise<(T & { attachments: HydratedAttachment[] })[]> {
   return Promise.all(msgs.map(async m => ({
     ...m,
     content: await hydrateAudioUrl(m.content),
+    attachments: hydrateAttachments(m.attachments),
   })));
 }
 
@@ -37,12 +55,14 @@ export async function insertChannelMessage(data: {
   replyToId?:        string;
   replyToContent?:   string;
   replyToAuthor?:    string;
+  attachments?:      RawAttachment[];
 }): Promise<string> {
   const doc = new ChannelMessage({
     ...data,
     replyToId:      data.replyToId ? new Types.ObjectId(data.replyToId) : null,
     replyToContent: data.replyToContent ?? null,
     replyToAuthor:  data.replyToAuthor  ?? null,
+    attachments:    data.attachments ?? [],
   });
   await doc.save();
   return doc._id.toString();
@@ -73,6 +93,7 @@ export async function listChannelMessages(channelId: number, limit = 50, before?
     created_at:         m.createdAt,
     updated_at:         m.updatedAt,
     reactions: (m.reactions ?? []).map(r => ({ emoji: r.emoji, users: r.employeeIds })),
+    attachments: m.attachments,
   }));
 
   return hydrateMessages(mapped);
@@ -113,6 +134,7 @@ export async function getFullChannelMessageById(id: string) {
     created_at:         doc.createdAt,
     updated_at:         doc.updatedAt,
     reactions: (doc.reactions ?? []).map(r => ({ emoji: r.emoji, users: r.employeeIds })),
+    attachments: hydrateAttachments(doc.attachments),
   };
 }
 
@@ -241,8 +263,9 @@ export async function insertDmMessage(data: {
   toEmployeeId:   number;
   content:        string;
   authorName:     string;
+  attachments?:   RawAttachment[];
 }): Promise<string> {
-  const doc = new DmMessage(data);
+  const doc = new DmMessage({ ...data, attachments: data.attachments ?? [] });
   await doc.save();
   return doc._id.toString();
 }
@@ -272,6 +295,7 @@ export async function listDmMessages(userId: number, partnerId: number, limit = 
     is_read:          m.isRead   ? 1 : 0,
     created_at:       m.createdAt,
     author_name:      m.authorName,
+    attachments:      m.attachments,
   }));
 
   return hydrateMessages(mapped);
@@ -286,6 +310,26 @@ export async function getDmMessageById(id: string) {
     from_employee_id: doc.fromEmployeeId,
     to_employee_id:   doc.toEmployeeId,
     content:          doc.content,
+  };
+}
+
+/** Like getFullChannelMessageById — fetches back a just-inserted DM fully
+ *  hydrated (attachments signed, audio sentinel resolved) for the HTTP
+ *  response and the realtime socket payload. */
+export async function getFullDmMessageById(id: string) {
+  if (!Types.ObjectId.isValid(id)) return null;
+  const doc = await DmMessage.findOne({ _id: id, isDeleted: false }).lean();
+  if (!doc) return null;
+  const content = await hydrateAudioUrl(doc.content);
+  return {
+    id:               (doc._id as Types.ObjectId).toString(),
+    from_employee_id: doc.fromEmployeeId,
+    to_employee_id:   doc.toEmployeeId,
+    content,
+    is_edited:        doc.isEdited ? 1 : 0,
+    created_at:       doc.createdAt,
+    author_name:      doc.authorName,
+    attachments: hydrateAttachments(doc.attachments),
   };
 }
 
