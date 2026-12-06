@@ -56,7 +56,10 @@ const channelMessageSchema = new Schema<IChannelMessage>(
     employeeId:        { type: Number,  required: true },
     authorName:        { type: String,  required: true },
     authorDesignation: { type: String,  default: '' },
-    content:           { type: String,  required: true },
+    // Not required at the schema level — an attachment-only message has no
+    // caption. Plain text sends are already guarded against empty content
+    // in inbox.service.ts before they ever reach here.
+    content:           { type: String,  default: '' },
     replyToId:         { type: Schema.Types.ObjectId, default: null },
     replyToContent:    { type: String,  default: null },
     replyToAuthor:     { type: String,  default: null },

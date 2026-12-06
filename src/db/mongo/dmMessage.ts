@@ -37,7 +37,10 @@ const dmMessageSchema = new Schema<IDmMessage>(
   {
     fromEmployeeId: { type: Number, required: true, index: true },
     toEmployeeId:   { type: Number, required: true, index: true },
-    content:        { type: String, required: true },
+    // Not required at the schema level — an attachment-only message has no
+    // caption. Plain text sends are already guarded against empty content
+    // in inbox.service.ts before they ever reach here.
+    content:        { type: String, default: '' },
     authorName:     { type: String, required: true },
     attachments:    { type: [attachmentSchema], default: [] },
     isEdited:       { type: Boolean, default: false },
