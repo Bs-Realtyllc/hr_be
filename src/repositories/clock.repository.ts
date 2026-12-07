@@ -404,3 +404,44 @@ export async function getAttendance(
   return { data, total, page, limit };
 }
  
+export interface ShiftTimeRow {
+  clockId: number;
+  employeeId: number;
+  clockDate: string;
+  clockIn: Date;
+  clockOut: Date | null;
+  source: 'web' | 'desktop';
+  pauseSeconds: number;
+}
+
+// One row per shift in [from, to] (inclusive, on clock_date) with its total
+// paused seconds already summed — feeds GET /clock/stats and /clock/chart.
+// A pause still open counts up to the shift's clock_out, or up to now if the
+// shift itself is still open. Without employeeId it covers every employee
+// except terminated ones (same roster rule as the rest of the app).
+export async function getShiftTimes(from: string, to: string, employeeId?: number): Promise<ShiftTimeRow[]> {
+  const conditions = [
+    sql`${employeeDailyClock.clockDate} >= ${from}`,
+    sql`${employeeDailyClock.clockDate} <= ${to}`,
+    employeeId
+      ? eq(employeeDailyClock.employeeId, employeeId)
+      : sql`${employees.status} NOT IN ('terminated')`,
+  ];
+
+  return db
+    .select({
+      clockId: employeeDailyClock.id,
+      employeeId: employeeDailyClock.employeeId,
+      clockDate: employeeDailyClock.clockDate,
+      clockIn: employeeDailyClock.clockIn,
+      clockOut: employeeDailyClock.clockOut,
+      source: employeeDailyClock.source,
+      pauseSeconds: sql<number>`COALESCE(SUM(GREATEST(0, TIMESTAMPDIFF(SECOND, ${employeeClockPauses.pause}, COALESCE(${employeeClockPauses.resume}, ${employeeDailyClock.clockOut}, CURRENT_TIMESTAMP)))), 0)`.mapWith(Number),
+    })
+    .from(employeeDailyClock)
+    .innerJoin(employees, eq(employeeDailyClock.employeeId, employees.id))
+    .leftJoin(employeeClockPauses, eq(employeeClockPauses.clockId, employeeDailyClock.id))
+    .where(and(...conditions))
+    .groupBy(employeeDailyClock.id)
+    .orderBy(asc(employeeDailyClock.clockDate));
+}

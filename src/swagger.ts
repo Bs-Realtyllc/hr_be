@@ -59,6 +59,24 @@ const ATTENDANCE_QUERY_PARAMS = [
   },
 ];
 
+// ?from=&to= on GET /api/clock/stats and /api/clock/chart.
+const CLOCK_RANGE_PARAMS = [
+  {
+    name: "from",
+    in: "query",
+    required: true,
+    schema: { type: "string", format: "date" },
+    description: "Inclusive lower bound on clockDate (YYYY-MM-DD).",
+  },
+  {
+    name: "to",
+    in: "query",
+    required: true,
+    schema: { type: "string", format: "date" },
+    description: "Inclusive upper bound on clockDate (YYYY-MM-DD).",
+  },
+];
+
 // ?from=&to= on the calendar lists (calendar events, meetings): exact
 // instants, so "a day" or "a month" is the viewer's own (the frontend sends
 // its local boundaries). Items overlapping [from, to) are returned.
@@ -9550,6 +9568,72 @@ const options = {
                 },
               },
             },
+            401: ERR401,
+          },
+        },
+      },
+
+      "/api/clock/stats": {
+        get: {
+          tags: ["Clock"],
+          summary: "Clocked time totals for a date range",
+          description:
+            "Any logged-in user. Admin/lead get the sum across all employees (terminated excluded); employee/intern get only their own. " +
+            "Counts shifts whose clockDate is within [from, to]. active_minutes is clocked time minus pauses (verified tracker time for closed desktop shifts); " +
+            "break_minutes is paused time; total_minutes = active_minutes + break_minutes. Open shifts/pauses count up to now.",
+          security: [{ bearerAuth: [] }],
+          parameters: CLOCK_RANGE_PARAMS,
+          responses: {
+            200: {
+              description: "Totals in minutes",
+              content: {
+                "application/json": {
+                  schema: {
+                    type: "object",
+                    properties: {
+                      total_minutes: { type: "integer", example: 728 },
+                      active_minutes: { type: "integer", example: 600 },
+                      break_minutes: { type: "integer", example: 128 },
+                    },
+                  },
+                },
+              },
+            },
+            400: ERR('"No params passed. Both from and to (YYYY-MM-DD) are required.", invalid date, or from after to'),
+            401: ERR401,
+          },
+        },
+      },
+
+      "/api/clock/chart": {
+        get: {
+          tags: ["Clock"],
+          summary: "Per-day active/break minutes for a date range",
+          description:
+            "Any logged-in user. Same scoping and time rules as GET /api/clock/stats. One entry per clockDate that has shifts, sorted ascending; " +
+            "multiple shifts on one day (and, for admin/lead, all employees) are summed into that day's entry. Days without shifts are omitted.",
+          security: [{ bearerAuth: [] }],
+          parameters: CLOCK_RANGE_PARAMS,
+          responses: {
+            200: {
+              description: "Per-day totals in minutes",
+              content: {
+                "application/json": {
+                  schema: {
+                    type: "array",
+                    items: {
+                      type: "object",
+                      properties: {
+                        date: { type: "string", format: "date", example: "2026-11-12" },
+                        active_minutes: { type: "integer", example: 300 },
+                        break_minutes: { type: "integer", example: 64 },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+            400: ERR('"No params passed. Both from and to (YYYY-MM-DD) are required.", invalid date, or from after to'),
             401: ERR401,
           },
         },
