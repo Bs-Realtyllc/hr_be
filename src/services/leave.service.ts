@@ -240,9 +240,17 @@ export async function approve(id: string, user: AuthUser) {
   const year = start.getFullYear();
 
   await ensureBalancesSeeded(leave.employee_id, year);
+  // A request longer than the remaining balance becomes unpaid as a whole: pay runs deduct its
+  // days from salary, and it doesn't consume the balance. (The legacy leave_deduction adjustment
+  // is still written for the older summary / financial reports.)
+  const balance = await leaveRepo.findBalanceForType(leave.employee_id, leave.leave_type, year);
+  const remaining = balance ? (balance as any).remaining : 0;
+  const payType = days > remaining ? 'unpaid' : 'paid';
   await applyLeaveDeductionIfNeeded(leave, days, year);
-  await leaveRepo.approve(id, user.id);
-  await leaveRepo.incrementBalanceTaken(leave.employee_id, leave.leave_type, year, days);
+  await leaveRepo.approve(id, user.id, payType);
+  if (payType === 'paid') {
+    await leaveRepo.incrementBalanceTaken(leave.employee_id, leave.leave_type, year, days);
+  }
   notifyLeaveStatusIfNeeded(leave.employee_id, 'approved', leave.leave_type, leave.start_date, leave.end_date);
 }
 

@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { bindAndValidate, optionalNullable } from '../pkg/validation';
 
-const LEAVE_TYPES = ['sick', 'bereavement', 'maternity', 'paternity'] as const;
+const LEAVE_TYPES = ['sick', 'bereavement', 'maternity', 'paternity', 'casual', 'annual'] as const;
 
 const dateString = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'must be a date in YYYY-MM-DD format');
 

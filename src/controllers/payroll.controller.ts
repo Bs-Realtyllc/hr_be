@@ -15,6 +15,11 @@ export const updateSalary = asyncHandler(async (req: any, res: Response) => {
   res.json({ message: 'Salary updated' });
 });
 
+export const updatePayProfile = asyncHandler(async (req: any, res: Response) => {
+  await payrollService.updatePayProfile(req.params.id, payrollDto.toPayProfileInput(req.body));
+  res.json({ message: 'Pay profile updated' });
+});
+
 export const resetPassword = asyncHandler(async (req: any, res: Response) => {
   const password = payrollDto.validatePasswordReset(req.body.password);
   await payrollService.resetPassword(req.params.id, password);

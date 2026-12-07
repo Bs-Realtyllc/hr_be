@@ -411,7 +411,9 @@ export async function seedLeaveBalances(
      (${employeeId}, 'sick', 12, 0, ${year}),
      (${employeeId}, 'bereavement', 3, 0, ${year}),
      (${employeeId}, 'maternity', 60, 0, ${year}),
-     (${employeeId}, 'paternity', 30, 0, ${year})
+     (${employeeId}, 'paternity', 30, 0, ${year}),
+     (${employeeId}, 'casual', 6, 0, ${year}),
+     (${employeeId}, 'annual', 18, 0, ${year})
   `);
 }
 
@@ -543,6 +545,8 @@ export async function findPayrollBaseById(id: number | string) {
       salary: employeeCompensationHistory.salary,
       pay_frequency: employeeCompensationHistory.payFrequency,
       start_date: employees.startDate,
+      marital_status: employees.maritalStatus,
+      retirement_scheme: employees.retirementScheme,
     })
     .from(employees)
     .leftJoin(designations, eq(employees.designationId, designations.id))
@@ -568,6 +572,9 @@ export async function findPayrollColumns(id: number | string | null) {
     role: employees.role,
     salary: employeeCompensationHistory.salary,
     pay_frequency: employeeCompensationHistory.payFrequency,
+    pan_no: employees.panNo,
+    retirement_scheme: employees.retirementScheme,
+    marital_status: employees.maritalStatus,
   };
   const where = id
     ? and(ACTIVE_ROSTER, eq(employees.id, Number(id)))
@@ -586,6 +593,15 @@ export async function findPayrollColumns(id: number | string | null) {
     )
     .where(where)
     .orderBy(employees.name);
+}
+
+/** Pay-run inputs kept on the employee: retirement fund (PF/SSF/none) and tax slab set. */
+export async function updatePayProfile(
+  id: number | string,
+  data: { retirementScheme: 'none' | 'pf' | 'ssf'; maritalStatus: 'single' | 'married' },
+): Promise<boolean> {
+  const result = await db.update(employees).set(data).where(eq(employees.id, Number(id)));
+  return result[0].affectedRows > 0;
 }
 
 export async function updateSalary(

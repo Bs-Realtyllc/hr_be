@@ -364,6 +364,10 @@ export const employees = mysqlTable("employees", {
 	passwordHash: varchar("password_hash", { length: 255 }),
 	salary: decimal({ precision: 10, scale: 2 }),
 	payFrequency: mysqlEnum("pay_frequency", ['monthly','biweekly','weekly']).default('monthly'),
+	// Pay run: which retirement fund the employee contributes to (decides PF vs SSF deductions),
+	// and which tax slab set applies (Nepal has separate single / married slabs).
+	retirementScheme: mysqlEnum("retirement_scheme", ['none','pf','ssf']).default('none').notNull(),
+	maritalStatus: mysqlEnum("marital_status", ['single','married']).default('single').notNull(),
 	status: mysqlEnum(['onboarding','active','on_leave','probation','offboarding','terminated']).default('active').notNull(),
 	leavePolicyAccepted: boolean("leave_policy_accepted").default(false),
 	leavePolicyAcceptedAt: timestamp("leave_policy_accepted_at", { mode: 'date' }),
@@ -673,7 +677,7 @@ export type InboxVoicePresence = typeof inboxVoicePresence.$inferSelect;
 export const leaveBalances = mysqlTable("leave_balances", {
 	id: int().autoincrement().notNull(),
 	employeeId: int("employee_id").notNull().references(() => employees.id, { onDelete: "cascade" } ),
-	leaveType: mysqlEnum("leave_type", ['sick','bereavement','maternity','paternity']).notNull(),
+	leaveType: mysqlEnum("leave_type", ['sick','bereavement','maternity','paternity','casual','annual']).notNull(),
 	total: int().default(0),
 	taken: int().default(0),
 	year: year().notNull(),
@@ -695,6 +699,9 @@ export const leaveRequests = mysqlTable("leave_requests", {
 	endDate: date("end_date", { mode: 'string' }).notNull(),
 	reason: text(),
 	status: mysqlEnum(['pending','approved','rejected']).default('pending'),
+	// Set automatically on approval: a request longer than the remaining balance for its
+	// type becomes 'unpaid' as a whole, and pay runs deduct its days from salary.
+	payType: mysqlEnum("pay_type", ['paid','unpaid']).default('paid').notNull(),
 	reviewedBy: int("reviewed_by").references(() => employees.id, { onDelete: "set null" } ),
 	reviewedAt: timestamp("reviewed_at", { mode: 'date' }),
 	createdAt: timestamp("created_at", { mode: 'date' }).defaultNow(),
@@ -995,11 +1002,17 @@ export type NewPasswordResetToken = typeof passwordResetTokens.$inferInsert;
 export const payrollAdjustments = mysqlTable("payroll_adjustments", {
 	id: int().autoincrement().notNull(),
 	employeeId: int("employee_id").notNull().references(() => employees.id, { onDelete: "cascade" } ),
-	type: mysqlEnum(['overtime_pay','leave_deduction','leave_bonus']).notNull(),
+	// overtime_pay / leave_deduction / leave_bonus are legacy rows written on OT approval,
+	// leave approval and the year-end bonus; they feed the older summary/financial reports and
+	// pay runs ignore them. bonus / allowance / deduction / fine are entered against a BS month
+	// (bs_year + bs_month) and are what pay runs pick up.
+	type: mysqlEnum(['overtime_pay','leave_deduction','leave_bonus','bonus','allowance','deduction','fine']).notNull(),
 	title: varchar({ length: 150 }).notNull(),
 	amount: decimal({ precision: 12, scale: 2 }).notNull(),
 	year: year().notNull(),
 	month: tinyint(),
+	bsYear: smallint("bs_year"),
+	bsMonth: tinyint("bs_month"),
 	referenceType: mysqlEnum("reference_type", ['overtime_request','leave_request']),
 	referenceId: int("reference_id"),
 	notes: text(),
@@ -1007,10 +1020,110 @@ export const payrollAdjustments = mysqlTable("payroll_adjustments", {
 },
 (table) => [
 	index("employee_id").on(table.employeeId),
+	index("idx_payroll_adjustments_bs_period").on(table.bsYear, table.bsMonth),
 	primaryKey({ columns: [table.id], name: "payroll_adjustments_id"}),
 ]);
 export type PayrollAdjustment = typeof payrollAdjustments.$inferSelect;
 export type NewPayrollAdjustment = typeof payrollAdjustments.$inferInsert;
+
+// ── Pay runs ────────────────────────────────────────────────────────────────
+// See docs/Pay_Run_Prototype_Spec_v1.0.pdf. One run per Nepali (Bikram Sambat) month.
+
+export interface TaxSlab { upTo: number | null; rate: number } // upTo null = no upper bound
+export interface TaxSlabSet { single: TaxSlab[]; married: TaxSlab[] }
+
+// Seed data: one row per BS month with its AD date range. Nepali fiscal year runs Shrawan–Asar.
+export const bsCalendar = mysqlTable("bs_calendar", {
+	bsYear: smallint("bs_year").notNull(),
+	bsMonth: tinyint("bs_month").notNull(),
+	monthName: varchar("month_name", { length: 20 }).notNull(),
+	startDate: date("start_date", { mode: 'string' }).notNull(),
+	endDate: date("end_date", { mode: 'string' }).notNull(),
+	daysInMonth: tinyint("days_in_month").notNull(),
+	fiscalYear: varchar("fiscal_year", { length: 7 }).notNull(),
+},
+(table) => [
+	primaryKey({ columns: [table.bsYear, table.bsMonth], name: "bs_calendar_pk"}),
+	index("idx_bs_calendar_dates").on(table.startDate, table.endDate),
+	index("idx_bs_calendar_fiscal_year").on(table.fiscalYear),
+]);
+export type BsCalendar = typeof bsCalendar.$inferSelect;
+
+// Single row (id = 1), like company_settings. Rates are percentages (10 = 10%).
+export const payrollSettings = mysqlTable("payroll_settings", {
+	id: int().autoincrement().notNull(),
+	pfEmployeeRate: decimal("pf_employee_rate", { precision: 5, scale: 2 }).notNull(),
+	pfEmployerRate: decimal("pf_employer_rate", { precision: 5, scale: 2 }).notNull(),
+	ssfEmployeeRate: decimal("ssf_employee_rate", { precision: 5, scale: 2 }).notNull(),
+	ssfEmployerRate: decimal("ssf_employer_rate", { precision: 5, scale: 2 }).notNull(),
+	taxSlabs: json("tax_slabs").$type<TaxSlabSet>().notNull(),
+	updatedAt: timestamp("updated_at", { mode: 'date' }).defaultNow().onUpdateNow(),
+	updatedBy: int("updated_by").references(() => employees.id, { onDelete: "set null" } ),
+},
+(table) => [
+	primaryKey({ columns: [table.id], name: "payroll_settings_id"}),
+]);
+export type PayrollSettings = typeof payrollSettings.$inferSelect;
+
+export const payRuns = mysqlTable("pay_runs", {
+	id: int().autoincrement().notNull(),
+	code: varchar({ length: 20 }).notNull(),
+	bsYear: smallint("bs_year").notNull(),
+	bsMonth: tinyint("bs_month").notNull(),
+	fiscalYear: varchar("fiscal_year", { length: 7 }).notNull(),
+	status: mysqlEnum(['open','processing','paid','locked']).default('open').notNull(),
+	totalGross: decimal("total_gross", { precision: 14, scale: 2 }),
+	totalNet: decimal("total_net", { precision: 14, scale: 2 }),
+	employeeCount: int("employee_count"),
+	paidOn: date("paid_on", { mode: 'string' }),
+	lockedAt: timestamp("locked_at", { mode: 'date' }),
+	createdBy: int("created_by").references(() => employees.id, { onDelete: "set null" } ),
+	createdAt: timestamp("created_at", { mode: 'date' }).defaultNow(),
+},
+(table) => [
+	primaryKey({ columns: [table.id], name: "pay_runs_id"}),
+	unique("uq_pay_runs_code").on(table.code),
+	unique("uq_pay_runs_bs_period").on(table.bsYear, table.bsMonth),
+	index("idx_pay_runs_fiscal_year").on(table.fiscalYear),
+	foreignKey({ columns: [table.bsYear, table.bsMonth], foreignColumns: [bsCalendar.bsYear, bsCalendar.bsMonth], name: "pay_runs_bs_calendar_fk" }),
+]);
+export type PayRun = typeof payRuns.$inferSelect;
+
+export const payRunItems = mysqlTable("pay_run_items", {
+	id: int().autoincrement().notNull(),
+	payRunId: int("pay_run_id").notNull(),
+	empId: int("emp_id").notNull().references(() => employees.id, { onDelete: "cascade" } ),
+	// Null when the employee had no salary record for the period (MISSING_SALARY warning).
+	compensationId: int("compensation_id"),
+	daysInMonth: tinyint("days_in_month").notNull(),
+	paidDays: decimal("paid_days", { precision: 5, scale: 1 }).notNull(),
+	unpaidLeaveDays: decimal("unpaid_leave_days", { precision: 5, scale: 1 }).default('0').notNull(),
+	baseSalary: decimal("base_salary", { precision: 12, scale: 2 }).notNull(),
+	overtimePay: decimal("overtime_pay", { precision: 12, scale: 2 }).notNull(),
+	allowances: decimal({ precision: 12, scale: 2 }).notNull(),
+	bonus: decimal({ precision: 12, scale: 2 }).notNull(),
+	leaveDeduction: decimal("leave_deduction", { precision: 12, scale: 2 }).notNull(),
+	grossSalary: decimal("gross_salary", { precision: 12, scale: 2 }).notNull(),
+	pfEmployee: decimal("pf_employee", { precision: 12, scale: 2 }).notNull(),
+	pfEmployer: decimal("pf_employer", { precision: 12, scale: 2 }).notNull(),
+	ssfEmployee: decimal("ssf_employee", { precision: 12, scale: 2 }).notNull(),
+	ssfEmployer: decimal("ssf_employer", { precision: 12, scale: 2 }).notNull(),
+	tdsAmount: decimal("tds_amount", { precision: 12, scale: 2 }).notNull(),
+	// Fines + other one-off deductions from payroll_adjustments.
+	otherDeductions: decimal("other_deductions", { precision: 12, scale: 2 }).notNull(),
+	netSalary: decimal("net_salary", { precision: 12, scale: 2 }).notNull(),
+	warnings: json().$type<string[]>(),
+	createdAt: timestamp("created_at", { mode: 'date' }).defaultNow(),
+},
+(table) => [
+	primaryKey({ columns: [table.id], name: "pay_run_items_id"}),
+	unique("uq_pay_run_items_run_emp").on(table.payRunId, table.empId),
+	index("idx_pay_run_items_emp").on(table.empId),
+	foreignKey({ columns: [table.payRunId], foreignColumns: [payRuns.id], name: "pay_run_items_pay_run_fk" }).onDelete("cascade"),
+	// Explicit short name — the generated one exceeds MySQL's 64-char identifier limit.
+	foreignKey({ columns: [table.compensationId], foreignColumns: [employeeCompensationHistory.id], name: "pay_run_items_compensation_fk" }).onDelete("set null"),
+]);
+export type PayRunItem = typeof payRunItems.$inferSelect;
 
 export const performanceReviews = mysqlTable("performance_reviews", {
 	id: int().autoincrement().notNull(),

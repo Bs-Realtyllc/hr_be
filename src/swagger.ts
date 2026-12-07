@@ -123,6 +123,10 @@ const options = {
       },
       { name: "Employees", description: "Employee profiles and directory" },
       { name: "Leaves", description: "Leave requests and balances" },
+      {
+        name: "Pay Runs",
+        description: "Monthly pay runs per Nepali (BS) month: calculation, status machine, payslips, payroll settings and run adjustments",
+      },
       { name: "Standups", description: "Async daily standup feed" },
       {
         name: "Projects",
@@ -624,6 +628,11 @@ const options = {
               type: "string",
               enum: ["pending", "approved", "rejected"],
             },
+            pay_type: {
+              type: "string",
+              enum: ["paid", "unpaid"],
+              description: "Set on approval: unpaid when the request exceeded the remaining balance for its type. Unpaid days are deducted in pay runs and don't consume the balance.",
+            },
             reviewer_name: { type: "string", nullable: true },
             reviewed_at: {
               type: "string",
@@ -638,7 +647,7 @@ const options = {
           properties: {
             leave_type: {
               type: "string",
-              enum: ["sick", "bereavement", "maternity", "paternity"],
+              enum: ["sick", "bereavement", "maternity", "paternity", "casual", "annual"],
             },
             start_date: { type: "string", format: "date" },
             end_date: { type: "string", format: "date" },
@@ -650,7 +659,7 @@ const options = {
           properties: {
             leave_type: {
               type: "string",
-              enum: ["sick", "bereavement", "maternity", "paternity"],
+              enum: ["sick", "bereavement", "maternity", "paternity", "casual", "annual"],
             },
             total: { type: "integer" },
             taken: { type: "integer" },
@@ -4547,7 +4556,7 @@ const options = {
                     employee_id: { type: "integer" },
                     leave_type: {
                       type: "string",
-                      enum: ["sick", "bereavement", "maternity", "paternity"],
+                      enum: ["sick", "bereavement", "maternity", "paternity", "casual", "annual"],
                     },
                     start_date: { type: "string", format: "date" },
                     end_date: { type: "string", format: "date" },
@@ -6465,6 +6474,146 @@ const options = {
               },
             },
           },
+        },
+      },
+
+      "/api/payroll/bs-calendar": {
+        get: {
+          tags: ["Pay Runs"],
+          summary: "Nepali (BS) months of a fiscal year, with any existing pay run per month",
+          description: "Admin or lead (HR/Payroll Admin, Finance Lead). fiscal_year defaults to the one containing today (Nepal time).",
+          security: [{ bearerAuth: [] }],
+          parameters: [{ name: "fiscal_year", in: "query", schema: { type: "string", example: "2083/84" } }],
+          responses: { 200: { description: "fiscal_year, fiscal_years, current_fiscal_year and months[] (bs_year, bs_month, month_name, start_date, end_date, days_in_month, run_id, run_status)", content: { "application/json": { schema: { type: "object" } } } }, 403: { description: "Insufficient permissions", content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } } } },
+        },
+      },
+      "/api/payroll/runs/preview": {
+        get: {
+          tags: ["Pay Runs"],
+          summary: "Preview a BS month before creating its run (eligible employee count)",
+          description: "Admin or lead (HR/Payroll Admin, Finance Lead).",
+          security: [{ bearerAuth: [] }],
+          parameters: [
+            { name: "bs_year", in: "query", required: true, schema: { type: "integer", example: 2083 } },
+            { name: "bs_month", in: "query", required: true, schema: { type: "integer", minimum: 1, maximum: 12, example: 8 } },
+          ],
+          responses: { 200: { description: "Period dates, fiscal_year, employee_count, existing_run_id", content: { "application/json": { schema: { type: "object" } } } }, 422: { description: "No calendar data for that month (UNKNOWN_PERIOD)", content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } } } },
+        },
+      },
+      "/api/payroll/runs": {
+        post: {
+          tags: ["Pay Runs"],
+          summary: "Create a pay run for a BS month (status open)",
+          description: "Admin or lead (HR/Payroll Admin, Finance Lead). copy_recurring is accepted but ignored in the prototype.",
+          security: [{ bearerAuth: [] }],
+          requestBody: { required: true, content: { "application/json": { schema: { type: "object", required: ["bs_year", "bs_month"], properties: { bs_year: { type: "integer", example: 2083 }, bs_month: { type: "integer", example: 8 }, copy_recurring: { type: "boolean", default: false } } } } } },
+          responses: { 201: { description: "Run header (id, code, status=open, period dates) plus employee_count_preview", content: { "application/json": { schema: { type: "object" } } } }, 409: { description: "RUN_EXISTS: a run already exists for that month (body includes run_id)", content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } } }, 422: { description: "UNKNOWN_PERIOD", content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } } } },
+        },
+        get: {
+          tags: ["Pay Runs"],
+          summary: "List pay runs of a fiscal year, newest month first",
+          description: "Admin or lead (HR/Payroll Admin, Finance Lead).",
+          security: [{ bearerAuth: [] }],
+          parameters: [
+            { name: "fiscal_year", in: "query", schema: { type: "string", example: "2083/84" } },
+            { name: "status", in: "query", schema: { type: "string", enum: ["open", "processing", "paid", "locked"] } },
+            { name: "page", in: "query", schema: { type: "integer", default: 1 } },
+            { name: "page_size", in: "query", schema: { type: "integer", default: 12 } },
+          ],
+          responses: { 200: { description: "fiscal_year, page, page_size, total, items[] (id, code, period, status, employee_count, total_gross, total_net, paid_on)", content: { "application/json": { schema: { type: "object" } } } } },
+        },
+      },
+      "/api/payroll/runs/{id}": {
+        get: {
+          tags: ["Pay Runs"],
+          summary: "Run detail with per-employee items, totals, warnings and the month's adjustments",
+          description: "Admin or lead (HR/Payroll Admin, Finance Lead). Item warnings: NEGATIVE_NET and MISSING_SALARY block Mark paid; MISSING_PAN and UNRECONCILED_OT are informational.",
+          security: [{ bearerAuth: [] }],
+          parameters: [{ name: "id", in: "path", required: true, schema: { type: "integer" } }],
+          responses: { 200: { description: "Run header, totals, blocking_warning_count, adjustments[], items[]", content: { "application/json": { schema: { type: "object" } } } }, 404: { description: "Pay run not found", content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } } } },
+        },
+      },
+      "/api/payroll/runs/{id}/status": {
+        put: {
+          tags: ["Pay Runs"],
+          summary: "Advance or reopen a run: calculate | reopen | mark_paid | lock",
+          description: "Admin or lead (HR/Payroll Admin, Finance Lead). calculate (open or processing → processing) runs the calculation synchronously; reopen (processing → open) clears computed items; mark_paid (processing → paid) needs paid_on and writes each employee's TDS to employee_tax_profiles under the AD month in which the period ends; lock (paid → locked) makes the run immutable.",
+          security: [{ bearerAuth: [] }],
+          parameters: [{ name: "id", in: "path", required: true, schema: { type: "integer" } }],
+          requestBody: { required: true, content: { "application/json": { schema: { type: "object", required: ["action"], properties: { action: { type: "string", enum: ["calculate", "reopen", "mark_paid", "lock"] }, paid_on: { type: "string", format: "date", description: "Required for mark_paid" } } } } } },
+          responses: { 200: { description: "Updated run header", content: { "application/json": { schema: { type: "object" } } } }, 409: { description: "INVALID_TRANSITION", content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } } }, 422: { description: "BLOCKING_WARNINGS (body includes warning_count) or NO_EMPLOYEES", content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } } } },
+        },
+      },
+      "/api/payroll/slips": {
+        get: {
+          tags: ["Pay Runs"],
+          summary: "Payslips (paid or locked runs only) with a year-to-date summary",
+          description: "Any signed-in user gets their own slips. Admins and leads may pass employee_id; anyone else asking for another employee gets 404.",
+          security: [{ bearerAuth: [] }],
+          parameters: [
+            { name: "fiscal_year", in: "query", schema: { type: "string", example: "2083/84" } },
+            { name: "employee_id", in: "query", schema: { type: "integer" } },
+          ],
+          responses: { 200: { description: "fiscal_year, ytd (gross, net, tds, pf, ssf), items[] with full breakdown and deductions total", content: { "application/json": { schema: { type: "object" } } } }, 404: { description: "Not found", content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } } } },
+        },
+      },
+      "/api/payroll/settings": {
+        get: {
+          tags: ["Pay Runs"],
+          summary: "PF/SSF rates and income tax slabs used by pay runs",
+          description: "Admin or lead (HR/Payroll Admin, Finance Lead).",
+          security: [{ bearerAuth: [] }],
+          responses: { 200: { description: "pf_employee_rate, pf_employer_rate, ssf_employee_rate, ssf_employer_rate (percent), tax_slabs { single[], married[] } of { upTo, rate }", content: { "application/json": { schema: { type: "object" } } } } },
+        },
+        put: {
+          tags: ["Pay Runs"],
+          summary: "Update PF/SSF rates and tax slabs",
+          description: "Admin or lead (HR/Payroll Admin, Finance Lead). Affects future calculations only; paid and locked runs keep their stored figures. Each slab list must increase and end with upTo: null.",
+          security: [{ bearerAuth: [] }],
+          requestBody: { required: true, content: { "application/json": { schema: { type: "object", required: ["pf_employee_rate", "pf_employer_rate", "ssf_employee_rate", "ssf_employer_rate", "tax_slabs"], properties: { pf_employee_rate: { type: "number" }, pf_employer_rate: { type: "number" }, ssf_employee_rate: { type: "number" }, ssf_employer_rate: { type: "number" }, tax_slabs: { type: "object", properties: { single: { type: "array", items: { type: "object", properties: { upTo: { type: "number", nullable: true }, rate: { type: "number" } } } }, married: { type: "array", items: { type: "object" } } } } } } } } },
+          responses: { 200: { description: "Updated settings", content: { "application/json": { schema: { type: "object" } } } }, 400: { description: "Validation error", content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } } } },
+        },
+      },
+      "/api/payroll/run-adjustments": {
+        get: {
+          tags: ["Pay Runs"],
+          summary: "Bonus / allowance / deduction / fine adjustments entered for a BS month",
+          description: "Admin or lead (HR/Payroll Admin, Finance Lead).",
+          security: [{ bearerAuth: [] }],
+          parameters: [
+            { name: "bs_year", in: "query", required: true, schema: { type: "integer" } },
+            { name: "bs_month", in: "query", required: true, schema: { type: "integer" } },
+          ],
+          responses: { 200: { description: "Array of adjustments", content: { "application/json": { schema: { type: "object" } } } } },
+        },
+        post: {
+          tags: ["Pay Runs"],
+          summary: "Add a bonus, allowance, deduction or fine for an employee in a BS month",
+          description: "Admin or lead (HR/Payroll Admin, Finance Lead). Only while that month's run is open or not yet created. amount is positive; the type decides whether it adds or subtracts.",
+          security: [{ bearerAuth: [] }],
+          requestBody: { required: true, content: { "application/json": { schema: { type: "object", required: ["employee_id", "type", "title", "amount", "bs_year", "bs_month"], properties: { employee_id: { type: "integer" }, type: { type: "string", enum: ["bonus", "allowance", "deduction", "fine"] }, title: { type: "string" }, amount: { type: "number" }, bs_year: { type: "integer" }, bs_month: { type: "integer" }, notes: { type: "string", nullable: true } } } } } },
+          responses: { 201: { description: "{ id }", content: { "application/json": { schema: { type: "object" } } } }, 409: { description: "RUN_NOT_OPEN", content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } } } },
+        },
+      },
+      "/api/payroll/run-adjustments/{id}": {
+        delete: {
+          tags: ["Pay Runs"],
+          summary: "Delete a pay-run adjustment",
+          description: "Admin or lead (HR/Payroll Admin, Finance Lead). Only while that month's run is open or not yet created.",
+          security: [{ bearerAuth: [] }],
+          parameters: [{ name: "id", in: "path", required: true, schema: { type: "integer" } }],
+          responses: { 200: { description: "Deleted", content: { "application/json": { schema: { type: "object" } } } }, 404: { description: "Adjustment not found", content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } } }, 409: { description: "RUN_NOT_OPEN", content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } } } },
+        },
+      },
+      "/api/payroll/{id}/pay-profile": {
+        put: {
+          tags: ["Payroll"],
+          summary: "Set an employee's retirement scheme (PF/SSF/none) and marital status (tax slab set)",
+          description: "Admin or lead (HR/Payroll Admin, Finance Lead).",
+          security: [{ bearerAuth: [] }],
+          parameters: [{ name: "id", in: "path", required: true, schema: { type: "integer" } }],
+          requestBody: { required: true, content: { "application/json": { schema: { type: "object", required: ["retirement_scheme", "marital_status"], properties: { retirement_scheme: { type: "string", enum: ["none", "pf", "ssf"] }, marital_status: { type: "string", enum: ["single", "married"] } } } } } },
+          responses: { 200: { description: "Updated", content: { "application/json": { schema: { $ref: "#/components/schemas/MessageResponse" } } } }, 404: { description: "Employee not found", content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } } } },
         },
       },
 

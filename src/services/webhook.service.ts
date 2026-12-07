@@ -6,7 +6,7 @@ import * as employeeTaxRepo from "../repositories/employeeTax.repository";
 import * as payrollAdjustmentRepo from "../repositories/payrollAdjustment.repository";
 
 import { toMonthlySalary } from "../pkg/payrollCalculator";
-import { withTaxEstimate } from "./payroll.service";
+import { withTaxEstimate, loadTaxSlabs } from "./payroll.service";
 
 function daysTakenByEmployee(ranges: any[], rangeStart: Date, rangeEnd: Date) {
   const map: Record<number, number> = {};
@@ -66,16 +66,17 @@ export async function financial_report() {
   const month = now.getMonth()+1;
 //   console.log(month, year);
 
-  const [taxRows, totals] = await Promise.all([
+  const [taxRows, totals, slabSet] = await Promise.all([
     employeeTaxRepo.findAllWithProfile(null, month, year),
     payrollAdjustmentRepo.summaryForPeriod(year, month),
+    loadTaxSlabs(),
   ]);
   const totalsByEmployee = Object.fromEntries(
     totals.map((t: any) => [t.employee_id, t]),
   );
 
   return taxRows.map((raw: any) => {
-    const r = withTaxEstimate(raw);
+    const r = withTaxEstimate(raw, slabSet);
     const t = totalsByEmployee[r.id] || { overtime_pay: 0, leave_deduction: 0 };
 
     const baseSalary = toMonthlySalary(r.salary, r.pay_frequency);

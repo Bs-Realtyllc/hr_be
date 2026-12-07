@@ -66,3 +66,12 @@ export function toTaxProfileInput(body: unknown): TaxProfileInput {
     tax_perc: parsed.tax_perc ?? null,
   };
 }
+
+const payProfileSchema = z.object({
+  retirement_scheme: z.enum(['none', 'pf', 'ssf']),
+  marital_status: z.enum(['single', 'married']),
+});
+export type PayProfileInput = z.infer<typeof payProfileSchema>;
+export function toPayProfileInput(body: unknown): PayProfileInput {
+  return bindAndValidate(payProfileSchema, body ?? {});
+}

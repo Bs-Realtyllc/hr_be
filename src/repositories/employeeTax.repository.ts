@@ -15,6 +15,8 @@ export async function findAllWithProfile(id: number | string | null | undefined,
       panNo: employees.panNo,
       salary: employeeCompensationHistory.salary,
       pay_frequency: employeeCompensationHistory.payFrequency,
+      marital_status: employees.maritalStatus,
+      retirement_scheme: employees.retirementScheme,
       amount: employeeTaxProfiles.amount,
       tax_amount: employeeTaxProfiles.taxAmount,
       tax_perc: employeeTaxProfiles.taxPerc,
@@ -47,9 +49,10 @@ export async function upsertProfile(
   panNo: string,
   month: number,
   year: number,
-  { amount, tax_amount, tax_perc }: { amount: number | null; tax_amount: number | null; tax_perc: number | null }
+  { amount, tax_amount, tax_perc }: { amount: number | null; tax_amount: number | null; tax_perc: number | null },
+  exec: { execute: typeof db.execute } = db,
 ) {
-  await db.execute(sql`
+  await exec.execute(sql`
     INSERT INTO employee_tax_profiles (panNo, month, year, amount, tax_amount, tax_perc)
     VALUES (${panNo}, ${month}, ${year}, ${amount}, ${tax_amount}, ${tax_perc})
     ON DUPLICATE KEY UPDATE
