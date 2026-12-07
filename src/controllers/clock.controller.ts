@@ -64,3 +64,13 @@ export const getMyAttendance = asyncHandler(async (req: any, res: Response) => {
   const result = await clockServices.getAttendance({ ...req.query, employeeId: String(req.user.id) });
   res.status(200).json(result);
 });
+// Admin/lead get totals across all employees; employee/intern only their own.
+export const getClockStats = asyncHandler(async (req: any, res: Response) => {
+  const result = await clockServices.getClockStats(req.query, req.user);
+  res.status(200).json(result);
+});
+
+export const getClockChart = asyncHandler(async (req: any, res: Response) => {
+  const result = await clockServices.getClockChart(req.query, req.user);
+  res.status(200).json(result);
+});
