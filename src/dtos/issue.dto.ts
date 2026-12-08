@@ -1,3 +1,4 @@
+import '../openapi/zod-extend';
 import { z } from 'zod';
 import { bindAndValidate, optionalNullable } from '../pkg/validation';
 
@@ -21,21 +22,26 @@ const issueFields = {
   sort_order: z.coerce.number().int(),
 };
 
-const createBodySchema = z.object({
-  title: issueFields.title,
-  description: optionalNullable(issueFields.description),
-  status: optionalNullable(issueFields.status),
-  priority: optionalNullable(issueFields.priority),
-  type: optionalNullable(issueFields.type),
-  parent_issue_id: optionalNullable(issueFields.parent_issue_id),
-  assignee_id: optionalNullable(issueFields.assignee_id),
-  module_id: optionalNullable(issueFields.module_id),
-  due_date: optionalNullable(issueFields.due_date),
-  start_date: optionalNullable(issueFields.start_date),
-  label_ids: optionalNullable(issueFields.label_ids),
-});
+export const createBodySchema = z
+  .object({
+    title: issueFields.title,
+    description: optionalNullable(issueFields.description),
+    status: optionalNullable(issueFields.status),
+    priority: optionalNullable(issueFields.priority),
+    type: optionalNullable(issueFields.type).openapi({
+      description:
+        'Epics never have a parent_issue_id; subtasks always require one pointing at a story/task/bug; story/task/bug may optionally point at an epic.',
+    }),
+    parent_issue_id: optionalNullable(issueFields.parent_issue_id),
+    assignee_id: optionalNullable(issueFields.assignee_id),
+    module_id: optionalNullable(issueFields.module_id),
+    due_date: optionalNullable(issueFields.due_date),
+    start_date: optionalNullable(issueFields.start_date),
+    label_ids: optionalNullable(issueFields.label_ids),
+  })
+  .openapi('IssueCreateRequest');
 
-const updateBodySchema = z.object({
+export const updateBodySchema = z.object({
   title: optionalNullable(issueFields.title),
   description: optionalNullable(issueFields.description),
   status: optionalNullable(issueFields.status),
@@ -48,7 +54,7 @@ const updateBodySchema = z.object({
   start_date: optionalNullable(issueFields.start_date),
   label_ids: optionalNullable(issueFields.label_ids),
   sort_order: optionalNullable(issueFields.sort_order),
-});
+}).openapi('IssueUpdateRequest');
 const UPDATE_FIELD_NAMES = Object.keys(updateBodySchema.shape) as (keyof IssueUpdateInput & string)[];
 
 export interface IssueCreateInput {
@@ -157,10 +163,48 @@ export function toResponseList(rows: Record<string, any>[]): IssueResponse[] {
   return rows.map(toResponse);
 }
 
-const commentBodySchema = z.object({
+const issueLabelSchema = z
+  .object({ id: z.number().int(), name: z.string(), color: z.string().openapi({ example: '#6b7280' }) })
+  .openapi('IssueLabel');
+
+export const issueResponseSchema = z
+  .object({
+    id: z.number().int(),
+    project_id: z.number().int(),
+    project_name: z.string().optional().openapi({ description: 'Only present on GET /issues/mine, which spans multiple projects.' }),
+    sequence_number: z.number().int().openapi({ description: 'Per-project counter, assigned atomically at creation.' }),
+    issue_key: z.string().optional().openapi({
+      example: 'QA-1',
+      description: "project.code + '-' + sequence_number. Only present on GET /issues (list), not create/update responses.",
+    }),
+    title: z.string(),
+    description: z.string().nullable(),
+    status: z.enum(STATUSES),
+    priority: z.enum(PRIORITIES),
+    type: z.enum(TYPES),
+    parent_issue_id: z.number().int().nullable(),
+    assignee_id: z.number().int().nullable(),
+    assignee_name: z.string().nullable(),
+    module_id: z.number().int().nullable(),
+    due_date: z.string().nullable(),
+    start_date: z.string().nullable(),
+    completed_at: z.string().datetime().nullable().openapi({
+      description: 'Read-only. Set automatically when status transitions to done, cleared when reopened — never settable via the request body.',
+    }),
+    sort_order: z.number().int(),
+    created_at: z.string().datetime(),
+    updated_at: z.string().datetime(),
+    labels: z.array(issueLabelSchema),
+    sub_issues_count: z.number().int(),
+    attachment_count: z.number().int(),
+    link_count: z.number().int(),
+  })
+  .openapi('Issue');
+
+export const commentBodySchema = z.object({
   body: z.string().trim().min(1),
   mentioned_employee_ids: optionalNullable(z.array(z.coerce.number().int().positive())),
-});
+}).openapi('IssueCommentRequest');
 export interface CommentInput {
   body: string;
   mentioned_employee_ids?: number[] | null;
@@ -169,10 +213,42 @@ export function toCommentInput(body: unknown): CommentInput {
   return bindAndValidate(commentBodySchema, body, 'comment body is required');
 }
 
-const labelBodySchema = z.object({
-  name: z.string().trim().min(1).max(50),
-  color: z.string().trim().regex(/^#[0-9a-fA-F]{6}$/, 'color must be a hex value like #6b7280').optional(),
-});
+export const issueCommentResponseSchema = z
+  .object({
+    id: z.number().int(),
+    issue_id: z.number().int(),
+    body: z.string(),
+    created_by: z.number().int().nullable(),
+    created_by_name: z.string().nullable(),
+    created_at: z.string().datetime(),
+  })
+  .openapi('IssueComment');
+
+export const issueActivityResponseSchema = z
+  .object({
+    id: z.number().int(),
+    issue_id: z.number().int(),
+    actor_id: z.number().int().nullable(),
+    actor_name: z.string().nullable(),
+    verb: z.string().openapi({ example: 'updated' }),
+    field: z.string().nullable(),
+    old_value: z.string().nullable(),
+    new_value: z.string().nullable(),
+    created_at: z.string().datetime(),
+  })
+  .openapi('IssueActivity');
+
+export const labelBodySchema = z
+  .object({
+    name: z.string().trim().min(1).max(50),
+    color: z
+      .string()
+      .trim()
+      .regex(/^#[0-9a-fA-F]{6}$/, 'color must be a hex value like #6b7280')
+      .optional()
+      .openapi({ example: '#6b7280', description: 'Hex color, defaults to #6b7280' }),
+  })
+  .openapi('IssueLabelRequest');
 export interface LabelInput {
   name: string;
   color?: string;
@@ -182,10 +258,12 @@ export function toLabelInput(body: unknown): LabelInput {
 }
 
 const LINK_TYPES = ['blocks', 'relates_to', 'duplicates'] as const;
-const linkBodySchema = z.object({
-  linked_issue_id: z.coerce.number().int().positive(),
-  link_type: z.enum(LINK_TYPES),
-});
+export const linkBodySchema = z
+  .object({
+    linked_issue_id: z.coerce.number().int().positive(),
+    link_type: z.enum(LINK_TYPES),
+  })
+  .openapi('IssueLinkRequest');
 export interface LinkInput {
   linked_issue_id: number;
   link_type: (typeof LINK_TYPES)[number];
@@ -193,6 +271,21 @@ export interface LinkInput {
 export function toLinkInput(body: unknown): LinkInput {
   return bindAndValidate(linkBodySchema, body, 'linked_issue_id and a valid link_type are required');
 }
+
+export const issueLinkResponseSchema = z
+  .object({
+    id: z.number().int(),
+    link_type: z.enum(LINK_TYPES),
+    label: z.string().openapi({
+      description: "Human-readable label resolved for whichever side this issue is on, e.g. 'blocks' vs 'is blocked by'.",
+      example: 'is blocked by',
+    }),
+    other_issue_id: z.number().int(),
+    other_issue_title: z.string(),
+    other_issue_status: z.string(),
+    created_at: z.string().datetime(),
+  })
+  .openapi('IssueLink');
 
 export interface AttachmentResponse {
   id: number;
@@ -204,3 +297,16 @@ export interface AttachmentResponse {
   uploaded_by_name: string | null;
   created_at: Date;
 }
+
+export const issueAttachmentResponseSchema = z
+  .object({
+    id: z.number().int(),
+    issue_id: z.number().int(),
+    file_name: z.string(),
+    mime_type: z.string(),
+    file_size: z.number().int().openapi({ description: 'Bytes' }),
+    uploaded_by: z.number().int().nullable(),
+    uploaded_by_name: z.string().nullable(),
+    created_at: z.string().datetime(),
+  })
+  .openapi('IssueAttachment');

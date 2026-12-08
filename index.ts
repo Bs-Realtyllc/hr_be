@@ -5,15 +5,14 @@ import express from "express";
 import cors from "cors";
 import cookieParser from "cookie-parser";
 import helmet from "helmet";
-import swaggerUi from "swagger-ui-express";
 import morgan from "morgan";
 import { enqueueAccessLog } from "./src/pkg/requestLogQueue";
 import { attachInboxSocket } from "./src/ws/inboxSocket";
 import { connectMongo } from "./src/config/mongodb";
-import { ensureAudioBucket, ensureTrackerBucket, ensureIssueAttachmentsBucket } from "./src/config/minio";
+import { ensureAudioBucket, ensureTrackerBucket, ensureIssueAttachmentsBucket, ensureInboxAttachmentsBucket } from "./src/config/minio";
 
 import { sql } from "drizzle-orm";
-import swaggerSpec from "./src/swagger";
+import { docsRouter } from "./src/openapi/docs.routes";
 import routes from "./src/routes";
 import { db } from "./src/config/database";
 import { renewWebhookChannelIfNeeded } from "./src/services/googleCalendar";
@@ -166,7 +165,8 @@ app.use("/api", trace, routes);
 app.get("/api/health", (req, res) =>
   res.json({ status: "ok", timestamp: new Date() }),
 );
-app.use("/api/swagger", swaggerUi.serve, swaggerUi.setup(swaggerSpec));
+// zod-to-openapi docs — see src/openapi/modules.ts for the full set of registered modules.
+app.use("/api/swagger", docsRouter);
 
 app.use(errorHandler);
 
@@ -195,6 +195,9 @@ async function start() {
   await ensureIssueAttachmentsBucket().catch((err: Error) =>
     console.warn("[minio] Issue attachments bucket init skipped:", err.message),
   );
+  await ensureInboxAttachmentsBucket().catch((err: Error) =>
+    console.warn("[minio] Inbox attachments bucket init skipped:", err.message),
+  );
 
   const httpServer = http.createServer(app);
 
@@ -207,7 +210,7 @@ async function start() {
   httpServer.listen(ENV.PORT, () => {
     console.log(`✔ Backend running     →  http://localhost:${ENV.PORT}`);
     console.log(
-      `✔ Swagger UI          →  http://localhost:${ENV.PORT}/api/swagger`,
+      `✔ API docs            →  http://localhost:${ENV.PORT}/api/swagger`,
     );
   });
 
