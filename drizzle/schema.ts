@@ -1023,9 +1023,16 @@ export const performanceReviews = mysqlTable("performance_reviews", {
 	improvements: text(),
 	managerComments: text("manager_comments"),
 	employeeComments: text("employee_comments"),
-	status: mysqlEnum(['draft','submitted','acknowledged']).default('draft'),
+	status: mysqlEnum(['draft','self_assess_requested','self_assessed','submitted','acknowledged']).default('draft'),
 	submittedAt: timestamp("submitted_at", { mode: 'date' }),
 	acknowledgedAt: timestamp("acknowledged_at", { mode: 'date' }),
+	// Self-assessment fields (3.1)
+	selfRatings: json("self_ratings").$type<Record<string, number>>(),
+	selfStrengths: text("self_strengths"),
+	selfImprovements: text("self_improvements"),
+	finalRating: decimal("final_rating", { precision: 2, scale: 1 }),
+	// Goal ratings (3.3) — key: goal_id (string), value: "met"|"partial"|"missed"
+	goalRatings: json("goal_ratings").$type<Record<string, 'met' | 'partial' | 'missed'>>(),
 	createdAt: timestamp("created_at", { mode: 'date' }).defaultNow(),
 	updatedAt: timestamp("updated_at", { mode: 'date' }).defaultNow().onUpdateNow(),
 	updatedBy: int("updated_by").references(() => employees.id, { onDelete: "set null" } ),
@@ -1038,6 +1045,36 @@ export const performanceReviews = mysqlTable("performance_reviews", {
 ]);
 export type PerformanceReview = typeof performanceReviews.$inferSelect;
 export type NewPerformanceReview = typeof performanceReviews.$inferInsert;
+
+// Performance Cycles (3.2)
+export const performanceCycles = mysqlTable("performance_cycles", {
+	id: int().autoincrement().notNull(),
+	name: varchar({ length: 200 }).notNull(),
+	periodLabel: varchar("period_label", { length: 50 }).notNull(),
+	dueDate: date("due_date", { mode: 'string' }).notNull(),
+	status: mysqlEnum(['active','completed','cancelled']).default('active'),
+	createdBy: int("created_by").references(() => employees.id, { onDelete: "set null" }),
+	createdAt: timestamp("created_at", { mode: 'date' }).defaultNow(),
+	updatedAt: timestamp("updated_at", { mode: 'date' }).defaultNow().onUpdateNow(),
+},
+(table) => [
+	index("idx_perf_cycles_status").on(table.status),
+	primaryKey({ columns: [table.id], name: "performance_cycles_id"}),
+]);
+export type PerformanceCycle = typeof performanceCycles.$inferSelect;
+export type NewPerformanceCycle = typeof performanceCycles.$inferInsert;
+
+// Cycle-Reviews join table (3.2)
+export const cycleReviews = mysqlTable("cycle_reviews", {
+	cycleId: int("cycle_id").notNull().references(() => performanceCycles.id, { onDelete: "cascade" }),
+	reviewId: int("review_id").notNull().references(() => performanceReviews.id, { onDelete: "cascade" }),
+},
+(table) => [
+	index("idx_cycle_reviews_review").on(table.reviewId),
+	primaryKey({ columns: [table.cycleId, table.reviewId], name: "cycle_reviews_pk"}),
+]);
+export type CycleReview = typeof cycleReviews.$inferSelect;
+export type NewCycleReview = typeof cycleReviews.$inferInsert;
 
 export const documents = mysqlTable("documents", {
 	id: int().autoincrement().notNull(),

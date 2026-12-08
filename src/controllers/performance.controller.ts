@@ -1,5 +1,6 @@
 import { Response } from 'express';
 import * as performanceService from '../services/performance.service';
+import * as cycleService from '../services/performanceCycle.service';
 import * as performanceDto from '../dtos/performance.dto';
 import asyncHandler from '../middleware/asyncHandler';
 import AppError from '../pkg/AppError';
@@ -42,5 +43,61 @@ export const acknowledge = asyncHandler(async (req: any, res: Response) => {
 
 export const remove = asyncHandler(async (req: any, res: Response) => {
   await performanceService.remove(req.params.id, req.user);
+  res.json({ success: true });
+});
+
+// ─────────────────────────────────────────────
+//  Growth (Module 3) handlers
+// ─────────────────────────────────────────────
+
+export const requestSelfAssess = asyncHandler(async (req: any, res: Response) => {
+  await performanceService.requestSelfAssess(req.params.id, req.user);
+  res.json({ success: true });
+});
+
+export const submitSelfAssess = asyncHandler(async (req: any, res: Response) => {
+  const input = performanceDto.toSelfAssessInput(req.body);
+  await performanceService.submitSelfAssess(req.params.id, input, req.user);
+  res.json({ success: true });
+});
+
+export const updateFinalRating = asyncHandler(async (req: any, res: Response) => {
+  const finalRating = parseFloat(req.body.final_rating);
+  if (isNaN(finalRating) || finalRating < 0 || finalRating > 5) {
+    throw new AppError('final_rating must be a number between 0 and 5', 400);
+  }
+  const goalRatings = req.body.goal_ratings ?? null;
+  await performanceService.updateFinalRating(req.params.id, finalRating, goalRatings, req.user);
+  res.json({ success: true });
+});
+
+export const calibrationList = asyncHandler(async (req: any, res: Response) => {
+  const { cycle_id } = req.query;
+  const rows = await performanceService.listCalibration(req.user, cycle_id);
+  res.json(rows);
+});
+
+// ─── Cycle controllers ───────────────────────
+
+export const listCycles = asyncHandler(async (req: any, res: Response) => {
+  const { status } = req.query;
+  const rows = await cycleService.listCycles(req.user, status);
+  res.json(rows);
+});
+
+export const createCycle = asyncHandler(async (req: any, res: Response) => {
+  const input = performanceDto.toCycleCreateInput(req.body);
+  const id = await cycleService.createCycle(input, req.user);
+  res.status(201).json({ id });
+});
+
+export const getCycle = asyncHandler(async (req: any, res: Response) => {
+  const data = await cycleService.getCycle(req.params.id, req.user);
+  res.json(data);
+});
+
+export const updateCycle = asyncHandler(async (req: any, res: Response) => {
+  const input = performanceDto.toCycleUpdateInput(req.body);
+  await cycleService.updateCycle(req.params.id, input, req.user);
   res.json({ success: true });
 });

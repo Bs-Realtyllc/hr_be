@@ -239,6 +239,20 @@
       "when": 1795871641618,
       "tag": "0033_calendar_time_zone",
       "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "5",
+      "when": 1795871701618,
+      "tag": "0034_livekit_and_recurrence",
+      "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "5",
+      "when": 1795872000000,
+      "tag": "0035_growth_performance",
+      "breakpoints": true
     }
   ]
 }
