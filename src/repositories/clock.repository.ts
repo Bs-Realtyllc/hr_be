@@ -2,7 +2,7 @@ import { employeeClockPauses, employeeDailyClock, employees } from "../../drizzl
 import { db } from "../config/database";
 import AppError from "../pkg/AppError";
 import { nepalDateString, NEPAL_END_OF_DAY_UTC_OFFSET_SECONDS } from "../pkg/timezone";
-import { and, eq, inArray, asc, desc, isNull, sql } from "drizzle-orm";
+import { and, eq, inArray, asc, desc, isNull, sql, SQL } from "drizzle-orm";
 
 export interface AttendanceFilters {
   employeeId?: number;
@@ -111,8 +111,11 @@ export async function addClockIn(empId: number, coords: coordsType, source: 'web
     .where(eq(employeeDailyClock.id, insertId));
   return row;
 }
-export async function getClock(empId: number, today: string) {
-const row = await db
+// Shift rows joined with their pauses (one row per pause, or one bare row
+// for a shift with none), filtered by `where`. Shared by getClock and
+// getOpenShiftWithPauses so both return exactly the same shape.
+function selectShiftsWithPauses(where: SQL | undefined) {
+  return db
   .select({
     id: employeeClockPauses.id,
     clock_id: employeeDailyClock.id,
@@ -135,12 +138,27 @@ const row = await db
     employeeClockPauses,
     eq(employeeDailyClock.id, employeeClockPauses.clockId)
   )
-  .where(and(eq(employeeDailyClock.employeeId, empId), eq(employeeDailyClock.clockDate, today) ))
+  .where(where)
   .orderBy(asc(employeeClockPauses.createdAt));
+}
+
+export async function getClock(empId: number, today: string) {
+  const row = await selectShiftsWithPauses(
+    and(eq(employeeDailyClock.employeeId, empId), eq(employeeDailyClock.clockDate, today)),
+  );
   if (!row) {
     throw new AppError(`No clock-in record found for ${today}.`, 404);
   }
   return row;
+}
+
+// The employee's open shift (if any) with its pauses, whatever date it
+// started on. getClock alone misses a shift that started before Nepal
+// midnight and hasn't been auto-closed yet (the job runs hourly).
+export async function getOpenShiftWithPauses(empId: number) {
+  return selectShiftsWithPauses(
+    and(eq(employeeDailyClock.employeeId, empId), isNull(employeeDailyClock.clockOut)),
+  );
 }
 
 // One specific shift (by its own id), with pauses — used to let an
@@ -386,3 +404,44 @@ export async function getAttendance(
   return { data, total, page, limit };
 }
  
+export interface ShiftTimeRow {
+  clockId: number;
+  employeeId: number;
+  clockDate: string;
+  clockIn: Date;
+  clockOut: Date | null;
+  source: 'web' | 'desktop';
+  pauseSeconds: number;
+}
+
+// One row per shift in [from, to] (inclusive, on clock_date) with its total
+// paused seconds already summed — feeds GET /clock/stats and /clock/chart.
+// A pause still open counts up to the shift's clock_out, or up to now if the
+// shift itself is still open. Without employeeId it covers every employee
+// except terminated ones (same roster rule as the rest of the app).
+export async function getShiftTimes(from: string, to: string, employeeId?: number): Promise<ShiftTimeRow[]> {
+  const conditions = [
+    sql`${employeeDailyClock.clockDate} >= ${from}`,
+    sql`${employeeDailyClock.clockDate} <= ${to}`,
+    employeeId
+      ? eq(employeeDailyClock.employeeId, employeeId)
+      : sql`${employees.status} NOT IN ('terminated')`,
+  ];
+
+  return db
+    .select({
+      clockId: employeeDailyClock.id,
+      employeeId: employeeDailyClock.employeeId,
+      clockDate: employeeDailyClock.clockDate,
+      clockIn: employeeDailyClock.clockIn,
+      clockOut: employeeDailyClock.clockOut,
+      source: employeeDailyClock.source,
+      pauseSeconds: sql<number>`COALESCE(SUM(GREATEST(0, TIMESTAMPDIFF(SECOND, ${employeeClockPauses.pause}, COALESCE(${employeeClockPauses.resume}, ${employeeDailyClock.clockOut}, CURRENT_TIMESTAMP)))), 0)`.mapWith(Number),
+    })
+    .from(employeeDailyClock)
+    .innerJoin(employees, eq(employeeDailyClock.employeeId, employees.id))
+    .leftJoin(employeeClockPauses, eq(employeeClockPauses.clockId, employeeDailyClock.id))
+    .where(and(...conditions))
+    .groupBy(employeeDailyClock.id)
+    .orderBy(asc(employeeDailyClock.clockDate));
+}

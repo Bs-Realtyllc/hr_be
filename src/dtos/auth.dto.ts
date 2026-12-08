@@ -1,9 +1,8 @@
 import '../openapi/zod-extend';
 import { z } from 'zod';
-import AppError from '../pkg/AppError';
 import { bindAndValidate } from '../pkg/validation';
 
-const ALLOWED_DOMAINS = ['bsrealtyllc.com', 'gitgi.com', 'gmail.com', 'student.ioepc.edu.np'];
+const ALLOWED_DOMAINS = ['bsrealtyllc.com', 'gitgi.com', 'gmail.com'];
 
 export interface LoginInput {
   email: string;
@@ -46,18 +45,22 @@ export const requiresTwoFactorResponseSchema = z
 
 export const messageResponseSchema = z.object({ message: z.string() }).openapi('MessageResponse');
 
-export function toLoginInput(body: unknown): LoginInput {
-  const { email, password } = bindAndValidate(loginSchema, body, 'Email and password required');
+const allowedDomainSchema = z
+  .string()
+  .refine((email) => ALLOWED_DOMAINS.includes(email.split('@')[1].toLowerCase()), {
+    message: 'Access restricted to organization members only. Please use your company email.',
+  });
 
-  const domain = email.split('@')[1]?.toLowerCase();
-  if (!ALLOWED_DOMAINS.includes(domain)) {
-    throw new AppError('Access restricted to organization members only. Please use your company email.', 403);
-  }
+export function toLoginInput(body: unknown): LoginInput {
+  // 1. Shape + email format (400)
+  const { email, password } = bindAndValidate(loginSchema, body);
+  // 2. Domain allow-list (403) — only runs once the email is known to be valid
+  bindAndValidate(allowedDomainSchema, email, undefined, 403);
   return { email, password };
 }
 
 export interface ChangePasswordInput {
-  current_password?: string;
+  current_password: string;
   new_password: string;
 }
 export const changePasswordSchema = z
@@ -68,7 +71,9 @@ export const changePasswordSchema = z
   .openapi('ChangePasswordRequest');
 
 export function toChangePasswordInput(body: unknown): ChangePasswordInput {
-  return bindAndValidate(changePasswordSchema, body, 'New password must be at least 6 characters');
+  // No fixed message: the first failing field's message is returned, and
+  // current_password is declared first so it's checked first.
+  return bindAndValidate(changePasswordSchema, body);
 }
 
 export interface ForgotPasswordInput {
@@ -79,7 +84,8 @@ export const forgotPasswordSchema = z
   .openapi('ForgotPasswordRequest');
 
 export function toForgotPasswordInput(body: unknown): ForgotPasswordInput {
-  return bindAndValidate(forgotPasswordSchema, body, 'Email required');
+  const { email } = bindAndValidate(forgotPasswordSchema, body);
+  return { email };
 }
 
 export interface ResetPasswordInput {
