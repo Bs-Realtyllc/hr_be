@@ -10,7 +10,7 @@ export interface LoginInput {
 }
 export const loginSchema = z
   .object({
-    email: z.string().trim().min(1).openapi({ description: 'Must be on an allowed organization domain' }),
+    email: z.string().trim().min(1).email().openapi({ description: 'Must be on an allowed organization domain' }),
     password: z.string().min(1),
   })
   .openapi('LoginRequest');
@@ -47,7 +47,7 @@ export const messageResponseSchema = z.object({ message: z.string() }).openapi('
 
 const allowedDomainSchema = z
   .string()
-  .refine((email) => ALLOWED_DOMAINS.includes(email.split('@')[1].toLowerCase()), {
+  .refine((email) => ALLOWED_DOMAINS.includes((email.split('@')[1] ?? '').toLowerCase()), {
     message: 'Access restricted to organization members only. Please use your company email.',
   });
 
@@ -60,7 +60,7 @@ export function toLoginInput(body: unknown): LoginInput {
 }
 
 export interface ChangePasswordInput {
-  current_password: string;
+  current_password?: string;
   new_password: string;
 }
 export const changePasswordSchema = z
