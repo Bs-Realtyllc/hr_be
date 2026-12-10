@@ -631,6 +631,63 @@ const PROFILE_COLUMNS = {
   
 };
 
+// Every employees-table column except secrets (password hash, 2FA secret and
+// backup codes), for the admin/lead Excel export. Includes terminated employees.
+const EXPORT_COLUMNS = {
+  id: employees.id,
+  employee_id: employees.employeeId,
+  name: employees.name,
+  email: employees.email,
+  secondary_email: employees.secondaryEmail,
+  phone: employees.phone,
+  gender: employees.gender,
+  dob: employees.dob,
+  nationality: employees.nationality,
+  role: employees.role,
+  status: employees.status,
+  designation: designations.title,
+  department: departments.name,
+  manager: manager.name,
+  start_date: employees.startDate,
+  work_location: employees.workLocation,
+  work_hours: employees.workHours,
+  timezone: employees.timezone,
+  salary: employees.salary,
+  pay_frequency: employees.payFrequency,
+  current_address: employees.currentAddress,
+  permanent_address: employees.permanentAddress,
+  emergency_contact_name: employees.emergencyContactName,
+  emergency_contact_relation: employees.emergencyContactRelation,
+  emergency_contact_phone: employees.emergencyContactPhone,
+  emergency_contact_email: employees.emergencyContactEmail,
+  emergency_contact_address: employees.emergencyContactAddress,
+  account_holder_name: employees.accountHolderName,
+  account_number: employees.accountNumber,
+  account_type: employees.accountType,
+  bank_name: employees.bankName,
+  bank_branch_name: employees.bankBranchName,
+  pan_no: employees.panNo,
+  github_url: employees.githubUrl,
+  linkedin_url: employees.linkedinUrl,
+  portfolio_url: employees.portfolioUrl,
+  discord_username: employees.discordUsername,
+  education_info: employees.educationInfo,
+  previous_experience_info: employees.previousExperienceInfo,
+  leave_policy_accepted: employees.leavePolicyAccepted,
+  leave_policy_accepted_at: employees.leavePolicyAcceptedAt,
+  two_factor_enabled: employees.twoFactorEnabled,
+};
+
+export async function findAllForExport() {
+  return db
+    .select(EXPORT_COLUMNS)
+    .from(employees)
+    .leftJoin(designations, eq(employees.designationId, designations.id))
+    .leftJoin(departments, eq(employees.departmentId, departments.id))
+    .leftJoin(manager, eq(employees.managerId, manager.id))
+    .orderBy(employees.name);
+}
+
 export async function findProfileById(id: number | string) {
   const rows = await withDocJoins(
     db

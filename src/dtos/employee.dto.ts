@@ -168,6 +168,80 @@ export const bulkCreateResponseSchema = z
   .object({ data: z.array(bulkCreatedItemSchema) })
   .openapi('EmployeeBulkCreateResponse');
 
+const educationInfoEntrySchema = z
+  .object({
+    education_level: z.string(),
+    institution_name: z.string(),
+    field_of_study: z.string(),
+    still_enrolled: z.boolean(),
+    graduation_date: z.string().nullable().openapi({ description: 'YYYY-MM-DD' }),
+    certificate: z.string().nullable().openapi({ description: 'Stored file path/url, null if none uploaded.' }),
+  })
+  .openapi('EmployeeEducationInfoEntry');
+
+const previousExperienceEntrySchema = z
+  .object({
+    company: z.string(),
+    role: z.string(),
+    start_date: z.string(),
+    end_date: z.string().nullable(),
+    employment_type: z.enum(['part-time', 'full-time']),
+    work_location: z.enum(['remote', 'onsite', 'hybrid']),
+    description: z.string().nullable(),
+    experience_letter: z.string().nullable(),
+    still_working: z.boolean(),
+  })
+  .openapi('EmployeePreviousExperienceEntry');
+
+export const employeeExportRowSchema = z
+  .object({
+    id: z.number().int().openapi({ example: 7 }),
+    employee_id: z.string().nullable().openapi({ example: 'GIT-0007' }),
+    name: z.string().openapi({ example: 'Sita Sharma' }),
+    email: z.string().email(),
+    secondary_email: z.string().email().nullable(),
+    phone: z.string().nullable(),
+    gender: z.enum(GENDERS).nullable(),
+    dob: z.string().nullable(),
+    nationality: z.string().nullable(),
+    role: employeeRoleSchema,
+    status: employeeStatusSchema,
+    designation: z.string().nullable().openapi({ example: 'Software Engineer' }),
+    department: z.string().nullable().openapi({ example: 'Engineering' }),
+    manager: z.string().nullable().openapi({ description: "Manager's name." }),
+    start_date: z.string().nullable(),
+    work_location: z.enum(['remote', 'onsite', 'hybrid']).nullable(),
+    work_hours: z.string().nullable().openapi({ example: '9 AM - 5 PM' }),
+    timezone: z.string().nullable().openapi({ example: 'UTC' }),
+    salary: z.string().nullable().openapi({ description: 'Decimal string. null if none is set.' }),
+    pay_frequency: z.enum(['monthly', 'biweekly', 'weekly']).nullable(),
+    current_address: z.string().nullable(),
+    permanent_address: z.string().nullable(),
+    emergency_contact_name: z.string().nullable(),
+    emergency_contact_relation: z.string().nullable(),
+    emergency_contact_phone: z.string().nullable(),
+    emergency_contact_email: z.string().nullable(),
+    emergency_contact_address: z.string().nullable(),
+    account_holder_name: z.string().nullable(),
+    account_number: z.string().nullable(),
+    account_type: z.string().nullable(),
+    bank_name: z.string().nullable(),
+    bank_branch_name: z.string().nullable(),
+    pan_no: z.string().nullable(),
+    github_url: z.string().nullable(),
+    linkedin_url: z.string().nullable(),
+    portfolio_url: z.string().nullable(),
+    discord_username: z.string().nullable(),
+    education_info: z.array(educationInfoEntrySchema).nullable(),
+    previous_experience_info: z.array(previousExperienceEntrySchema).nullable(),
+    leave_policy_accepted: z.boolean().nullable(),
+    leave_policy_accepted_at: z.string().datetime().nullable(),
+    two_factor_enabled: z.boolean(),
+  })
+  .openapi('EmployeeExportRow', {
+    description: 'Every employees-table column except password hash and 2FA secret/backup codes.',
+  });
+
 const payrollAdjustmentItemSchema = z
   .object({
     title: z.string().openapi({ example: 'Leave Deduction — 2 day(s) beyond sick balance' }),

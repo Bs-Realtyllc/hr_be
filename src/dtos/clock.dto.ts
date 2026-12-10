@@ -164,3 +164,28 @@ export const attendanceQuerySchema = z.object({
   limit: z.number().int().min(1).max(100).optional().openapi({ description: 'Values above 100 are capped at 100.', default: 20 }),
   sortDir: z.enum(['asc', 'desc']).optional().openapi({ description: 'Sorted by clock-in time.', default: 'desc' }),
 });
+
+export const clockRangeQuerySchema = z
+  .object({
+    from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).openapi({ description: 'Inclusive start date, YYYY-MM-DD.', example: '2026-12-01' }),
+    to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).openapi({ description: 'Inclusive end date, YYYY-MM-DD. Must be on or after `from`.', example: '2026-12-07' }),
+  })
+  .openapi('ClockRangeQuery');
+
+export const clockStatsResponseSchema = z
+  .object({
+    total_minutes: z.number().int().openapi({ description: 'active_minutes + break_minutes.', example: 2520 }),
+    active_minutes: z.number().int().openapi({ example: 2280 }),
+    break_minutes: z.number().int().openapi({ example: 240 }),
+  })
+  .openapi('ClockStats');
+
+export const clockChartPointSchema = z
+  .object({
+    date: z.string().openapi({ description: 'clock_date, YYYY-MM-DD.', example: '2026-12-01' }),
+    active_minutes: z.number().int().openapi({ example: 456 }),
+    break_minutes: z.number().int().openapi({ example: 48 }),
+  })
+  .openapi('ClockChartPoint');
+
+export const clockChartResponseSchema = z.array(clockChartPointSchema).openapi('ClockChart');
