@@ -8,6 +8,7 @@ import {
   employeeResponseSchema,
   employeeNameItemSchema,
   payrollSummarySchema,
+  employeeExportRowSchema,
 } from './employee.dto';
 
 const idParam = z.object({ id: z.number().int() });
@@ -60,6 +61,19 @@ createApiDoc({
   response: z.array(employeeNameItemSchema),
   successDescription: 'Names',
   auth: true,
+});
+
+createApiDoc({
+  method: 'get',
+  path: '/api/employees/export',
+  tags: ['Employees'],
+  summary: 'Export all employee records',
+  description:
+    'Admin or lead. Every employee (terminated included), sorted by name, with every employees-table column except password hash and 2FA secrets, plus designation, department and manager names. Used by the Team Directory "Export Report" Excel download.',
+  response: z.array(employeeExportRowSchema),
+  successDescription: 'Employee rows',
+  auth: true,
+  roles: ['admin', 'lead'],
 });
 
 createApiDoc({
