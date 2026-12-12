@@ -4,7 +4,6 @@
 src/db/
 ├── migrate.ts              Runner: applies pending drizzle-kit migrations
 ├── mongo/                   Mongoose models (inbox messages live in MongoDB)
-├── seed/                    Demo/dev seed data (run manually, never by migrate.ts)
 └── create-admin.ts         One-off script: create an admin employee account
 ```
 
@@ -40,17 +39,6 @@ Drizzle keys are camelCase (`employeeId`); DB columns stay snake_case (`employee
 
 `drizzle/migrations/0000_baseline.sql` creates the whole schema from scratch; every
 later migration should only add, alter or drop on top of it.
-
-## Seed data (`seed/`)
-
-- `seed/seed.sql` is demo/dev data only — it is **not** run automatically.
-  Apply it manually after migrating:
-  ```
-  mysql -u root -p hr_platform < src/db/seed/seed.sql
-  ```
-- Add new seed files here as `seed/<description>.sql` if a separate dataset is needed
-  (e.g. per-environment fixtures); keep them idempotent (`INSERT IGNORE`) since they
-  may be re-run.
 
 ## Partitioned log tables
 

@@ -12,13 +12,14 @@ ALTER TABLE `performance_reviews`
     'submitted',
     'acknowledged'
   ) NOT NULL DEFAULT 'draft';
-
+--> statement-breakpoint
 ALTER TABLE `performance_reviews`
   ADD COLUMN IF NOT EXISTS `self_ratings`    json          NULL,
   ADD COLUMN IF NOT EXISTS `self_strengths`  text          NULL,
   ADD COLUMN IF NOT EXISTS `self_improvements` text        NULL,
   ADD COLUMN IF NOT EXISTS `final_rating`    decimal(2,1)  NULL,
   ADD COLUMN IF NOT EXISTS `goal_ratings`    json          NULL;
+--> statement-breakpoint
 
 -- 2. Create performance_cycles table
 CREATE TABLE IF NOT EXISTS `performance_cycles` (
@@ -35,6 +36,7 @@ CREATE TABLE IF NOT EXISTS `performance_cycles` (
   CONSTRAINT `performance_cycles_created_by_fk`
     FOREIGN KEY (`created_by`) REFERENCES `employees` (`id`) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+--> statement-breakpoint
 
 -- 3. Create cycle_reviews join table
 CREATE TABLE IF NOT EXISTS `cycle_reviews` (
