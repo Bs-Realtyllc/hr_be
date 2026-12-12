@@ -13,6 +13,9 @@ import {
   clockTodayResponseSchema,
   attendanceResponseSchema,
   attendanceQuerySchema,
+  clockRangeQuerySchema,
+  clockStatsResponseSchema,
+  clockChartResponseSchema,
 } from './clock.dto';
 
 const dateQuery = z.object({ date: z.string().optional().openapi({ description: 'YYYY-MM-DD. Defaults to today in Nepal time (UTC+5:45).' }) });
@@ -140,4 +143,36 @@ createApiDoc({
   response: attendanceResponseSchema,
   successDescription: 'Attendance page',
   auth: true,
+});
+
+const clockRangeScope =
+  'Admin and lead get the total across every employee; employee and intern get only their own time. Active time follows the attendance-list policy: a closed desktop shift counts its verified (screenshot-backed) seconds, any other shift is wall-clock time minus pauses (an open shift counts up to now).';
+const clockRangeErrors = {
+  400: 'from or to missing, not a valid YYYY-MM-DD date, or from is after to',
+};
+
+createApiDoc({
+  method: 'get',
+  path: '/api/clock/stats',
+  tags: ['Clock'],
+  summary: 'Total, active and break time over a date range',
+  description: `Sums clocked time over every shift whose clock_date falls in [from, to], rounded to whole minutes. ${clockRangeScope}`,
+  query: clockRangeQuerySchema,
+  response: clockStatsResponseSchema,
+  successDescription: 'Time totals',
+  auth: true,
+  errors: clockRangeErrors,
+});
+
+createApiDoc({
+  method: 'get',
+  path: '/api/clock/chart',
+  tags: ['Clock'],
+  summary: 'Active and break time per day over a date range',
+  description: `One entry per clock_date that has at least one shift, sorted ascending; days with no shifts are omitted. Split shifts on the same day (and, for admin/lead, every employee's shifts) are summed into that day. ${clockRangeScope}`,
+  query: clockRangeQuerySchema,
+  response: clockChartResponseSchema,
+  successDescription: 'Per-day time',
+  auth: true,
+  errors: clockRangeErrors,
 });

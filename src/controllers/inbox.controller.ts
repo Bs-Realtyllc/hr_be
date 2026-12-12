@@ -1,7 +1,7 @@
 import { Response } from 'express';
 import asyncHandler from '../middleware/asyncHandler';
 import * as inboxService from '../services/inbox.service';
-import { uploadAudioToMinio, streamAudioFromMinio } from '../services/minio.service';
+import { uploadAudioToMinio, streamAudioFromMinio, streamInboxAttachmentFromMinio } from '../services/minio.service';
 import { signMediaToken } from '../middleware/auth';
 
 /* ── Categories ───────────────────────────────────────────── */
@@ -126,6 +126,17 @@ export const sendMessage = asyncHandler(async (req: any, res: Response) => {
   res.status(201).json(msg);
 });
 
+export const uploadChannelAttachment = asyncHandler(async (req: any, res: Response) => {
+  if (!req.file) throw Object.assign(new Error('No file uploaded'), { status: 400 });
+  const channelId = parseInt(req.params.channelId, 10);
+  const msg = await inboxService.sendMessageWithAttachment(req.user, channelId, req.file, req.body.content ?? '');
+
+  const io = req.app.get('io');
+  if (io) io.to(`channel:${channelId}`).emit('message:new', msg);
+
+  res.status(201).json(msg);
+});
+
 export const editMessage = asyncHandler(async (req: any, res: Response) => {
   const messageId = req.params.messageId as string;
   const { content } = req.body;
@@ -193,6 +204,25 @@ export const sendDm = asyncHandler(async (req: any, res: Response) => {
   }
 
   res.status(201).json(result);
+});
+
+export const uploadDmAttachment = asyncHandler(async (req: any, res: Response) => {
+  if (!req.file) throw Object.assign(new Error('No file uploaded'), { status: 400 });
+  const partnerId = parseInt(req.params.partnerId, 10);
+  const msg = await inboxService.sendDmWithAttachment(req.user, partnerId, req.file, req.body.content ?? '');
+
+  const io = req.app.get('io');
+  if (io) {
+    // Field names match what the frontend's dm:new handler reads (from/from_name/to),
+    // not msg's own from_employee_id/author_name — same shape sendDm's payload uses.
+    const payload = { ...msg, from: req.user.id, from_name: req.user.name, to: partnerId };
+    io.to(`user:${partnerId}`).emit('dm:new', payload);
+    // Also notify the sender's other open tabs, same as the dm:send socket handler —
+    // the frontend dedupes by message id once this tab's own HTTP response lands.
+    io.to(`user:${req.user.id}`).emit('dm:new', payload);
+  }
+
+  res.status(201).json(msg);
 });
 
 export const editDm = asyncHandler(async (req: any, res: Response) => {
@@ -325,6 +355,27 @@ export const streamAudio = asyncHandler(async (req: any, res: Response) => {
   } catch (err: any) {
     if (err?.code === 'NoSuchKey' || err?.message?.includes('NoSuchKey')) {
       throw Object.assign(new Error('Audio not found'), { status: 404 });
+    }
+    throw err;
+  }
+});
+
+/* ── Attachment proxy (streams MinIO → browser, no CORS issues) ── */
+
+export const streamAttachment = asyncHandler(async (req: any, res: Response) => {
+  const key = req.params.key as string;
+  if (!key || key.includes('..') || key.includes('/')) {
+    throw Object.assign(new Error('Invalid attachment key'), { status: 400 });
+  }
+  try {
+    const { stream, size, contentType } = await streamInboxAttachmentFromMinio(key);
+    res.setHeader('Content-Type', contentType);
+    res.setHeader('Content-Length', size);
+    res.setHeader('Cache-Control', 'private, max-age=3600');
+    stream.pipe(res);
+  } catch (err: any) {
+    if (err?.code === 'NoSuchKey' || err?.message?.includes('NoSuchKey')) {
+      throw Object.assign(new Error('Attachment not found'), { status: 404 });
     }
     throw err;
   }

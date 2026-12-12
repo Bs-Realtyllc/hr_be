@@ -8,7 +8,7 @@ export interface LoginInput {
 }
 export const loginSchema = z
   .object({
-    email: z.string().trim().min(1).openapi({ description: 'Must be on an allowed organization domain' }),
+    email: z.string().trim().min(1).email().openapi({ description: 'Must be on an allowed organization domain' }),
     password: z.string().min(1),
   })
   .openapi('LoginRequest');
@@ -61,7 +61,9 @@ export const changePasswordSchema = z
   .openapi('ChangePasswordRequest');
 
 export function toChangePasswordInput(body: unknown): ChangePasswordInput {
-  return bindAndValidate(changePasswordSchema, body, 'New password must be at least 6 characters');
+  // No fixed message: the first failing field's message is returned, and
+  // current_password is declared first so it's checked first.
+  return bindAndValidate(changePasswordSchema, body);
 }
 
 export interface ForgotPasswordInput {
@@ -72,7 +74,8 @@ export const forgotPasswordSchema = z
   .openapi('ForgotPasswordRequest');
 
 export function toForgotPasswordInput(body: unknown): ForgotPasswordInput {
-  return bindAndValidate(forgotPasswordSchema, body, 'Email required');
+  const { email } = bindAndValidate(forgotPasswordSchema, body);
+  return { email };
 }
 
 export interface ResetPasswordInput {

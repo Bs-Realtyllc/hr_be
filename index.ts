@@ -9,7 +9,7 @@ import morgan from "morgan";
 import { enqueueAccessLog } from "./src/pkg/requestLogQueue";
 import { attachInboxSocket } from "./src/ws/inboxSocket";
 import { connectMongo } from "./src/config/mongodb";
-import { ensureAudioBucket, ensureTrackerBucket, ensureIssueAttachmentsBucket } from "./src/config/minio";
+import { ensureAudioBucket, ensureTrackerBucket, ensureIssueAttachmentsBucket, ensureInboxAttachmentsBucket } from "./src/config/minio";
 
 import { sql } from "drizzle-orm";
 import { docsRouter } from "./src/openapi/docs.routes";
@@ -194,6 +194,9 @@ async function start() {
   );
   await ensureIssueAttachmentsBucket().catch((err: Error) =>
     console.warn("[minio] Issue attachments bucket init skipped:", err.message),
+  );
+  await ensureInboxAttachmentsBucket().catch((err: Error) =>
+    console.warn("[minio] Inbox attachments bucket init skipped:", err.message),
   );
 
   const httpServer = http.createServer(app);

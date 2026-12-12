@@ -1,6 +1,7 @@
 import { AccessToken } from 'livekit-server-sdk';
 import * as repo       from '../repositories/inbox.repository';
 import * as mongoRepo  from '../repositories/inbox.mongo.repository';
+import * as minioSvc   from './minio.service';
 
 interface AuthUser { id: number; name: string; role: string; }
 
@@ -157,6 +158,18 @@ export async function getMessages(channelId: number, limit = 50, before?: string
   return mongoRepo.listChannelMessages(channelId, limit, beforeDate);
 }
 
+/** Shared by sendMessage and sendMessageWithAttachment — a channel's type
+ *  gates who may post in it regardless of whether the post carries a file. */
+async function assertCanPostInChannel(user: AuthUser, channelId: number) {
+  const channel = await repo.findChannelById(channelId);
+  if (!channel) throw Object.assign(new Error('Channel not found'), { status: 404 });
+  if (channel.type === 'voice') throw Object.assign(new Error('Cannot send messages in voice channels'), { status: 400 });
+  if (channel.type === 'announcement' && user.role !== 'admin' && user.role !== 'lead') {
+    throw Object.assign(new Error('Only admins/leads can post in announcement channels'), { status: 403 });
+  }
+  return channel;
+}
+
 export async function sendMessage(
   user: AuthUser,
   channelId: number,
@@ -167,12 +180,7 @@ export async function sendMessage(
   if (!trimmed) throw Object.assign(new Error('Message cannot be empty'), { status: 400 });
   if (trimmed.length > 4000) throw Object.assign(new Error('Message too long (max 4000 chars)'), { status: 400 });
 
-  const channel = await repo.findChannelById(channelId);
-  if (!channel) throw Object.assign(new Error('Channel not found'), { status: 404 });
-  if (channel.type === 'voice') throw Object.assign(new Error('Cannot send messages in voice channels'), { status: 400 });
-  if (channel.type === 'announcement' && user.role !== 'admin' && user.role !== 'lead') {
-    throw Object.assign(new Error('Only admins/leads can post in announcement channels'), { status: 403 });
-  }
+  await assertCanPostInChannel(user, channelId);
 
   const authorDesignation = await repo.getEmployeeDesignation(user.id).catch(() => '');
 
@@ -186,6 +194,32 @@ export async function sendMessage(
   const id = await mongoRepo.insertChannelMessage({
     channelId, employeeId: user.id, authorName: user.name, authorDesignation,
     content: trimmed, replyToId, replyToContent, replyToAuthor,
+  });
+
+  return mongoRepo.getFullChannelMessageById(id) ?? { id };
+}
+
+const MAX_ATTACHMENT_CAPTION = 1000;
+
+export async function sendMessageWithAttachment(
+  user: AuthUser,
+  channelId: number,
+  file: { buffer: Buffer; mimetype: string; originalname: string; size: number },
+  caption: string,
+) {
+  const trimmed = caption.trim();
+  if (trimmed.length > MAX_ATTACHMENT_CAPTION) {
+    throw Object.assign(new Error(`Caption too long (max ${MAX_ATTACHMENT_CAPTION} chars)`), { status: 400 });
+  }
+  await assertCanPostInChannel(user, channelId);
+
+  const objectKey = await minioSvc.uploadInboxAttachmentToMinio(file.buffer, file.mimetype, file.originalname);
+  const authorDesignation = await repo.getEmployeeDesignation(user.id).catch(() => '');
+
+  const id = await mongoRepo.insertChannelMessage({
+    channelId, employeeId: user.id, authorName: user.name, authorDesignation,
+    content: trimmed,
+    attachments: [{ objectKey, fileName: file.originalname, mimeType: file.mimetype, fileSize: file.size }],
   });
 
   return mongoRepo.getFullChannelMessageById(id) ?? { id };
@@ -278,6 +312,31 @@ export async function sendDm(user: AuthUser, toEmployeeId: number, content: stri
     authorName: user.name,
   });
   return { id };
+}
+
+export async function sendDmWithAttachment(
+  user: AuthUser,
+  toEmployeeId: number,
+  file: { buffer: Buffer; mimetype: string; originalname: string; size: number },
+  caption: string,
+) {
+  const trimmed = caption.trim();
+  if (trimmed.length > MAX_ATTACHMENT_CAPTION) {
+    throw Object.assign(new Error(`Caption too long (max ${MAX_ATTACHMENT_CAPTION} chars)`), { status: 400 });
+  }
+  if (user.id === toEmployeeId) throw Object.assign(new Error('Cannot DM yourself'), { status: 400 });
+
+  const objectKey = await minioSvc.uploadInboxAttachmentToMinio(file.buffer, file.mimetype, file.originalname);
+
+  const id = await mongoRepo.insertDmMessage({
+    fromEmployeeId: user.id,
+    toEmployeeId,
+    content: trimmed,
+    authorName: user.name,
+    attachments: [{ objectKey, fileName: file.originalname, mimeType: file.mimetype, fileSize: file.size }],
+  });
+
+  return mongoRepo.getFullDmMessageById(id) ?? { id };
 }
 
 export async function editDm(user: AuthUser, messageId: string, content: string) {

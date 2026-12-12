@@ -56,6 +56,7 @@ export async function getJoinToken(eventId: number, user: AuthUser) {
     userId: user.id,
     userName: user.name,
     endDatetime: (event as any).end_datetime,
+    role: user.role,
   });
 
   return { token, url: livekitSvc.getServerUrl(), room: event.livekit_room_name };

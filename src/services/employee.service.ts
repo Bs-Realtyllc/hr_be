@@ -93,6 +93,10 @@ export async function list() {
   return employeeRepo.findAllActive();
 }
 
+export async function listForExport() {
+  return employeeRepo.findAllForExport();
+}
+
 export async function listAllNames() {
   return employeeRepo.findAllActiveNames();
 }
