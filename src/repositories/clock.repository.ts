@@ -94,7 +94,9 @@ export async function addClockIn(empId: number, coords: coordsType, source: 'web
   try {
     const [result] = await db
       .insert(employeeDailyClock)
-      .values({ employeeId: empId, clockDate: nepalDateString(), clockInLat: coords.lat, clockInLng: coords.lng, source });
+      // Time set here, not by the column default: MySQL's NOW() follows the server's time zone, while
+      // the app reads timestamps as UTC (pool timezone '+00:00'). Same as clock-out and resume.
+      .values({ employeeId: empId, clockIn: new Date(), clockDate: nepalDateString(), clockInLat: coords.lat, clockInLng: coords.lng, source });
     insertId = result.insertId;
   } catch (err: any) {
     // Belt-and-suspenders: the service layer already checks for an open
@@ -222,7 +224,8 @@ export async function clearIdlePrompt(clockId: number) {
 export async function addPause(clockId: number, empId: number, reason: string, source: 'manual' | 'idle_auto' = 'manual') {
   const [result] = await db
     .insert(employeeClockPauses)
-    .values({ clockId: clockId, reason: reason, source });
+    // Time set here, not by the column default — see the clock-in insert.
+    .values({ clockId: clockId, pause: new Date(), reason: reason, source });
 
   if(result.affectedRows === 0) throw new AppError('Unable to add new Pause record', 500);
 

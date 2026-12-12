@@ -11,13 +11,14 @@ router.get('/leave-balance', authenticate, requireRole('admin', 'lead', 'employe
 router.get('/leave-monthly', authenticate, requireRole('admin', 'lead', 'employee', 'intern'), ctrl.leaveMonthly);
 router.get('/headcount', authenticate, requireRole('admin', 'lead'), ctrl.headcount);
 router.get('/attendance-summary', authenticate, requireRole('admin', 'lead'), ctrl.attendanceSummary);
-router.get('/daily-punches', authenticate, requireRole('admin', 'lead'), ctrl.dailyPunches);
 router.get('/department-breakdown', authenticate, requireRole('admin', 'lead'), ctrl.departmentBreakdown);
 router.get('/tenure', authenticate, requireRole('admin', 'lead'), ctrl.tenure);
 router.get('/hires-exits', authenticate, requireRole('admin', 'lead'), ctrl.hiresExits);
 router.get('/appraisal-results', authenticate, requireRole('admin', 'lead'), ctrl.appraisalResults);
 router.get('/goal-status', authenticate, requireRole('admin', 'lead'), ctrl.goalStatus);
 router.get('/overtime', authenticate, requireRole('admin', 'lead'), ctrl.overtime);
+router.get('/timesheet', authenticate, requireRole('admin', 'lead'), ctrl.timesheet);
+router.get('/intern-duration', authenticate, requireRole('admin', 'lead'), ctrl.internDuration);
 // Salary and payroll reports: admin only.
 router.get('/salary-distribution', authenticate, requireRole('admin'), ctrl.salaryDistribution);
 router.get('/salary-sheet', authenticate, requireRole('admin'), ctrl.salarySheet);

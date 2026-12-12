@@ -1,9 +1,9 @@
 import { Response } from 'express';
 import * as analyticsService from '../services/analytics.service';
 import {
-  attendanceSummaryQuerySchema, dailyPunchesQuerySchema, headcountQuerySchema, leaveBalanceQuerySchema, leaveMonthlyQuerySchema, salarySheetQuerySchema,
+  attendanceSummaryQuerySchema, headcountQuerySchema, leaveBalanceQuerySchema, leaveMonthlyQuerySchema, salarySheetQuerySchema,
   departmentBreakdownQuerySchema, hiresExitsQuerySchema, salaryDistributionQuerySchema, tenureQuerySchema,
-  appraisalResultsQuerySchema, goalStatusQuerySchema, overtimeQuerySchema, taxSummaryQuerySchema,
+  appraisalResultsQuerySchema, goalStatusQuerySchema, overtimeQuerySchema, taxSummaryQuerySchema, timesheetQuerySchema, internDurationQuerySchema,
 } from '../dtos/analytics.dto';
 import { bindAndValidate } from '../pkg/validation';
 import asyncHandler from '../middleware/asyncHandler';
@@ -30,12 +30,6 @@ export const headcount = asyncHandler(async (req: any, res: Response) => {
 export const attendanceSummary = asyncHandler(async (req: any, res: Response) => {
   const query = bindAndValidate(attendanceSummaryQuerySchema, req.query);
   res.json(await analyticsService.attendanceSummary(req.user, query));
-});
-
-// GET /api/analytics/daily-punches?from=&to=&departmentId=&employeeId=
-export const dailyPunches = asyncHandler(async (req: any, res: Response) => {
-  const query = bindAndValidate(dailyPunchesQuerySchema, req.query);
-  res.json(await analyticsService.dailyPunches(req.user, query));
 });
 
 // GET /api/analytics/salary-sheet?year=&month=&departmentId=&employmentType=
@@ -84,6 +78,18 @@ export const goalStatus = asyncHandler(async (req: any, res: Response) => {
 export const overtime = asyncHandler(async (req: any, res: Response) => {
   const query = bindAndValidate(overtimeQuerySchema, req.query);
   res.json(await analyticsService.overtime(req.user, query));
+});
+
+// GET /api/analytics/intern-duration?departmentId=
+export const internDuration = asyncHandler(async (req: any, res: Response) => {
+  const query = bindAndValidate(internDurationQuerySchema, req.query);
+  res.json(await analyticsService.internDuration(req.user, query));
+});
+
+// GET /api/analytics/timesheet?from=&to=&departmentId=
+export const timesheet = asyncHandler(async (req: any, res: Response) => {
+  const query = bindAndValidate(timesheetQuerySchema, req.query);
+  res.json(await analyticsService.timesheet(req.user, query));
 });
 
 // GET /api/analytics/tax-summary?year=&month=&departmentId=

@@ -374,6 +374,12 @@ export const employees = mysqlTable("employees", {
 	salary: decimal({ precision: 10, scale: 2 }),
 	payFrequency: mysqlEnum("pay_frequency", ['monthly','biweekly','weekly']).default('monthly'),
 	status: mysqlEnum(['onboarding','active','on_leave','probation','offboarding','terminated']).default('active').notNull(),
+	// Internship length in days for the Intern Duration report; null = the default 90.
+	// HR raises it to extend an internship (e.g. 120).
+	internshipDays: int("internship_days"),
+	// Where the internship stands. Null for anyone who was never an intern; for an
+	// intern, null reads as 'active'. 'converted' = became an employee.
+	internshipStatus: mysqlEnum("internship_status", ['active', 'completed', 'converted', 'terminated']),
 	leavePolicyAccepted: boolean("leave_policy_accepted").default(false),
 	leavePolicyAcceptedAt: timestamp("leave_policy_accepted_at", { mode: 'date' }),
 	twoFactorEnabled: boolean("two_factor_enabled").default(false).notNull(),

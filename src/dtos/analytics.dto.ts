@@ -147,41 +147,8 @@ export const attendanceSummaryReportSchema = z.object({
 }).openapi('AttendanceSummaryReport');
 
 // ── Daily Punches ──
-export const DAILY_PUNCHES_MAX_DAYS = 62;
-
-export const dailyPunchesQuerySchema = z.object({
-  from: isoDateParam.optional()
-    .openapi({ description: `First day, YYYY-MM-DD. Give with "to". At most ${DAILY_PUNCHES_MAX_DAYS} days. Defaults to the current month so far.` }),
-  to: isoDateParam.optional()
-    .openapi({ description: 'Last day, YYYY-MM-DD.' }),
-  departmentId: z.coerce.number().int().positive().optional()
-    .openapi({ description: 'Only employees in this department.' }),
-  employeeId: z.coerce.number().int().positive().optional()
-    .openapi({ description: 'Only this employee (must be in your scope).' }),
-});
-export type DailyPunchesQuery = z.infer<typeof dailyPunchesQuerySchema>;
-
-export const dailyPunchesReportSchema = z.object({
-  from: z.string(),
-  to: z.string(),
-  lateTracking: z.boolean().openapi({ description: 'False until company work hours are set; nobody is marked late then.' }),
-  rows: z.array(z.object({
-    employeeId: z.number().int(),
-    employeeName: z.string(),
-    department: z.string().nullable(),
-    designation: z.string().nullable(),
-    date: z.string().openapi({ description: 'Clock date, YYYY-MM-DD.' }),
-    firstIn: z.string().openapi({ description: 'Earliest clock-in that day, ISO timestamp.' }),
-    lastOut: z.string().nullable().openapi({ description: 'Latest clock-out, ISO timestamp; null while a shift is still open.' }),
-    shifts: z.number().int(),
-    breakMinutes: z.number().int().openapi({ description: 'Total paused time.' }),
-    workedMinutes: z.number().int().openapi({ description: 'Clocked time minus pauses; closed desktop shifts count verified (screenshot-backed) time only, as in the Attendance tab.' }),
-    late: z.boolean().openapi({ description: 'First clock-in after company work start + grace minutes.' }),
-    stillClockedIn: z.boolean(),
-    clockOutEstimated: z.boolean().openapi({ description: 'A clock-out that day was filled in by the auto-close job, not reported.' }),
-    sources: z.array(z.enum(['web', 'desktop'])),
-  }).openapi('DailyPunchesRow')),
-}).openapi('DailyPunchesReport');
+/** Longest date range the Monthly Timesheet takes, in days. */
+export const TIMESHEET_MAX_DAYS = 62;
 
 // ── Salary Sheet ──
 export const EMPLOYMENT_TYPES = ['staff', 'intern'] as const;
@@ -354,6 +321,88 @@ export const overtimeQuerySchema = z.object({
     .openapi({ description: 'Only employees in this department.' }),
 });
 export type OvertimeQuery = z.infer<typeof overtimeQuerySchema>;
+
+export const internDurationQuerySchema = z.object({
+  departmentId: z.coerce.number().int().positive().optional()
+    .openapi({ description: 'Only interns in this department.' }),
+});
+export type InternDurationQuery = z.infer<typeof internDurationQuerySchema>;
+
+export const internDurationReportSchema = z.object({
+  asOf: z.string().openapi({ description: 'Today (Nepal time), YYYY-MM-DD: days are counted up to here.' }),
+  absencesFrom: z.string().nullable().openapi({
+    description: 'First clock-in anyone made: absences only count from here (no attendance data before). Null = none yet.',
+  }),
+  rows: z.array(z.object({
+    employeeId: z.number().int(),
+    employeeName: z.string(),
+    department: z.string().nullable(),
+    joiningDate: z.string().nullable().openapi({ description: 'Employee start date; null when not set (days can\'t be counted).' }),
+    internshipDays: z.number().int().openapi({ description: 'Internship length; 90 unless HR extended it.' }),
+    calendarDays: z.number().int().openapi({ description: 'Calendar days from joining to the end day, both counted.' }),
+    leaveDays: z.number().openapi({ description: 'Approved leave days (half day = 0.5), as in the Monthly Timesheet.' }),
+    absentDays: z.number().int().openapi({ description: 'Absent days, as in the Monthly Timesheet, from absencesFrom on.' }),
+    daysCompleted: z.number().openapi({ description: 'calendarDays − leaveDays − absentDays.' }),
+    daysRemaining: z.number().openapi({ description: 'internshipDays − daysCompleted, never below 0.' }),
+    endDate: z.string().nullable().openapi({ description: 'Last day counted: the last working day if they left, else today.' }),
+    status: z.enum(['active', 'completed', 'converted', 'terminated']),
+  }).openapi('InternDurationRow')),
+}).openapi('InternDurationReport');
+
+export const timesheetQuerySchema = z.object({
+  from: isoDateParam.optional()
+    .openapi({ description: `First day, YYYY-MM-DD. Give with "to". At most ${TIMESHEET_MAX_DAYS} days. Defaults to the whole current month (Nepal time).` }),
+  to: isoDateParam.optional()
+    .openapi({ description: 'Last day, YYYY-MM-DD.' }),
+  departmentId: z.coerce.number().int().positive().optional()
+    .openapi({ description: 'Only employees in this department.' }),
+});
+export type TimesheetQuery = z.infer<typeof timesheetQuerySchema>;
+
+export const timesheetReportSchema = z.object({
+  from: z.string().openapi({ description: 'First day, YYYY-MM-DD.' }),
+  to: z.string().openapi({ description: 'Last day, YYYY-MM-DD.' }),
+  lateTracking: z.boolean().openapi({ description: 'False until company work hours are set; nobody is marked late then.' }),
+  employees: z.array(z.object({
+    employeeId: z.number().int(),
+    employeeName: z.string(),
+    designation: z.string().nullable().openapi({ description: 'The template\'s "Role".' }),
+    department: z.string().nullable().openapi({ description: 'On screen only; not in the Excel template.' }),
+    regularHours: z.number().openapi({ description: 'totalHours − overtimeHours (overtime is already inside clocked time).' }),
+    overtimeHours: z.number().openapi({ description: 'Approved overtime with a work date in the range, as in the Overtime & Caps report; pending excluded.' }),
+    totalHours: z.number().openapi({ description: 'Worked hours in the range (clocked time minus breaks), as in Daily Punches.' }),
+  }).openapi('TimesheetEmployee')).openapi({ description: 'Every rostered employee, by name — listed on each day sheet even with no punch.' }),
+  days: z.array(z.object({
+    employeeId: z.number().int(),
+    date: z.string().openapi({ description: 'YYYY-MM-DD.' }),
+    firstIn: z.string().openapi({ description: 'Time In: earliest clock-in, ISO timestamp.' }),
+    lunchOut: z.string().nullable().openapi({ description: 'First "Lunch" pause start, ISO timestamp.' }),
+    lunchIn: z.string().nullable().openapi({ description: 'That pause\'s resume, ISO timestamp.' }),
+    lastOut: z.string().nullable().openapi({ description: 'Time Out: latest clock-out; null while a shift is open.' }),
+    stillClockedIn: z.boolean(),
+    clockOutEstimated: z.boolean().openapi({
+      description: 'A clock-out that day was guessed by the auto-close job (set to 23:59:59 Nepal time), not clicked — lastOut and worked time are unreliable.',
+    }),
+    shifts: z.number().int().openapi({ description: 'Clock-ins that day (split shifts). On screen only.' }),
+    breakMinutes: z.number().int().openapi({ description: 'Total paused time, lunch included. On screen only.' }),
+    workedMinutes: z.number().int().openapi({
+      description: 'Clocked time minus pauses; closed desktop shifts count verified (screenshot-backed) time only, as in the Attendance tab.',
+    }),
+    late: z.boolean().openapi({ description: 'First clock-in after company work start + grace minutes. On screen only.' }),
+    sources: z.array(z.enum(['web', 'desktop'])).openapi({ description: 'Where the day\'s shifts were clocked. On screen only.' }),
+    taskDetail: z.string().nullable().openapi({ description: 'One line from that day\'s stand-up, at most 80 characters.' }),
+  }).openapi('TimesheetDay')).openapi({ description: 'One entry per employee per day they clocked in, oldest first.' }),
+  statuses: z.array(z.object({
+    employeeId: z.number().int(),
+    date: z.string().openapi({ description: 'YYYY-MM-DD.' }),
+    kind: z.enum(['not_joined', 'holiday', 'weekly_off', 'leave', 'absent']),
+    label: z.string().openapi({ example: 'Leave (Sick Leave)' }),
+  }).openapi('TimesheetDayStatus')).openapi({
+    description: 'Why an employee has no punch on a day, same rules as Attendance Summary: before start date → not_joined; '
+      + 'public holiday → holiday; weekly day off → weekly_off; approved leave (half day included) → leave; otherwise absent, '
+      + 'but only for days before today (Nepal time). Days with a punch, and today/future days with no reason, are not listed.',
+  }),
+}).openapi('TimesheetReport');
 
 export const overtimeReportSchema = z.object({
   from: z.string().openapi({ description: 'First day of the month, YYYY-MM-DD.' }),

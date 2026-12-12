@@ -15,6 +15,7 @@ export interface PunchPause {
   clockId: number;
   pause: Date;
   resume: Date | null;
+  reason?: string | null;
 }
 
 export interface PunchDay {
@@ -30,6 +31,35 @@ export interface PunchDay {
   /** Some clock-out that day was guessed by the auto-close job, not reported. */
   clockOutEstimated: boolean;
   sources: Array<'web' | 'desktop'>;
+  /** Start of the day's first lunch pause (reason "Lunch", what the Lunch button sends); null if none. */
+  lunchOut: string | null;
+  /** When that lunch pause was resumed; null if there was none or it was never resumed. */
+  lunchIn: string | null;
+}
+
+/** Reason the clock's Lunch button sends. Matched case-insensitively, ignoring spaces. */
+export const LUNCH_REASON = 'Lunch';
+
+export const isLunchPause = (p: PunchPause) => p.reason?.trim().toLowerCase() === LUNCH_REASON.toLowerCase();
+
+/** Longest task detail kept from a stand-up; longer text is cut with an ellipsis. */
+export const TASK_DETAIL_MAX = 80;
+
+/**
+ * One short line from a stand-up for the timesheet: the first non-empty line of
+ * "worked on" (falling back to "completed"), without bullet/number markers or
+ * HTML tags, cut to TASK_DETAIL_MAX characters. Null when both are empty.
+ */
+export function taskDetailLine(workedOn: string | null, completed: string | null): string | null {
+  for (const text of [workedOn, completed]) {
+    const line = (text ?? '')
+      .replace(/<[^>]*>/g, '\n')
+      .split(/\r?\n/)
+      .map(l => l.replace(/^\s*(?:[-*•·]|\d+[.)])\s*/, '').replace(/\s+/g, ' ').trim())
+      .find(Boolean);
+    if (line) return line.length > TASK_DETAIL_MAX ? `${line.slice(0, TASK_DETAIL_MAX - 1).trimEnd()}…` : line;
+  }
+  return null;
 }
 
 const seconds = (from: Date, to: Date) => Math.max(0, Math.floor((to.getTime() - from.getTime()) / 1000));
@@ -64,11 +94,14 @@ export function buildPunchDays(
     pausesByClock.set(p.clockId, list);
   }
 
-  const days = new Map<string, { day: PunchDay; breakSec: number; workedSec: number; lastOut: Date | null }>();
+  const days = new Map<string, {
+    day: PunchDay; breakSec: number; workedSec: number; lastOut: Date | null; lunch: PunchPause | null;
+  }>();
   for (const s of shifts) {
     const key = `${s.employeeId}|${s.clockDate}`;
     const end = s.clockOut ?? now;
-    const breakSec = pauseSeconds(pausesByClock.get(s.clockId) ?? [], end);
+    const shiftPauses = pausesByClock.get(s.clockId) ?? [];
+    const breakSec = pauseSeconds(shiftPauses, end);
     const workedSec = shiftWorkedSeconds(s, breakSec, verifiedSecondsByClockId.get(s.clockId), now);
 
     let entry = days.get(key);
@@ -77,8 +110,9 @@ export function buildPunchDays(
         day: {
           employeeId: s.employeeId, date: s.clockDate, firstIn: s.clockIn.toISOString(), lastOut: null,
           shifts: 0, breakMinutes: 0, workedMinutes: 0, stillClockedIn: false, clockOutEstimated: false, sources: [],
+          lunchOut: null, lunchIn: null,
         },
-        breakSec: 0, workedSec: 0, lastOut: null,
+        breakSec: 0, workedSec: 0, lastOut: null, lunch: null,
       };
       days.set(key, entry);
     }
@@ -94,10 +128,16 @@ export function buildPunchDays(
     if (!day.sources.includes(s.source)) day.sources.push(s.source);
     entry.breakSec += breakSec;
     entry.workedSec += workedSec;
+    // Earliest lunch pause across all the day's shifts.
+    for (const p of shiftPauses) {
+      if (isLunchPause(p) && (!entry.lunch || p.pause < entry.lunch.pause)) entry.lunch = p;
+    }
   }
 
-  return [...days.values()].map(({ day, breakSec, workedSec, lastOut }) => ({
+  return [...days.values()].map(({ day, breakSec, workedSec, lastOut, lunch }) => ({
     ...day,
+    lunchOut: lunch?.pause.toISOString() ?? null,
+    lunchIn: lunch?.resume?.toISOString() ?? null,
     lastOut: day.stillClockedIn ? null : lastOut?.toISOString() ?? null,
     breakMinutes: Math.round(breakSec / 60),
     workedMinutes: Math.round(workedSec / 60),

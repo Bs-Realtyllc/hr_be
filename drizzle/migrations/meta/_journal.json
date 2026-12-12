@@ -337,6 +337,13 @@
       "when": 1796483484135,
       "tag": "0047_rename_sick_to_paid_leave",
       "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "5",
+      "when": 1796985055190,
+      "tag": "0048_intern_duration",
+      "breakpoints": true
     }
   ]
 }

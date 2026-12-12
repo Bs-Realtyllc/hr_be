@@ -1,7 +1,8 @@
 import { createApiDoc } from '../openapi/create-api-doc';
 import {
-  attendanceSummaryQuerySchema, attendanceSummaryReportSchema, dailyPunchesQuerySchema, dailyPunchesReportSchema,
+  attendanceSummaryQuerySchema, attendanceSummaryReportSchema,
   headcountQuerySchema, headcountReportSchema,
+  timesheetQuerySchema, timesheetReportSchema, internDurationQuerySchema, internDurationReportSchema,
   leaveBalanceQuerySchema, leaveBalanceReportSchema, leaveMonthlyQuerySchema, leaveMonthlyReportSchema,
   salarySheetQuerySchema, salarySheetReportSchema,
   departmentBreakdownQuerySchema, departmentBreakdownReportSchema, tenureQuerySchema, tenureReportSchema,
@@ -55,18 +56,6 @@ createApiDoc({
   description: 'Attendance % per employee for a date range (from/to), or a month (year/month) when no range is given. Working days are every day except the weekly days off (Settings → Work Week, Saturday by default) minus public holidays; approved leave days are left out of working days; late uses the company work start + grace minutes. Rows below thresholdPct are flagged. Admins (who do not clock in) are excluded. Admins see everyone; leads see themselves and their direct reports.',
   query: attendanceSummaryQuerySchema,
   response: attendanceSummaryReportSchema,
-  auth: true,
-  roles: ['admin', 'lead'],
-});
-
-createApiDoc({
-  method: 'get',
-  path: '/api/analytics/daily-punches',
-  tags: ['Analytics'],
-  summary: 'Daily punches report',
-  description: 'One row per employee per day they clocked in: first clock-in, last clock-out, shift count, break and worked minutes, late flag, and whether a clock-out was auto-filled. Range defaults to the current month so far; at most 62 days. Days with no punch are not listed. Admins (who do not clock in) are excluded. Admins see everyone; leads see themselves and their direct reports.',
-  query: dailyPunchesQuerySchema,
-  response: dailyPunchesReportSchema,
   auth: true,
   roles: ['admin', 'lead'],
 });
@@ -139,6 +128,18 @@ createApiDoc({
 
 createApiDoc({
   method: 'get',
+  path: '/api/analytics/timesheet',
+  tags: ['Analytics'],
+  summary: 'Monthly timesheet',
+  description: 'Data for the monthly timesheet Excel (a Monthly Summary sheet plus one sheet per day): every rostered employee with the range\'s regular, overtime and total hours, and each day they clocked in with time in, lunch out/in, time out, worked minutes and a one-line stand-up task detail, plus on-screen extras (department, shifts, break minutes, late flag, web/desktop source) and why a day has no punch (not joined, holiday, weekly off, leave or absent — the Attendance Summary rules). Overtime is approved overtime and is already inside clocked time, so regular = total − overtime. Range (from/to, at most 62 days) defaults to the whole current month (Nepal time). Admins (who do not clock in) are excluded. Admins see everyone; leads see themselves and their direct reports.',
+  query: timesheetQuerySchema,
+  response: timesheetReportSchema,
+  auth: true,
+  roles: ['admin', 'lead'],
+});
+
+createApiDoc({
+  method: 'get',
   path: '/api/analytics/tax-summary',
   tags: ['Analytics'],
   summary: 'Tax (TDS) summary report',
@@ -147,4 +148,16 @@ createApiDoc({
   response: taxSummaryReportSchema,
   auth: true,
   roles: ['admin'],
+});
+
+createApiDoc({
+  method: 'get',
+  path: '/api/analytics/intern-duration',
+  tags: ['Analytics'],
+  summary: 'Intern duration report',
+  description: 'Per intern (current interns plus anyone with internship details, terminated included): joining date, internship length (90 days unless extended), days completed = calendar days since joining minus approved leave days (half day = 0.5) minus absent days (same rules as the Monthly Timesheet, counted only from the first clock-in anyone made), days remaining and status (active / completed / converted / terminated). Days stop at the last working day of a completed offboarding. Admins see everyone; leads see themselves and their direct reports.',
+  query: internDurationQuerySchema,
+  response: internDurationReportSchema,
+  auth: true,
+  roles: ['admin', 'lead'],
 });

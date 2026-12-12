@@ -7,6 +7,14 @@ const ROLES = ['admin', 'lead', 'employee', 'intern'] as const;
 const GENDERS = ['male', 'female', 'other', 'prefer_not_to_say'] as const;
 
 export const employeeRoleSchema = z.enum(ROLES).openapi('EmployeeRole');
+export const INTERNSHIP_STATUSES = ['active', 'completed', 'converted', 'terminated'] as const;
+/** Internship length when none is set (the Intern Duration report reads null as this). */
+export const DEFAULT_INTERNSHIP_DAYS = 90;
+export const internshipStatusSchema = z.enum(INTERNSHIP_STATUSES).openapi('InternshipStatus', {
+  description: "Where an internship stands; 'converted' = became an employee.",
+});
+export type InternshipStatus = z.infer<typeof internshipStatusSchema>;
+
 export const employeeStatusSchema = z
   .enum(['onboarding', 'active', 'on_leave', 'probation', 'offboarding', 'terminated'])
   .openapi('EmployeeStatus');
@@ -39,6 +47,8 @@ const employeeFields = {
   areas_of_interest: z.string().trim().nullable(),
   linkedin_url: urlField.nullable(),
   portfolio_url: urlField.nullable(),
+  internship_days: z.coerce.number().int().min(1).max(730).nullable(),
+  internship_status: internshipStatusSchema.nullable(),
 };
 
 const ONBOARDING_FIELDS = {
@@ -69,6 +79,9 @@ export const createBodySchema = z
     address: optionalNullable(employeeFields.address),
     panNo: optionalNullable(employeeFields.panNo),
     github_url: optionalNullable(employeeFields.github_url),
+    internship_days: optionalNullable(employeeFields.internship_days).openapi({
+      description: `Interns only; ignored for other roles. Empty = the default ${DEFAULT_INTERNSHIP_DAYS}. An intern's internship status starts as \`active\`.`,
+    }),
     ...ONBOARDING_FIELDS,
   })
   .openapi('EmployeeCreateRequest', {
@@ -91,6 +104,10 @@ export const updateBodySchema = z
     address: optionalNullable(employeeFields.address),
     panNo: optionalNullable(employeeFields.panNo),
     github_url: optionalNullable(employeeFields.github_url),
+    internship_days: optionalNullable(employeeFields.internship_days).openapi({
+      description: `Admin only. Internship length in days (1–730); null = the default ${DEFAULT_INTERNSHIP_DAYS}. Raise it to extend.`,
+    }),
+    internship_status: optionalNullable(employeeFields.internship_status).openapi({ description: 'Admin only.' }),
     ...ONBOARDING_FIELDS,
   })
   .openapi('EmployeeUpdateRequest', { description: 'Send only the fields to change. An empty body returns 400.' });
@@ -129,6 +146,8 @@ export const employeeResponseSchema = z
     areas_of_interest: z.string().nullable(),
     linkedin_url: z.string().nullable(),
     portfolio_url: z.string().nullable(),
+    internship_days: z.number().int().nullable().openapi({ description: `Null = the default ${DEFAULT_INTERNSHIP_DAYS}.` }),
+    internship_status: internshipStatusSchema.nullable().openapi({ description: 'Null for someone who was never an intern.' }),
   })
   .openapi('Employee');
 
@@ -233,6 +252,8 @@ export interface EmployeeCreateInput extends OnboardingProfileFields {
   address: string | null;
   panNo: string | null;
   github_url: string | null;
+  internship_days: number | null;
+  internship_status: InternshipStatus | null;
 }
 
 
@@ -282,6 +303,8 @@ export function toCreateInput(body: unknown): EmployeeCreateInput {
     throw new AppError('name and email are required', 400);
   }
   const parsed = bindAndValidate(createBodySchema, body);
+  const role = parsed.role || 'employee';
+  const isIntern = role === 'intern';
 
   return {
     name: parsed.name,
@@ -292,8 +315,10 @@ export function toCreateInput(body: unknown): EmployeeCreateInput {
     department: parsed.department || null,
     manager_id: parsed.manager_id || null,
     start_date: parsed.start_date || null,
-    role: parsed.role || 'employee',
+    role,
     status: parsed.status || 'active',
+    internship_days: isIntern ? parsed.internship_days ?? DEFAULT_INTERNSHIP_DAYS : null,
+    internship_status: isIntern ? 'active' : null,
     dob: parsed.dob || null,
     address: parsed.address || null,
     panNo: parsed.panNo || null,

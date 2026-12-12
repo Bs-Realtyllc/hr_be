@@ -164,6 +164,11 @@ export async function update(
     }
   }
 
+  // Internship length/status are HR records (the Intern Duration report): admin only.
+  if (("internship_days" in updates || "internship_status" in updates) && actorRole !== "admin") {
+    throw new AppError("Only an admin can change internship details", 403);
+  }
+
   const before = await employeeRepo.findById(id);
   await employeeRepo.update(id, updates, actorId);
 

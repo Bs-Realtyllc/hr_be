@@ -60,6 +60,8 @@ const BASE_COLUMNS = {
   role: employees.role,
   password_hash: employees.passwordHash,
   status: employees.status,
+  internship_days: employees.internshipDays,
+  internship_status: employees.internshipStatus,
   profile_picture: docPic.filename,
   id_front: docIdFront.filename,
   id_back: docIdBack.filename,
@@ -384,6 +386,8 @@ export async function create(
       role: data.role || "employee",
       gender: data.gender ?? null,
       githubUrl: data.github_url ?? null,
+      internshipDays: data.internship_days ?? null,
+      internshipStatus: data.internship_status ?? null,
     });
     const employeeId = insertedId(result);
 
@@ -456,6 +460,8 @@ const EMPLOYEES_TABLE_FIELDS: Record<string, keyof typeof employees.$inferInsert
   manager_id: "managerId",
   work_location: "workLocation",
   start_date: "startDate",
+  internship_days: "internshipDays",
+  internship_status: "internshipStatus",
   github_url: "githubUrl",
   work_hours: "workHours",
   discord_username: "discordUsername",

@@ -1,72 +1,107 @@
 -- =============================================================
---  Mock payroll data for the Reports → Salary Sheet (local dev only)
+--  Mock payroll data for Reports → Salary Sheet (local dev only)
 --
---  Adds, never overwrites:
---    1. A current monthly salary (employee_compensation_history) for every
---       active employee below who has no open salary row yet.
---    2. Overtime pay and leave deductions (payroll_adjustments) for
---       Nov + Dec 2026, tagged notes = 'mock:reports-salary-sheet'.
+--  Run after reports_leave_mock.sql and reports_overtime_mock.sql:
 --
---  Safe to re-run: salaries are skipped when one exists, and the tagged
---  adjustments are deleted and re-inserted.
+--    1. A monthly salary (employee_compensation_history) for every active
+--       employee, by role. Replaces earlier mock salaries; never touches
+--       a salary someone set in the app.
+--    2. Overtime pay (payroll_adjustments) for every approved mock overtime
+--       request, the way the app pays it: monthly salary ÷ 26 days ÷ 8 h
+--       × 1.5 per hour, for the reconciled actual hours where there are
+--       some, else the requested hours (planned requests not yet
+--       reconciled are not paid). The rates are also stored on the request.
+--    3. Leave deductions for mock leave days beyond the balance
+--       (leave_requests.unpaid_days): monthly salary ÷ 26 per day, in the
+--       leave's start month.
+--
+--  Adjustments are tagged with notes ending ' [mock]'. Keyed by employee
+--  email (two people are named Riya Sunar).
+--
+--  Safe to re-run: the mock rows are deleted and re-inserted.
 --
 --  Run:  mysql -u <user> -p <db> < src/db/seed/reports_salary_mock.sql
---  Undo: DELETE FROM payroll_adjustments WHERE notes = 'mock:reports-salary-sheet';
+--  Undo: DELETE FROM payroll_adjustments WHERE notes LIKE '% [mock]';
 --        DELETE FROM employee_compensation_history WHERE change_reason = 'mock:reports-salary-sheet';
 -- =============================================================
 
 -- ── 1. Salaries (NPR per month) ──
+DELETE FROM employee_compensation_history WHERE change_reason = 'mock:reports-salary-sheet';
+
 INSERT INTO employee_compensation_history (employee_id, salary, pay_frequency, effective_from, change_reason)
 SELECT e.id, s.salary, 'monthly', '2026-01-01', 'mock:reports-salary-sheet'
 FROM (
-            SELECT 'Admin'           AS name, 350000 AS salary
-  UNION ALL SELECT 'Sita Karki',      240000
-  UNION ALL SELECT 'Aarav Sharma',    210000
-  UNION ALL SELECT 'John Doe',        165000
-  UNION ALL SELECT 'Priya Thapa',     110000
-  UNION ALL SELECT 'Kshitiz Gajurel', 120000
-  UNION ALL SELECT 'Nisha Shrestha',  150000
-  UNION ALL SELECT 'Kiran Magar',      85000
-  UNION ALL SELECT 'Bishal Sharma',   180000
-  UNION ALL SELECT 'Maya Rai',         75000
-  UNION ALL SELECT 'Suman Adhikari',   70000
-  UNION ALL SELECT 'Anita Joshi',     160000
-  UNION ALL SELECT 'Rekha Tamang',     65000
-  UNION ALL SELECT 'Rohan KC',        145000
-  UNION ALL SELECT 'Pooja Basnet',     72000
-  UNION ALL SELECT 'Sanjay Lama',      68000
-  UNION ALL SELECT 'Deepak Bhandari', 155000
-  UNION ALL SELECT 'Asha Poudel',      60000
-  UNION ALL SELECT 'Bikash Thapa',     45000
-  UNION ALL SELECT 'Ram Gurung',       20000
-  UNION ALL SELECT 'test',             15000
+            SELECT 'bal@gitgi.com' AS email, 350000 AS salary   -- CEO
+  UNION ALL SELECT 'ramchandra@gitgi.com',          280000          -- CTO
+  UNION ALL SELECT 'madhu@gitgi.com',               260000          -- CFO
+  UNION ALL SELECT 'dilip@gitgi.com',               250000          -- CMO
+  UNION ALL SELECT 'kshitiz@gitgi.com',             180000          -- Project Engineer (lead)
+  UNION ALL SELECT 'sunarriya45@gmail.com',         130000          -- Product Designer
+  UNION ALL SELECT 'rama@gitgi.com',                120000          -- Frontend Engineer
+  UNION ALL SELECT 'prayashjungkhadka@gmail.com',   115000          -- Backend Engineer
+  UNION ALL SELECT 'archana@gitgi.com',             110000          -- Mobile App Developer
+  UNION ALL SELECT 'riyasunar207@gmail.com',         95000          -- UI/UX Designer
+  UNION ALL SELECT 'admin.hr@bsrealtyllc.com',       70000          -- HR Admin
+  UNION ALL SELECT 'bhattarai.bijaya16@gmail.com',   60000
+  UNION ALL SELECT 't6270669@gmail.com',             50000
+  UNION ALL SELECT 'premkathayat13@gmail.com',       40000
+  UNION ALL SELECT 'pradhanrajat499@gmail.com',      30000          -- interns
+  UNION ALL SELECT 'prem@gitgi.com',                 25000
+  UNION ALL SELECT 'nirdeshika@gitgi.com',           25000
+  UNION ALL SELECT 'jasmine@gitgi.com',              25000
+  UNION ALL SELECT 'apekchhapoudel5@gmail.com',      25000
+  UNION ALL SELECT 'apekchhapoudel@gmail.com',       22000
 ) s
-JOIN employees e ON e.name = s.name AND e.status NOT IN ('onboarding', 'terminated')
+JOIN employees e ON e.email = s.email AND e.status NOT IN ('onboarding', 'terminated')
 WHERE NOT EXISTS (
   SELECT 1 FROM employee_compensation_history ch
   WHERE ch.employee_id = e.id AND ch.effective_to IS NULL
 );
 
--- ── 2. Overtime pay and leave deductions ──
-DELETE FROM payroll_adjustments WHERE notes = 'mock:reports-salary-sheet';
+-- Each active employee's current salary, for the sections below.
+DROP TEMPORARY TABLE IF EXISTS pay;
+CREATE TEMPORARY TABLE pay AS
+SELECT ch.employee_id,
+       ROUND(ch.salary / 26, 2)         AS daily_rate,
+       ROUND(ch.salary / 208, 2)        AS hourly_rate,
+       ROUND(ch.salary / 208 * 1.5, 2)  AS overtime_rate,
+       ch.salary / 208 * 1.5            AS overtime_rate_exact,
+       ch.salary / 26                   AS daily_rate_exact
+FROM employee_compensation_history ch
+WHERE ch.effective_to IS NULL;
 
-INSERT INTO payroll_adjustments (employee_id, type, title, amount, year, month, notes)
-SELECT e.id, a.type, a.title, a.amount, 2026, a.month, 'mock:reports-salary-sheet'
-FROM (
-  -- December 2026 (the Salary Sheet's default month)
-            SELECT 'John Doe'        AS name, 'overtime_pay'    AS type, 'Overtime — release week'              AS title,  12500 AS amount, 12 AS month
-  UNION ALL SELECT 'Priya Thapa',     'overtime_pay',    'Overtime — sprint deadline',              8400, 12
-  UNION ALL SELECT 'Kshitiz Gajurel', 'overtime_pay',    'Overtime — production hotfix',            9600, 12
-  UNION ALL SELECT 'Kiran Magar',     'overtime_pay',    'Overtime — regression testing',           6200, 12
-  UNION ALL SELECT 'Suman Adhikari',  'overtime_pay',    'Overtime — month-end payroll',            5100, 12
-  UNION ALL SELECT 'Bikash Thapa',    'leave_deduction', 'Leave Deduction — 2 day(s) beyond balance', -4300, 12
-  UNION ALL SELECT 'Sanjay Lama',     'leave_deduction', 'Leave Deduction — 1 day(s) beyond balance', -3250, 12
-  UNION ALL SELECT 'Rekha Tamang',    'leave_deduction', 'Leave Deduction — 3 day(s) beyond balance', -9300, 12
-  -- November 2026 (so switching months shows different numbers)
-  UNION ALL SELECT 'John Doe',        'overtime_pay',    'Overtime — client demo',                  7800, 11
-  UNION ALL SELECT 'Aarav Sharma',    'overtime_pay',    'Overtime — on-call weekend',             10400, 11
-  UNION ALL SELECT 'Asha Poudel',     'overtime_pay',    'Overtime — quarter-end sales push',       4600, 11
-  UNION ALL SELECT 'Maya Rai',        'leave_deduction', 'Leave Deduction — 1 day(s) beyond balance', -3600, 11
-  UNION ALL SELECT 'Pooja Basnet',    'leave_deduction', 'Leave Deduction — 2 day(s) beyond balance', -6900, 11
-) a
-JOIN employees e ON e.name = a.name AND e.status NOT IN ('onboarding', 'terminated');
+DELETE FROM payroll_adjustments WHERE notes LIKE '% [mock]' OR notes = 'mock:reports-salary-sheet';
+
+-- ── 2. Overtime pay ──
+UPDATE overtime_requests o
+JOIN pay p ON p.employee_id = o.employee_id
+SET o.hourly_rate = p.hourly_rate,
+    o.overtime_rate = p.overtime_rate,
+    o.amount = ROUND(p.overtime_rate_exact * COALESCE(o.actual_hours, o.hours), 2)
+WHERE o.approved_by_name = 'mock:reports-overtime' AND o.status = 'approved'
+  AND (o.request_type = 'worked' OR o.actual_hours IS NOT NULL);
+
+INSERT INTO payroll_adjustments (employee_id, type, title, amount, year, month, reference_type, reference_id, notes)
+SELECT o.employee_id, 'overtime_pay',
+       IF(o.actual_hours IS NULL,
+          CONCAT('Overtime Pay — ', o.hours + 0e0, 'h @ 150% rate (General duties)'),
+          CONCAT('Overtime Pay — ', o.actual_hours + 0e0, 'h @ 150% rate (General duties) — reconciled from ', o.hours + 0e0, 'h planned')),
+       o.amount, YEAR(o.work_date), MONTH(o.work_date), 'overtime_request', o.id,
+       CONCAT('Hourly rate Rs. ', p.hourly_rate, ' × 1.5 = Rs. ', p.overtime_rate, '/hr [mock]')
+FROM overtime_requests o
+JOIN pay p ON p.employee_id = o.employee_id
+WHERE o.approved_by_name = 'mock:reports-overtime' AND o.status = 'approved'
+  AND (o.request_type = 'worked' OR o.actual_hours IS NOT NULL);
+
+-- ── 3. Leave deductions ──
+INSERT INTO payroll_adjustments (employee_id, type, title, amount, year, month, reference_type, reference_id, notes)
+SELECT l.employee_id, 'leave_deduction',
+       CONCAT('Leave Deduction — ', l.unpaid_days + 0e0, ' day(s) beyond Paid Leave balance'),
+       -ROUND(p.daily_rate_exact * l.unpaid_days, 2),
+       YEAR(l.start_date), MONTH(l.start_date), 'leave_request', l.id,
+       CONCAT('Daily rate Rs. ', p.daily_rate, ' × ', l.unpaid_days + 0e0, ' day(s) beyond Paid Leave balance [mock]')
+FROM leave_requests l
+JOIN pay p ON p.employee_id = l.employee_id
+WHERE l.reason LIKE '[mock]%' AND l.status = 'approved' AND l.unpaid_days > 0;
+
+DROP TEMPORARY TABLE pay;

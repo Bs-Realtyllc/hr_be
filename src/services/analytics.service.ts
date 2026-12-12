@@ -8,9 +8,10 @@ import { buildLateChecker } from './clock.service';
 import * as payrollService from './payroll.service';
 import * as departmentService from './department.service';
 import {
-  type AttendanceSummaryQuery, type DailyPunchesQuery, DAILY_PUNCHES_MAX_DAYS, type HeadcountQuery, type LeaveBalanceQuery, type SalarySheetQuery,
+  type AttendanceSummaryQuery, TIMESHEET_MAX_DAYS, type HeadcountQuery, type LeaveBalanceQuery, type SalarySheetQuery,
   type DepartmentBreakdownQuery, type HiresExitsQuery, type SalaryDistributionQuery, type TenureQuery,
   type AppraisalResultsQuery, type GoalStatusQuery, type OvertimeQuery, type TaxSummaryQuery, type LeaveMonthlyQuery,
+  type TimesheetQuery, type InternDurationQuery,
 } from '../dtos/analytics.dto';
 import { computeAttendance, eachDate, isWorkingDay } from '../pkg/attendance';
 import { buildHeadcountTrend, monthRange, monthlyMovement } from '../pkg/headcount';
@@ -25,7 +26,9 @@ import { nepalDateString } from '../pkg/timezone';
 import { salariesInEffect } from '../pkg/compensation';
 import { toMonthlySalary } from '../pkg/payrollCalculator';
 import { estimateAnnualTax, toAnnualSalary } from '../pkg/taxCalculator';
-import { buildPunchDays } from '../pkg/punches';
+import { buildPunchDays, taskDetailLine } from '../pkg/punches';
+import { dayStatus, effectiveInternshipStatus, internDayCounts } from '../pkg/timesheet';
+import { DEFAULT_INTERNSHIP_DAYS } from '../dtos/employee.dto';
 import * as trackerService from './tracker.service';
 import AppError from '../pkg/AppError';
 
@@ -371,29 +374,11 @@ export async function overtime(user: AuthUser, query: OvertimeQuery) {
 }
 
 /**
- * Daily Punches: one row per employee per day they clocked in — first in, last
- * out, shifts, breaks and worked time. Days with no punch are not listed (the
- * Attendance Summary covers absences). Admins see everyone; leads see
- * themselves and their direct reports.
+ * Punch days (see buildPunchDays) for these employees in a date range, each with
+ * its one-line stand-up task detail.
  */
-export async function dailyPunches(user: AuthUser, query: DailyPunchesQuery) {
-  const today = nepalDateString();
-  const { from, to } = resolveDateRange(query, () => ({ from: `${today.slice(0, 7)}-01`, to: today }));
-  if (daysBetween(from, to) + 1 > DAILY_PUNCHES_MAX_DAYS) {
-    throw new AppError(`The date range can be at most ${DAILY_PUNCHES_MAX_DAYS} days.`, 400);
-  }
-
-  const scope = await scopeFor(user);
-  if (query.employeeId && scope && !scope.includes(query.employeeId)) {
-    throw new AppError('You can only view your own team.', 403);
-  }
-  const roster = await analyticsRepo.findAttendanceRoster({
-    employeeIds: query.employeeId ? [query.employeeId] : scope,
-    departmentId: query.departmentId,
-  });
-  const byId = new Map(roster.map(r => [r.employeeId, r]));
-
-  const shifts = (await analyticsRepo.findShifts(from, to, [...byId.keys()]))
+async function loadPunchDays(from: string, to: string, employeeIds: number[]) {
+  const shifts = (await analyticsRepo.findShifts(from, to, employeeIds))
     .filter(s => s.clockIn && s.clockDate)
     .map(s => ({
       clockId: s.clockId,
@@ -405,43 +390,195 @@ export async function dailyPunches(user: AuthUser, query: DailyPunchesQuery) {
       source: s.source,
     }));
   const closedDesktop = shifts.filter(s => s.source === 'desktop' && s.clockOut).map(s => s.clockId);
-  const [pauses, verified, isLate, settings] = await Promise.all([
+  const [pauses, verified, standupRows] = await Promise.all([
     analyticsRepo.findPauses(shifts.map(s => s.clockId)),
     trackerService.getVerifiedSecondsByClockIds(closedDesktop),
+    analyticsRepo.findStandups(from, to, [...new Set(shifts.map(s => s.employeeId))]),
+  ]);
+  const taskDetail = new Map(standupRows.map(r => [`${r.employeeId}|${r.date}`, taskDetailLine(r.workedOn, r.completed)]));
+
+  return buildPunchDays(
+    shifts,
+    pauses
+      .filter(p => p.pause)
+      .map(p => ({ clockId: p.clockId, pause: p.pause as Date, resume: p.resume, reason: p.reason })),
+    verified,
+    new Date(),
+  ).map(d => ({ ...d, taskDetail: taskDetail.get(`${d.employeeId}|${d.date}`) ?? null }));
+}
+
+const round2 = (n: number) => Math.round(n * 100) / 100;
+
+/**
+ * Intern Duration (the company's intern sheet): per intern, joining date,
+ * internship length (90 unless extended), days completed = calendar days since
+ * joining minus leave days (half day = 0.5) minus absent days — the same leave
+ * and absent days as the Monthly Timesheet, absences counting only from the
+ * first clock-in anyone made (before that the app has no attendance data) —
+ * and days remaining. Days stop at
+ * the last working day of someone who left; a Completed / Converted internship
+ * with no exit date is capped at its length. Admins see everyone; leads see
+ * themselves and their direct reports.
+ */
+export async function internDuration(user: AuthUser, query: InternDurationQuery) {
+  const today = nepalDateString();
+  const interns = await analyticsRepo.findInterns({ employeeIds: await scopeFor(user), departmentId: query.departmentId });
+  const counted = interns.filter(i => i.startDate && i.startDate <= today);
+  const ids = counted.map(i => i.employeeId);
+  const from = counted.reduce((min, i) => (i.startDate! < min ? i.startDate! : min), today);
+
+  const [clockRows, holidayRows, leaveRows, workPolicy, absenceFrom] = await Promise.all([
+    analyticsRepo.findFirstClockIns(from, today, ids),
+    analyticsRepo.findHolidays(from, today),
+    analyticsRepo.findApprovedLeavesInRange(from, today, ids),
+    workPolicyRepo.find(),
+    analyticsRepo.findFirstClockDate(),
+  ]);
+  const holidays = new Map(holidayRows.map(h => [h.date, h.name]));
+  const weeklyOffDays = new Set(workPolicy.weeklyOffDays);
+  const punchDates = new Map<number, Set<string>>();
+  for (const c of clockRows) {
+    if (!c.clockDate) continue;
+    if (!punchDates.has(c.employeeId)) punchDates.set(c.employeeId, new Set());
+    punchDates.get(c.employeeId)!.add(c.clockDate);
+  }
+  const leavesByEmployee = new Map<number, Array<{ startDate: string; endDate: string; halfDay: boolean; typeName: string }>>();
+  for (const l of leaveRows) {
+    if (!leavesByEmployee.has(l.employeeId)) leavesByEmployee.set(l.employeeId, []);
+    leavesByEmployee.get(l.employeeId)!.push({
+      startDate: l.startDate, endDate: l.endDate, halfDay: Boolean(l.halfDay), typeName: l.leaveTypeName ?? l.leaveType,
+    });
+  }
+
+  const rows = interns.map(i => {
+    const internshipDays = i.internshipDays ?? DEFAULT_INTERNSHIP_DAYS;
+    const status = effectiveInternshipStatus({ internshipStatus: i.internshipStatus, status: i.status, role: i.role });
+    const endDate = i.startDate ? (i.exitDate && i.exitDate < today ? i.exitDate : today) : null;
+    const counts = i.startDate && endDate && i.startDate <= endDate
+      ? internDayCounts({
+          startDate: i.startDate, end: endDate, today, punchDates: punchDates.get(i.employeeId) ?? new Set(),
+          holidays, weeklyOffDays, leaves: leavesByEmployee.get(i.employeeId) ?? [], absenceFrom,
+        })
+      : { calendarDays: 0, leaveDays: 0, absentDays: 0, daysCompleted: 0 };
+    // A finished internship with no exit date on file can't run past its length.
+    const finished = (status === 'completed' || status === 'converted') && !i.exitDate;
+    const daysCompleted = finished ? Math.min(counts.daysCompleted, internshipDays) : counts.daysCompleted;
+    return {
+      employeeId: i.employeeId,
+      employeeName: i.employeeName,
+      department: i.department ?? i.departmentText ?? null,
+      joiningDate: i.startDate,
+      internshipDays,
+      calendarDays: counts.calendarDays,
+      leaveDays: counts.leaveDays,
+      absentDays: counts.absentDays,
+      daysCompleted,
+      daysRemaining: Math.max(0, internshipDays - daysCompleted),
+      endDate,
+      status,
+    };
+  });
+
+  return { asOf: today, absencesFrom: absenceFrom, rows };
+}
+
+/**
+ * Monthly Timesheet: everything the timesheet Excel template needs for a date
+ * range (the whole current month by default) — every rostered employee
+ * (listed on each day sheet even with no punch), their punch days, and the
+ * range's hours split into regular and overtime. Overtime is approved overtime (as in Overtime & Caps); it is
+ * already inside clocked time, so regular = worked − overtime. Admins see
+ * everyone; leads see themselves and their direct reports.
+ */
+export async function timesheet(user: AuthUser, query: TimesheetQuery) {
+  const today = nepalDateString();
+  const { from, to } = resolveDateRange(query, () => {
+    const [year, month] = [Number(today.slice(0, 4)), Number(today.slice(5, 7))];
+    return { from: `${today.slice(0, 7)}-01`, to: new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10) };
+  });
+  if (daysBetween(from, to) + 1 > TIMESHEET_MAX_DAYS) {
+    throw new AppError(`The date range can be at most ${TIMESHEET_MAX_DAYS} days.`, 400);
+  }
+
+  const roster = await analyticsRepo.findAttendanceRoster({
+    employeeIds: await scopeFor(user),
+    departmentId: query.departmentId,
+  });
+  const ids = roster.map(r => r.employeeId);
+  const [days, requests, holidayRows, leaveRows, workPolicy, isLate, settings] = await Promise.all([
+    loadPunchDays(from, to, ids),
+    analyticsRepo.findOvertimeRequests(from, to, ids),
+    analyticsRepo.findHolidays(from, to),
+    analyticsRepo.findApprovedLeavesInRange(from, to, ids),
+    workPolicyRepo.find(),
     buildLateChecker(),
     companySettingsRepo.find(),
   ]);
+  const overtimeTotals = sumOvertime(requests);
 
-  const days = buildPunchDays(
-    shifts,
-    pauses.filter(p => p.pause).map(p => ({ clockId: p.clockId, pause: p.pause as Date, resume: p.resume })),
-    verified,
-    new Date(),
-  );
+  // Why someone has no punch on a day: same rules as Attendance Summary (see pkg/timesheet).
+  const holidays = new Map(holidayRows.map(h => [h.date, h.name]));
+  const weeklyOffDays = new Set(workPolicy.weeklyOffDays);
+  const punched = new Set(days.map(d => `${d.employeeId}|${d.date}`));
+  const leavesByEmployee = new Map<number, Array<{ startDate: string; endDate: string; halfDay: boolean; typeName: string }>>();
+  for (const l of leaveRows) {
+    if (!leavesByEmployee.has(l.employeeId)) leavesByEmployee.set(l.employeeId, []);
+    leavesByEmployee.get(l.employeeId)!.push({
+      startDate: l.startDate, endDate: l.endDate, halfDay: Boolean(l.halfDay), typeName: l.leaveTypeName ?? l.leaveType,
+    });
+  }
+  const statuses = roster.flatMap(e => eachDate(from, to).flatMap(date => {
+    const status = dayStatus({
+      date, today, hasPunch: punched.has(`${e.employeeId}|${date}`), employeeStartDate: e.startDate,
+      holidays, weeklyOffDays, leaves: leavesByEmployee.get(e.employeeId) ?? [],
+    });
+    return status ? [{ employeeId: e.employeeId, date, ...status }] : [];
+  }));
 
-  const rows = days
-    .map(d => {
-      const e = byId.get(d.employeeId)!;
+  const workedByEmployee = new Map<number, number>();
+  for (const d of days) workedByEmployee.set(d.employeeId, (workedByEmployee.get(d.employeeId) ?? 0) + d.workedMinutes);
+
+  const employees = roster
+    .map(e => {
+      const totalHours = round2((workedByEmployee.get(e.employeeId) ?? 0) / 60);
+      const overtimeHours = round2(overtimeTotals.get(e.employeeId)?.hours ?? 0);
       return {
-        employeeId: d.employeeId,
+        employeeId: e.employeeId,
         employeeName: e.employeeName,
-        department: e.department ?? e.departmentText ?? null,
         designation: e.designation ?? e.designationText ?? null,
+        department: e.department ?? e.departmentText ?? null,
+        regularHours: round2(Math.max(0, totalHours - overtimeHours)),
+        overtimeHours,
+        totalHours,
+      };
+    })
+    .sort((a, b) => a.employeeName.localeCompare(b.employeeName));
+
+  return {
+    from,
+    to,
+    lateTracking: !!settings?.work_start,
+    employees,
+    days: days
+      .map(d => ({
+        employeeId: d.employeeId,
         date: d.date,
         firstIn: d.firstIn,
+        lunchOut: d.lunchOut,
+        lunchIn: d.lunchIn,
         lastOut: d.lastOut,
+        stillClockedIn: d.stillClockedIn,
+        clockOutEstimated: d.clockOutEstimated,
         shifts: d.shifts,
         breakMinutes: d.breakMinutes,
         workedMinutes: d.workedMinutes,
         late: isLate(d.firstIn, d.date),
-        stillClockedIn: d.stillClockedIn,
-        clockOutEstimated: d.clockOutEstimated,
         sources: d.sources,
-      };
-    })
-    .sort((a, b) => (a.date === b.date ? a.employeeName.localeCompare(b.employeeName) : b.date.localeCompare(a.date)));
-
-  return { from, to, lateTracking: !!settings?.work_start, rows };
+        taskDetail: d.taskDetail,
+      }))
+      .sort((a, b) => a.date.localeCompare(b.date)),
+    statuses,
+  };
 }
 
 /**
