@@ -351,6 +351,20 @@
       "when": 1795872000000,
       "tag": "0049_growth_performance",
       "breakpoints": true
+    },
+    {
+      "idx": 50,
+      "version": "5",
+      "when": 1796545224018,
+      "tag": "0050_pay_runs",
+      "breakpoints": true
+    },
+    {
+      "idx": 51,
+      "version": "5",
+      "when": 1796545225671,
+      "tag": "0051_pay_run_seed",
+      "breakpoints": true
     }
   ]
 }

@@ -269,7 +269,8 @@ export async function approve(id: string, user: AuthUser) {
 
   await ensureBalancesSeeded(leave.employee_id, year);
   const unpaid = await applyLeaveDeductionIfNeeded(leave, type, days, year);
-  await leaveRepo.approve(id, user.id);
+  const payType = unpaid > 0 ? 'unpaid' : 'paid';
+  await leaveRepo.approve(id, user.id, payType);
   await leaveRepo.setUnpaidDays(id, unpaid);
   // Unpaid days are deducted from salary instead, so only the paid days use up the balance.
   const paid = Math.round((days - unpaid) * 10) / 10;

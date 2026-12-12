@@ -32,6 +32,7 @@ const leaveRequestsColumns = {
   unpaid_days: leaveRequests.unpaidDays,
   reason: leaveRequests.reason,
   status: leaveRequests.status,
+  pay_type: leaveRequests.payType,
   reviewed_by: leaveRequests.reviewedBy,
   reviewed_at: leaveRequests.reviewedAt,
   created_at: leaveRequests.createdAt,
@@ -242,7 +243,7 @@ export async function setUnpaidDays(id: number | string, days: number) {
   await db.update(leaveRequests).set({ unpaidDays: days }).where(eq(leaveRequests.id, Number(id)));
 }
 
-export async function approve(id: number | string, reviewerId: number | null = null) {
+export async function approve(id: number | string, reviewerId: number | null = null, payType: 'paid' | 'unpaid' = 'paid') {
   const leaveId = Number(id);
 
   return db.transaction(async (tx) => {
@@ -250,6 +251,7 @@ export async function approve(id: number | string, reviewerId: number | null = n
       .update(leaveRequests)
       .set({
         status: 'approved',
+        payType,
         reviewedBy: reviewerId,
         reviewedAt: new Date(),
         updatedBy: reviewerId,
