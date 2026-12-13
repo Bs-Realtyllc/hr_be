@@ -14,11 +14,11 @@ ALTER TABLE `performance_reviews`
   ) NOT NULL DEFAULT 'draft';
 --> statement-breakpoint
 ALTER TABLE `performance_reviews`
-  ADD COLUMN IF NOT EXISTS `self_ratings`    json          NULL,
-  ADD COLUMN IF NOT EXISTS `self_strengths`  text          NULL,
-  ADD COLUMN IF NOT EXISTS `self_improvements` text        NULL,
-  ADD COLUMN IF NOT EXISTS `final_rating`    decimal(2,1)  NULL,
-  ADD COLUMN IF NOT EXISTS `goal_ratings`    json          NULL;
+  ADD COLUMN `self_ratings`    json          NULL,
+  ADD COLUMN `self_strengths`  text          NULL,
+  ADD COLUMN `self_improvements` text        NULL,
+  ADD COLUMN `final_rating`    decimal(2,1)  NULL,
+  ADD COLUMN `goal_ratings`    json          NULL;
 --> statement-breakpoint
 
 -- 2. Create performance_cycles table
