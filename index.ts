@@ -65,8 +65,16 @@ app.set("etag", false);
 
 app.use(
   helmet({
+    // This is a JSON API — no HTML is served, so a strict CSP is unnecessary.
+    // The /uploads/profile/photo static route serves images consumed by the
+    // frontend origin, which enforces its own CSP. Keeping this disabled
+    // avoids blocking legitimate cross-origin image fetches.
     contentSecurityPolicy: false,
     crossOriginResourcePolicy: { policy: "cross-origin" },
+    // Prevent browsers from MIME-sniffing responses away from the declared Content-Type
+    noSniff: true,
+    // Disallow iframe embedding of API responses
+    frameguard: { action: "deny" },
   }),
 );
 
