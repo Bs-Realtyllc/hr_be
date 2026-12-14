@@ -1780,3 +1780,44 @@ export const signInDomains = mysqlTable("sign_in_domains", {
 	primaryKey({ columns: [table.domain], name: "sign_in_domains_domain"}),
 ]);
 export type SignInDomain = typeof signInDomains.$inferSelect;
+
+// Performance 360 reviews — AI-synthesised, manager-finalised drafts.
+export const performance360Reviews = mysqlTable("performance_360_reviews", {
+  id: int().autoincrement().notNull(),
+  employeeId: int("employee_id").notNull().references(() => employees.id, { onDelete: "cascade" }),
+  initiatedBy: int("initiated_by").notNull().references(() => employees.id, { onDelete: "cascade" }),
+  periodStart: date("period_start").notNull(),
+  periodEnd: date("period_end").notNull(),
+  snapshot: json("snapshot").notNull().$type<Record<string, unknown>>(),
+  aiDraft: json("ai_draft").$type<AIDraft>(),
+  biasFlags: json("bias_flags").$type<BiasFlag[]>(),
+  finalDraft: text("final_draft"),
+  status: mysqlEnum(['pending', 'generated', 'editing', 'finalised']).default('pending').notNull(),
+  modelUsed: varchar("model_used", { length: 100 }),
+  tokensUsed: int("tokens_used"),
+  createdAt: timestamp("created_at", { mode: 'date' }).defaultNow().notNull(),
+  updatedAt: timestamp("updated_at", { mode: 'date' }).defaultNow().onUpdateNow().notNull(),
+},
+(table) => [
+  primaryKey({ columns: [table.id], name: "performance_360_reviews_id" }),
+  index("idx_p360_employee").on(table.employeeId),
+  index("idx_p360_status").on(table.status),
+]);
+
+export interface AIDraft {
+  summary: string;
+  strengths: string[];
+  areas_for_growth: string[];
+  notable_patterns: string;
+  suggested_goals: string[];
+  data_confidence: 'high' | 'medium' | 'low';
+}
+
+export interface BiasFlag {
+  type: 'recency' | 'thin_data' | 'new_employee';
+  message: string;
+  module?: string;
+}
+
+export type Performance360Review = typeof performance360Reviews.$inferSelect;
+export type NewPerformance360Review = typeof performance360Reviews.$inferInsert;

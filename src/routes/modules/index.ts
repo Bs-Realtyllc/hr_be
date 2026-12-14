@@ -44,6 +44,7 @@ import meetingGuestRoutes from './meetingGuest.routes'
 import analyticsRoutes from './analytics.routes'
 import userPreferenceRoutes from './userPreference.routes'
 import reportRequestRoutes from './reportRequest.routes'
+import performance360Routes from './performance360.routes'
 
 const modules: Array<{ path: string; router: Router }> = [
   { path: '/auth', router: authRoutes },
@@ -72,6 +73,7 @@ const modules: Array<{ path: string; router: Router }> = [
   { path: '/profile', router: profileRoutes },
   { path: '/goals', router: goalRoutes },
   { path: '/performance', router: performanceRoutes },
+  { path: '/performance-360', router: performance360Routes },
   { path: '/feedback', router: feedbackRoutes },
   { path: '/documents', router: documentRoutes },
   { path: '/form-layout', router: formLayoutRoutes},
