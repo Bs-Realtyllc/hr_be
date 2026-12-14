@@ -1,10 +1,20 @@
 import 'dotenv/config';
+import fs from 'fs';
 import path from 'path';
 import mysql from 'mysql2/promise';
 import { migrate } from 'drizzle-orm/mysql2/migrator';
 import { db, pool } from '../config/database';
 import { maintainLogPartitions } from '../pkg/maintainLogPartitions';
 import journal from '../../drizzle/migrations/meta/_journal.json';
+
+const migrationsFolder = path.join(__dirname, '../../drizzle/migrations');
+
+// drizzle's error only carries the failing statement, so look up which migration file(s) contain it.
+function findMigrationFiles(query: string): string[] {
+  return journal.entries
+    .map((entry) => `${entry.tag}.sql`)
+    .filter((file) => fs.readFileSync(path.join(migrationsFolder, file), 'utf8').includes(query));
+}
 
 (async () => {
   const bootstrap = await mysql.createConnection({
@@ -16,7 +26,7 @@ import journal from '../../drizzle/migrations/meta/_journal.json';
   await bootstrap.query(`CREATE DATABASE IF NOT EXISTS \`${process.env.DB_NAME}\``);
   await bootstrap.end();
 
-  await migrate(db, { migrationsFolder: path.join(__dirname, '../../drizzle/migrations') });
+  await migrate(db, { migrationsFolder });
 
   // drizzle's migrator only compares the single newest tracking row's created_at against
   // each migration's folder timestamp, so a row with a bad (e.g. hand-edited) timestamp can
@@ -41,6 +51,10 @@ import journal from '../../drizzle/migrations/meta/_journal.json';
   if (!(await maintainLogPartitions())) process.exitCode = 1;
 })().catch((err) => {
   console.error('drizzle-kit migration run aborted:', err.message);
+  if (err.query) {
+    const files = findMigrationFiles(err.query);
+    console.error('failed in migration file:', files.length ? files.join(', ') : '(not found)');
+  }
   if (err.cause) console.error('caused by:', err.cause.message ?? err.cause);
   process.exit(1);
 });
