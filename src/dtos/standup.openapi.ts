@@ -7,7 +7,7 @@ createApiDoc({
   path: '/api/standups',
   tags: ['Standups'],
   summary: 'List standups',
-  description: 'Employees see only their own standups; admins/leads see all and may filter by employee_id. Capped at 200 rows.',
+  description: 'Visibility follows the role hierarchy (by the author role): interns see interns; employees see interns and employees; leads see interns, employees and leads; admins see everyone. Anyone may filter by employee_id within that scope. Capped at 200 rows.',
   query: z.object({
     date: z.string().optional().openapi({ description: 'Exact date filter (YYYY-MM-DD)' }),
     start_date: z.string().optional().openapi({ description: 'Ignored if `date` is set' }),
