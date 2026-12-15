@@ -1,8 +1,9 @@
--- Pay run seed data (custom migration).
--- 1) bs_calendar: Bikram Sambat months 2080-2090 with their AD date ranges. Month lengths
---    from the nepali-date-converter dataset, anchored at 1 Baisakh 2080 = 2023-04-14 and
---    checked against the 2081-2083 New Year dates. Years after ~2084 are projections: Nepal
---    publishes each year's official calendar shortly before it starts, so re-verify then.
+-- Payroll seed data — run once after migrations on a fresh install.
+-- Safe to re-run: all statements use INSERT IGNORE.
+--
+--   mysql -u <user> -p <dbname> < src/db/seed/payroll_seed.sql
+--
+-- 1) bs_calendar: Bikram Sambat months 2080-2090 with their AD date ranges.
 --    Fiscal year runs Shrawan (month 4) to Asar (month 3).
 INSERT IGNORE INTO `bs_calendar` (`bs_year`, `bs_month`, `month_name`, `start_date`, `end_date`, `days_in_month`, `fiscal_year`) VALUES
   (2080, 1, 'Baisakh', '2023-04-14', '2023-05-14', 31, '2079/80'),
@@ -137,16 +138,7 @@ INSERT IGNORE INTO `bs_calendar` (`bs_year`, `bs_month`, `month_name`, `start_da
   (2090, 10, 'Magh', '2034-01-14', '2034-02-12', 30, '2090/91'),
   (2090, 11, 'Falgun', '2034-02-13', '2034-03-14', 30, '2090/91'),
   (2090, 12, 'Chaitra', '2034-03-15', '2034-04-13', 30, '2090/91');
---> statement-breakpoint
--- 2) payroll_settings single row: PF 10/10, SSF 11/20 (% of basic), FY 2082/83 income tax
---    slabs (rates in %, upTo = cumulative annual income ceiling, null = no ceiling).
+
+-- 2) payroll_settings: PF 10/10, SSF 11/20 (% of basic), FY 2082/83 Nepal income tax slabs.
 INSERT IGNORE INTO `payroll_settings` (`id`, `pf_employee_rate`, `pf_employer_rate`, `ssf_employee_rate`, `ssf_employer_rate`, `tax_slabs`) VALUES
   (1, 10.00, 10.00, 11.00, 20.00, '{"single":[{"upTo":500000,"rate":1},{"upTo":700000,"rate":10},{"upTo":1000000,"rate":20},{"upTo":2000000,"rate":30},{"upTo":5000000,"rate":36},{"upTo":null,"rate":39}],"married":[{"upTo":600000,"rate":1},{"upTo":800000,"rate":10},{"upTo":1100000,"rate":20},{"upTo":2000000,"rate":30},{"upTo":5000000,"rate":36},{"upTo":null,"rate":39}]}');
---> statement-breakpoint
--- 3) casual (6) and annual (18) balances for every employee-year that already has balance rows.
---    New years are seeded lazily by seedLeaveBalances, which now includes these types.
-INSERT IGNORE INTO `leave_balances` (`employee_id`, `leave_type`, `total`, `taken`, `year`)
-SELECT DISTINCT `employee_id`, 'casual', 6, 0, `year` FROM `leave_balances`;
---> statement-breakpoint
-INSERT IGNORE INTO `leave_balances` (`employee_id`, `leave_type`, `total`, `taken`, `year`)
-SELECT DISTINCT `employee_id`, 'annual', 18, 0, `year` FROM `leave_balances`;

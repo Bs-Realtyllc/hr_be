@@ -64,6 +64,20 @@ Retention is 3 full months plus the current one; old months go by `DROP PARTITIO
 - `npm run create-admin -- "Full Name" "email@company.com" "Password123"` — creates an
   admin employee account directly (bypasses seed data).
 
+## Seed data (fresh installs only)
+
+After running migrations on a brand-new database, load the reference/lookup data that
+the application expects at runtime.  This step is **not** needed if you restored from a
+production dump — that dump already contains this data.
+
+```bash
+# Bikram Sambat calendar (2080-2090) + Nepal payroll_settings defaults
+mysql -u <user> -p <dbname> < src/db/seed/payroll_seed.sql
+```
+
+Seed files live in `src/db/seed/` and use `INSERT IGNORE` throughout, so they are safe
+to re-run if you're unsure whether they've been applied.
+
 ## History
 
 Prior to drizzle-kit, this repo used a hand-written SQL migration system
