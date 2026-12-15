@@ -1,7 +1,6 @@
 -- Growth (Performance) module migration
 -- Extends performance_reviews with self-assessment columns, goal_ratings, and final_rating
 -- Adds performance_cycles and cycle_reviews tables
--- All changes use IF NOT EXISTS / MODIFY guards so this is safe to re-run.
 
 -- 1. Extend the status enum on performance_reviews and add new columns
 ALTER TABLE `performance_reviews`
