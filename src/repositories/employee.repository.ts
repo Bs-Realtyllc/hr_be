@@ -60,6 +60,7 @@ const BASE_COLUMNS = {
   profile_picture: docPic.filename,
   id_front: docIdFront.filename,
   id_back: docIdBack.filename,
+  employee_id: employees.employeeId,
 };
 
 function withDocJoins<T extends { leftJoin: any }>(query: T): T {
@@ -446,7 +447,8 @@ const EMPLOYEES_TABLE_FIELDS: Record<string, keyof typeof employees.$inferInsert
   account_number: "accountNumber",
   account_type : "accountType",
   bank_name: "bankName",
-  bank_branch_name: "bankBranchName"
+  bank_branch_name: "bankBranchName",
+  employee_id: 'employeeId'
 };
 
 export async function update(

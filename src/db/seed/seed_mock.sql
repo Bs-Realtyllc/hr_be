@@ -1,6 +1,7 @@
 -- =============================================================
 --  HR Platform — Rara Labs Mock Seed Data
---  Run: mariadb -u root -p hr_mock < src/db/seed/seed_mock.sql
+--  Run (after npm run migrate; wipes and re-fills the tables below):
+--    mysql -u root -p hr_platform < src/db/seed/seed_mock.sql   (or DBeaver: Execute SQL Script)
 --
 --  Team:
 --    Founders (admin): Bal Khadka (CEO), Madhu Sudan Neupane (CFO),
@@ -14,7 +15,7 @@
 --  Reference date: 2026-10-02
 -- =============================================================
 
-USE hr_mock;
+USE hr_platform;
 
 SET FOREIGN_KEY_CHECKS = 0;
 TRUNCATE TABLE standups;
@@ -33,8 +34,7 @@ TRUNCATE TABLE employee_compensation_history;
 TRUNCATE TABLE employee_tax_profiles;
 TRUNCATE TABLE employee_documents;
 TRUNCATE TABLE overtime_requests;
-TRUNCATE TABLE policies;
-TRUNCATE TABLE policy_acknowledgements;
+TRUNCATE TABLE documents;
 TRUNCATE TABLE meetings;
 TRUNCATE TABLE weekly_reports;
 TRUNCATE TABLE monthly_reports;
@@ -81,7 +81,7 @@ INSERT INTO designations (id, title, department_id) VALUES
 
 INSERT INTO employees
   (id, name, email, designation_id, department_id, manager_id,
-   start_date, dob, gender, github_url, address, discord_username,
+   start_date, dob, gender, github_url, current_address, discord_username,
    panNo, role, password_hash, status, leave_policy_accepted, leave_policy_accepted_at)
 VALUES
 
@@ -451,7 +451,7 @@ ON DUPLICATE KEY UPDATE status = VALUES(status);
 -- 8. STANDUPS (last 10 working days ending 2026-10-02)
 -- ─────────────────────────────────────────────────────────────
 
-INSERT INTO standups (employee_id, yesterday, today, blockers, standup_date) VALUES
+INSERT INTO standups (employee_id, workedOn, nextUp, blockers, standup_date) VALUES
 
 -- 2026-10-02 (Thursday — today)
 (5,  'Reviewed and merged MCP tool handler PR, fixed edge case in session refresh.',
@@ -701,15 +701,15 @@ VALUES
  'The delivery app onboarding screens Riya designed are beautiful and user-tested brilliantly. Kudos!', 2);
 
 -- ─────────────────────────────────────────────────────────────
--- 13. POLICIES
+-- 13. POLICY DOCUMENTS (migration 0013 renamed policies to documents)
 -- ─────────────────────────────────────────────────────────────
 
-INSERT INTO policies (type, title, file_path, version, uploaded_by, is_active, category, is_pinned)
+INSERT INTO documents (type, title, file_path, uploaded_by, is_active, category, is_pinned)
 VALUES
-('document', 'Leave Policy',            'policies/leave-policy-v1.pdf',            1, 3, 1, 'leave',   1),
-('document', 'Remote Work Policy',      'policies/remote-work-policy-v1.pdf',      1, 3, 1, 'hr',      1),
-('document', 'Code of Conduct',         'policies/code-of-conduct-v1.pdf',         1, 3, 1, 'general', 0),
-('document', 'Equipment & Asset Policy','policies/equipment-asset-policy-v1.pdf',  1, 3, 1, 'general', 0);
+('file', 'Leave Policy', 'policies/leave-policy-v1.pdf', 3, 1, 'leave',   1),
+('file', 'Remote Work Policy', 'policies/remote-work-policy-v1.pdf', 3, 1, 'hr',      1),
+('file', 'Code of Conduct', 'policies/code-of-conduct-v1.pdf', 3, 1, 'general', 0),
+('file', 'Equipment & Asset Policy', 'policies/equipment-asset-policy-v1.pdf', 3, 1, 'general', 0);
 
 -- ─────────────────────────────────────────────────────────────
 -- 14. HOLIDAYS (Nepal — FY 2026-2027)
@@ -1102,41 +1102,7 @@ INSERT INTO employee_documents (emp_id, url, name, filename) VALUES
 --     Interns acknowledge on 2026-07-01.
 -- ─────────────────────────────────────────────────────────────
 
-INSERT INTO policy_acknowledgements (policy_id, employee_id, signed_file_path, status, submitted_at, reviewed_by, reviewed_at) VALUES
--- Leave Policy (id=1) — all employees + interns
-(1, 5,  'acks/leave_policy_kshitiz.pdf',      'approved', '2022-07-01 09:30:00', 3, '2022-07-01 11:00:00'),
-(1, 6,  'acks/leave_policy_rama.pdf',          'approved', '2023-02-01 09:30:00', 3, '2023-02-01 11:00:00'),
-(1, 7,  'acks/leave_policy_prayash.pdf',       'approved', '2023-04-15 09:30:00', 3, '2023-04-15 11:00:00'),
-(1, 8,  'acks/leave_policy_archana.pdf',       'approved', '2023-06-01 09:30:00', 3, '2023-06-01 11:00:00'),
-(1, 9,  'acks/leave_policy_riya.pdf',          'approved', '2023-08-15 09:30:00', 3, '2023-08-15 11:00:00'),
-(1, 10, 'acks/leave_policy_rajat.pdf',         'approved', '2026-07-01 09:30:00', 3, '2026-07-01 11:00:00'),
-(1, 11, 'acks/leave_policy_nirdeshika.pdf',    'approved', '2026-07-01 09:30:00', 3, '2026-07-01 11:00:00'),
-(1, 12, 'acks/leave_policy_prem.pdf',          'approved', '2026-07-01 09:30:00', 3, '2026-07-01 11:00:00'),
-(1, 13, 'acks/leave_policy_apekshya.pdf',      'approved', '2026-07-01 09:30:00', 3, '2026-07-01 11:00:00'),
-(1, 14, 'acks/leave_policy_jasmine.pdf',       'approved', '2026-07-01 09:30:00', 3, '2026-07-01 11:00:00'),
--- Remote Work Policy (id=2) — employees only (interns are on-site)
-(2, 5,  'acks/remote_policy_kshitiz.pdf',      'approved', '2022-07-01 09:30:00', 3, '2022-07-01 11:00:00'),
-(2, 6,  'acks/remote_policy_rama.pdf',          'approved', '2023-02-01 09:30:00', 3, '2023-02-01 11:00:00'),
-(2, 7,  'acks/remote_policy_prayash.pdf',       'approved', '2023-04-15 09:30:00', 3, '2023-04-15 11:00:00'),
-(2, 8,  'acks/remote_policy_archana.pdf',       'approved', '2023-06-01 09:30:00', 3, '2023-06-01 11:00:00'),
-(2, 9,  'acks/remote_policy_riya.pdf',          'approved', '2023-08-15 09:30:00', 3, '2023-08-15 11:00:00'),
--- Code of Conduct (id=3) — everyone
-(3, 5,  'acks/coc_kshitiz.pdf',               'approved', '2022-07-01 09:30:00', 3, '2022-07-01 11:00:00'),
-(3, 6,  'acks/coc_rama.pdf',                   'approved', '2023-02-01 09:30:00', 3, '2023-02-01 11:00:00'),
-(3, 7,  'acks/coc_prayash.pdf',                'approved', '2023-04-15 09:30:00', 3, '2023-04-15 11:00:00'),
-(3, 8,  'acks/coc_archana.pdf',                'approved', '2023-06-01 09:30:00', 3, '2023-06-01 11:00:00'),
-(3, 9,  'acks/coc_riya.pdf',                   'approved', '2023-08-15 09:30:00', 3, '2023-08-15 11:00:00'),
-(3, 10, 'acks/coc_rajat.pdf',                  'approved', '2026-07-01 09:30:00', 3, '2026-07-01 11:00:00'),
-(3, 11, 'acks/coc_nirdeshika.pdf',             'approved', '2026-07-01 09:30:00', 3, '2026-07-01 11:00:00'),
-(3, 12, 'acks/coc_prem.pdf',                   'approved', '2026-07-01 09:30:00', 3, '2026-07-01 11:00:00'),
-(3, 13, 'acks/coc_apekshya.pdf',               'approved', '2026-07-01 09:30:00', 3, '2026-07-01 11:00:00'),
-(3, 14, 'acks/coc_jasmine.pdf',                'approved', '2026-07-01 09:30:00', 3, '2026-07-01 11:00:00'),
--- Equipment Policy (id=4) — employees (interns don't get company hardware)
-(4, 5,  'acks/equip_policy_kshitiz.pdf',       'approved', '2022-07-01 09:30:00', 3, '2022-07-01 11:00:00'),
-(4, 6,  'acks/equip_policy_rama.pdf',           'approved', '2023-02-01 09:30:00', 3, '2023-02-01 11:00:00'),
-(4, 7,  'acks/equip_policy_prayash.pdf',        'approved', '2023-04-15 09:30:00', 3, '2023-04-15 11:00:00'),
-(4, 8,  'acks/equip_policy_archana.pdf',        'approved', '2023-06-01 09:30:00', 3, '2023-06-01 11:00:00'),
-(4, 9,  'acks/equip_policy_riya.pdf',           'approved', '2023-08-15 09:30:00', 3, '2023-08-15 11:00:00');
+-- policy_acknowledgements was dropped in migration 0013; nothing to seed.
 
 -- ─────────────────────────────────────────────────────────────
 -- 28. EMAIL SETTINGS (SMTP per admin / manager)
@@ -1164,7 +1130,7 @@ ON DUPLICATE KEY UPDATE total = VALUES(total), taken = VALUES(taken);
 --     Format: (emp_id, yesterday, today, blockers, date)
 -- ─────────────────────────────────────────────────────────────
 
-INSERT INTO standups (employee_id, yesterday, today, blockers, standup_date) VALUES
+INSERT INTO standups (employee_id, workedOn, nextUp, blockers, standup_date) VALUES
 
 -- ══════════════ JULY 2026 ══════════════
 
@@ -1659,7 +1625,7 @@ SELECT 'Weekly reports'         AS entity, COUNT(*) AS total FROM weekly_reports
 SELECT 'Monthly reports'        AS entity, COUNT(*) AS total FROM monthly_reports;
 SELECT 'Service credentials'    AS entity, COUNT(*) AS total FROM service_credentials;
 SELECT 'Employee documents'     AS entity, COUNT(*) AS total FROM employee_documents;
-SELECT 'Policy acknowledgements'AS entity, COUNT(*) AS total FROM policy_acknowledgements;
+SELECT 'Documents'              AS entity, COUNT(*) AS total FROM documents;
 SELECT 'Email settings'         AS entity, COUNT(*) AS total FROM email_settings;
 SELECT 'Servers'                AS entity, COUNT(*) AS total FROM servers;
 SELECT 'Overtime requests'      AS entity, COUNT(*) AS total FROM overtime_requests;

@@ -185,7 +185,9 @@ async function start() {
     process.exit(1);
   }
 
-  await connectMongo();
+  await connectMongo()
+    .then(() => console.log("✔ MongoDB connected"))
+    .catch((err: Error) => console.log("✘ MongoDB connection failed:", err.message));
   await ensureAudioBucket().catch((err: Error) =>
     console.warn("[minio] Bucket init skipped:", err.message),
   );
