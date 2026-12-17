@@ -37,7 +37,7 @@ import journal from '../../drizzle/migrations/meta/_journal.json';
   await pool.end();
 
   // The log tables have no catch-all partition; bring them up to date right away so a DB
-  // migrated after the dates hard-coded in 0018 doesn't reject log inserts until the next cron run.
+  // migrated after the starting partition hard-coded in 0000_baseline doesn't reject log inserts until the next cron run.
   if (!(await maintainLogPartitions())) process.exitCode = 1;
 })().catch((err) => {
   console.error('drizzle-kit migration run aborted:', err.message);

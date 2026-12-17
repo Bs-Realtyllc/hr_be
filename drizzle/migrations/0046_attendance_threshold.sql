@@ -1,1 +1,0 @@
-ALTER TABLE `company_settings` ADD `attendance_threshold_pct` int DEFAULT 85 NOT NULL;
