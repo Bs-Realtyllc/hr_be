@@ -5,17 +5,26 @@ import * as payrollAdjustmentRepo from "../repositories/payrollAdjustment.reposi
 import * as employeeTaxRepo from "../repositories/employeeTax.repository";
 import * as notificationPreferenceService from "./notificationPreference.service";
 import AppError from "../pkg/AppError";
-import { estimateAnnualTax, toAnnualSalary } from "../pkg/taxCalculator";
+import { estimateAnnualTax, toAnnualSalary, DEFAULT_TAX_SLABS } from "../pkg/taxCalculator";
+import * as payrollSettingsRepo from "../repositories/payrollSettings.repository";
+import type { TaxSlabSet } from "../../drizzle/schema";
 import {
   toMonthlySalary,
   calculateYearEndLeaveBonus,
 } from "../pkg/payrollCalculator";
 import { sendPlatformMail } from "../pkg/mailer";
 
-export function withTaxEstimate(r: any) {
+/** Tax slabs from payroll_settings (falls back to the built-in single slabs if the row is missing). */
+export async function loadTaxSlabs(): Promise<TaxSlabSet> {
+  const settings = await payrollSettingsRepo.find();
+  return settings?.taxSlabs ?? { single: DEFAULT_TAX_SLABS, married: DEFAULT_TAX_SLABS };
+}
+
+export function withTaxEstimate(r: any, slabSet?: TaxSlabSet) {
   const annualSalary = toAnnualSalary(r.salary, r.pay_frequency);
   const monthlySalary = toMonthlySalary(r.salary, r.pay_frequency);
-  const estimatedAnnualTax = estimateAnnualTax(annualSalary);
+  const slabs = slabSet ? (r.marital_status === "married" ? slabSet.married : slabSet.single) : undefined;
+  const estimatedAnnualTax = estimateAnnualTax(annualSalary, slabs, { skipFirstSlab: r.retirement_scheme === "ssf" });
   const estimatedMonthlyTax = Math.round(estimatedAnnualTax / 12);
 
   const amount =
@@ -76,6 +85,14 @@ async function notifySalaryUpdatedIfNeeded(employeeId: string) {
   }
 }
 
+export async function updatePayProfile(id: string, input: { retirement_scheme: 'none' | 'pf' | 'ssf'; marital_status: 'single' | 'married' }) {
+  const found = await employeeRepo.updatePayProfile(id, {
+    retirementScheme: input.retirement_scheme,
+    maritalStatus: input.marital_status,
+  });
+  if (!found) throw new AppError("Employee not found", 404);
+}
+
 export async function resetPassword(id: string, password: string) {
   const hash = await bcrypt.hash(password, 10);
   await employeeRepo.updatePasswordHash(id, hash);
@@ -87,12 +104,11 @@ export async function getTaxes(
   month: number,
   year: number,
 ) {
-  const rows = await employeeTaxRepo.findAllWithProfile(
-    privileged ? null : userId,
-    month,
-    year,
-  );
-  return rows.map(withTaxEstimate);
+  const [rows, slabSet] = await Promise.all([
+    employeeTaxRepo.findAllWithProfile(privileged ? null : userId, month, year),
+    loadTaxSlabs(),
+  ]);
+  return rows.map((r) => withTaxEstimate(r, slabSet));
 }
 
 export async function updateTaxProfile(
@@ -116,7 +132,7 @@ export async function updateTaxProfile(
   let { amount, tax_amount, tax_perc } = data;
   if (amount == null || tax_amount == null || tax_perc == null) {
     const base = await employeeRepo.findPayrollBaseById(id);
-    const computed = withTaxEstimate(base || {});
+    const computed = withTaxEstimate(base || {}, await loadTaxSlabs());
     amount = amount ?? computed.amount;
     tax_amount = tax_amount ?? computed.tax_amount;
     tax_perc = tax_perc ?? computed.tax_perc;
@@ -239,9 +255,10 @@ export async function buildFinancialReport(
   year: number,
   month: number,
 ) {
-  const [taxRows, totals] = await Promise.all([
+  const [taxRows, totals, slabSet] = await Promise.all([
     employeeTaxRepo.findAllWithProfile(filterEmployeeId, month, year),
     payrollAdjustmentRepo.summaryForPeriod(year, month),
+    loadTaxSlabs(),
   ]);
   // console.log('ee', month, year)
   const totalsByEmployee = Object.fromEntries(
@@ -249,7 +266,7 @@ export async function buildFinancialReport(
   );
 
   return taxRows.map((raw: any) => {
-    const r = withTaxEstimate(raw);
+    const r = withTaxEstimate(raw, slabSet);
     const t = totalsByEmployee[r.id] || { overtime_pay: 0, leave_deduction: 0 };
 
     const baseSalary = toMonthlySalary(r.salary, r.pay_frequency);

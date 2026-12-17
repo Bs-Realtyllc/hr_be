@@ -65,8 +65,16 @@ app.set("etag", false);
 
 app.use(
   helmet({
+    // This is a JSON API — no HTML is served, so a strict CSP is unnecessary.
+    // The /uploads/profile/photo static route serves images consumed by the
+    // frontend origin, which enforces its own CSP. Keeping this disabled
+    // avoids blocking legitimate cross-origin image fetches.
     contentSecurityPolicy: false,
     crossOriginResourcePolicy: { policy: "cross-origin" },
+    // Prevent browsers from MIME-sniffing responses away from the declared Content-Type
+    noSniff: true,
+    // Disallow iframe embedding of API responses
+    frameguard: { action: "deny" },
   }),
 );
 
@@ -90,13 +98,20 @@ app.use(
       // Also keeps short-lived auth tokens out of a persisted log table.
       const path = (tokens.url(req, res) ?? "").split("?")[0].slice(0, 255);
 
+      // When the client drops the connection before a response is sent (React Query
+      // cancelling a request, navigating away), morgan's status and response-time tokens
+      // are undefined. Number(undefined) is NaN, which MySQL rejects, failing the whole
+      // batch. Log those as 499 ("client closed request") with no duration.
+      const status = Number(tokens.status(req, res));
+      const duration = Number(tokens["response-time"](req, res));
+
       enqueueAccessLog({
         traceId: ctx?.traceId ?? "-",
         employeeId: ctx?.employeeId ?? null,
         method: tokens.method(req, res),
         endpoint: path,
-        responseStatus: Number(tokens.status(req, res)),
-        responseDurationMs: Number(tokens["response-time"](req, res)),
+        responseStatus: Number.isFinite(status) ? status : 499,
+        responseDurationMs: Number.isFinite(duration) ? Math.round(duration) : null,
         ipAddress: tokens["remote-addr"](req, res),
         requestTimestamp: new Date(),
         userAgent: tokens["user-agent"](req, res),

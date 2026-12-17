@@ -77,7 +77,7 @@ function groupByClockId(rows: RawRow[]): GroupedClockRecord[] {
 // Company working hours are optional — until an admin sets them, nothing
 // is ever flagged late. When set, "late" means the clock-in happened after
 // work_start + the configured grace period, on that shift's own Nepal day.
-async function buildLateChecker() {
+export async function buildLateChecker() {
   const settings = await companySettingsRepo.find();
   const workStart = settings?.work_start;
   if (!workStart) return () => false;

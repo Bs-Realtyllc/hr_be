@@ -2,8 +2,6 @@ import '../openapi/zod-extend';
 import { z } from 'zod';
 import { bindAndValidate } from '../pkg/validation';
 
-const ALLOWED_DOMAINS = ['bsrealtyllc.com', 'gitgi.com', 'gmail.com'];
-
 export interface LoginInput {
   email: string;
   password: string;
@@ -45,17 +43,9 @@ export const requiresTwoFactorResponseSchema = z
 
 export const messageResponseSchema = z.object({ message: z.string() }).openapi('MessageResponse');
 
-const allowedDomainSchema = z
-  .string()
-  .refine((email) => ALLOWED_DOMAINS.includes((email.split('@')[1] ?? '').toLowerCase()), {
-    message: 'Access restricted to organization members only. Please use your company email.',
-  });
-
+/** Shape only; the allowed-domain check (Settings → Sign-in) is in the login controller. */
 export function toLoginInput(body: unknown): LoginInput {
-  // 1. Shape + email format (400)
-  const { email, password } = bindAndValidate(loginSchema, body);
-  // 2. Domain allow-list (403) — only runs once the email is known to be valid
-  bindAndValidate(allowedDomainSchema, email, undefined, 403);
+  const { email, password } = bindAndValidate(loginSchema, body, 'Email and password required');
   return { email, password };
 }
 

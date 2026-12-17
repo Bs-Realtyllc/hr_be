@@ -18,6 +18,9 @@ const EVENT_HANDLERS: Record<
   },
 };
 
+/** Only known webhook sources are accepted — prevents env-var name leakage via arbitrary :service params. */
+const ALLOWED_SERVICES = new Set(Object.keys(EVENT_HANDLERS));
+
 /** Constant-time secret comparison — avoids leaking match-length via timing on an otherwise plain string compare. */
 function secretsMatch(provided: string | undefined, expected: string): boolean {
   if (!provided) return false;
@@ -31,6 +34,11 @@ const processedEvents = new Set<string>();
 
 export const verify = (req: Request, res: Response) => {
   const { service } = req.params;
+
+  if (!ALLOWED_SERVICES.has(service)) {
+    return res.status(404).json({ error: "unknown service" });
+  }
+
   const mode = req.query["hub.mode"];
   const token = req.query["hub.verify_token"];
   const challenge = req.query["hub.challenge"];
@@ -54,6 +62,11 @@ export const verify = (req: Request, res: Response) => {
 
 export const receive = async (req: Request, res: Response) => {
   const { service } = req.params;
+
+  if (!ALLOWED_SERVICES.has(service)) {
+    return res.status(404).json({ error: "unknown service" });
+  }
+
   const body = req.body || {};
 
   if (body.type === "url_verification" && body.challenge) {
