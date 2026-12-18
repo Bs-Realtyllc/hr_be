@@ -1,14 +1,16 @@
 import { Router } from 'express';
 import { authenticate, authenticateMediaToken } from '../../middleware/auth';
-import { uploadAudioMemory } from '../../middleware/uplod';
+import { uploadAudioMemory, uploadAttachmentMemory } from '../../middleware/uplod';
 import * as ctrl from '../../controllers/inbox.controller';
 
 const router = Router();
 
-/* Native <audio> elements can't send an Authorization header, so this route checks a
-   short-lived, resource-scoped query token instead — must be registered before the
-   blanket `authenticate` below, which would otherwise reject it for lacking a Bearer header. */
+/* Native <audio>/<img> elements can't send an Authorization header, so these routes
+   check a short-lived, resource-scoped query token instead — must be registered
+   before the blanket `authenticate` below, which would otherwise reject them for
+   lacking a Bearer header. */
 router.get('/audio/:key', authenticateMediaToken, ctrl.streamAudio);
+router.get('/attachments/:key', authenticateMediaToken, ctrl.streamAttachment);
 
 router.use(authenticate);
 
@@ -32,6 +34,7 @@ router.delete('/channels/:channelId/members/:employeeId',   ctrl.removeMember); 
 /* ── Channel messages ─────────────────────────────────────── */
 router.get('/channels/:channelId/messages',            ctrl.getMessages);
 router.post('/channels/:channelId/messages',           ctrl.sendMessage);
+router.post('/channels/:channelId/messages/attachment', uploadAttachmentMemory.single('file'), ctrl.uploadChannelAttachment);
 router.patch('/messages/:messageId',                   ctrl.editMessage);
 router.delete('/messages/:messageId',                  ctrl.deleteMessage);
 router.patch('/messages/:messageId/pin',               ctrl.togglePin);
@@ -50,6 +53,7 @@ router.post('/dms/audio',                              uploadAudioMemory.single(
 router.get('/audio/:key/refresh-url',                  ctrl.refreshAudioUrl);
 router.get('/dms/:partnerId/messages',                 ctrl.getDmMessages);
 router.post('/dms/:partnerId/messages',                ctrl.sendDm);
+router.post('/dms/:partnerId/messages/attachment',     uploadAttachmentMemory.single('file'), ctrl.uploadDmAttachment);
 router.patch('/dm-messages/:messageId',                ctrl.editDm);
 router.delete('/dm-messages/:messageId',               ctrl.deleteDm);
 

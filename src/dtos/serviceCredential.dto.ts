@@ -1,12 +1,24 @@
+import '../openapi/zod-extend';
 import { z } from 'zod';
 import { bindAndValidate } from '../pkg/validation';
 
-const saveBodySchema = z.object({
-  service_name: z.string().trim().min(1, 'service_name is required'),
-  username: z.string().optional(),
-  password: z.string().optional(),
-  notes: z.string().optional(),
-});
+export const saveBodySchema = z
+  .object({
+    service_name: z.string().trim().min(1, 'service_name is required'),
+    username: z.string().optional(),
+    password: z.string().optional().openapi({ description: 'Left unchanged if omitted/blank.' }),
+    notes: z.string().optional(),
+  })
+  .openapi('ServiceCredentialInput');
+
+export const serviceCredentialResponseSchema = z
+  .object({
+    service_name: z.string(),
+    username: z.string().nullable(),
+    notes: z.string().nullable(),
+    updated_at: z.string().datetime(),
+  })
+  .openapi('ServiceCredential', { description: 'Never includes the stored password.' });
 
 export interface ServiceCredentialSaveInput {
   service_name: string;

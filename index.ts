@@ -5,18 +5,18 @@ import express from "express";
 import cors from "cors";
 import cookieParser from "cookie-parser";
 import helmet from "helmet";
-import swaggerUi from "swagger-ui-express";
 import morgan from "morgan";
 import { enqueueAccessLog } from "./src/pkg/requestLogQueue";
 import { attachInboxSocket } from "./src/ws/inboxSocket";
 import { connectMongo } from "./src/config/mongodb";
-import { ensureAudioBucket, ensureTrackerBucket, ensureIssueAttachmentsBucket } from "./src/config/minio";
+import { ensureAudioBucket, ensureTrackerBucket, ensureIssueAttachmentsBucket, ensureInboxAttachmentsBucket } from "./src/config/minio";
 
 import { sql } from "drizzle-orm";
-import swaggerSpec from "./src/swagger";
+import { docsRouter } from "./src/openapi/docs.routes";
 import routes from "./src/routes";
 import { db } from "./src/config/database";
 import { renewWebhookChannelIfNeeded } from "./src/services/googleCalendar";
+import * as meetingRoomScheduler from "./src/services/meetingRoomScheduler";
 import * as weeklyReminder from "./src/services/weeklyReminder";
 import * as shiftAutoClose from "./src/services/shiftAutoClose";
 import * as logPartitions from "./src/pkg/maintainLogPartitions";
@@ -65,8 +65,16 @@ app.set("etag", false);
 
 app.use(
   helmet({
+    // This is a JSON API — no HTML is served, so a strict CSP is unnecessary.
+    // The /uploads/profile/photo static route serves images consumed by the
+    // frontend origin, which enforces its own CSP. Keeping this disabled
+    // avoids blocking legitimate cross-origin image fetches.
     contentSecurityPolicy: false,
     crossOriginResourcePolicy: { policy: "cross-origin" },
+    // Prevent browsers from MIME-sniffing responses away from the declared Content-Type
+    noSniff: true,
+    // Disallow iframe embedding of API responses
+    frameguard: { action: "deny" },
   }),
 );
 
@@ -90,13 +98,20 @@ app.use(
       // Also keeps short-lived auth tokens out of a persisted log table.
       const path = (tokens.url(req, res) ?? "").split("?")[0].slice(0, 255);
 
+      // When the client drops the connection before a response is sent (React Query
+      // cancelling a request, navigating away), morgan's status and response-time tokens
+      // are undefined. Number(undefined) is NaN, which MySQL rejects, failing the whole
+      // batch. Log those as 499 ("client closed request") with no duration.
+      const status = Number(tokens.status(req, res));
+      const duration = Number(tokens["response-time"](req, res));
+
       enqueueAccessLog({
         traceId: ctx?.traceId ?? "-",
         employeeId: ctx?.employeeId ?? null,
         method: tokens.method(req, res),
         endpoint: path,
-        responseStatus: Number(tokens.status(req, res)),
-        responseDurationMs: Number(tokens["response-time"](req, res)),
+        responseStatus: Number.isFinite(status) ? status : 499,
+        responseDurationMs: Number.isFinite(duration) ? Math.round(duration) : null,
         ipAddress: tokens["remote-addr"](req, res),
         requestTimestamp: new Date(),
         userAgent: tokens["user-agent"](req, res),
@@ -109,8 +124,34 @@ app.use(
 
 // credentials: true + an explicit/reflected origin (never "*") is required for the
 // browser to actually send back the trustedDevice cookie set by the 2FA login flow.
+//
+// CORS origin resolution order:
+//   1. FRONTEND_URL env var (single origin, e.g. production domain)
+//   2. CORS_EXTRA_ORIGINS env var (comma-separated list of additional origins)
+//   3. Any localhost / 127.x / 192.168.x.x / 10.x.x.x origin is always allowed
+//      so LAN devices and dev machines can reach the API without touching .env.
+const _pinnedOrigin = process.env.FRONTEND_URL;
+const _extraOrigins = (process.env.CORS_EXTRA_ORIGINS ?? '')
+  .split(',').map(s => s.trim()).filter(Boolean);
+
+function isAllowedOrigin(origin: string | undefined): boolean {
+  if (!origin) return true; // non-browser requests (curl, mobile, Postman)
+  if (_pinnedOrigin && origin === _pinnedOrigin) return true;
+  if (_extraOrigins.includes(origin)) return true;
+  try {
+    const { hostname } = new URL(origin);
+    return (
+      hostname === 'localhost' ||
+      /^127\./.test(hostname) ||
+      /^192\.168\./.test(hostname) ||
+      /^10\./.test(hostname) ||
+      /^172\.(1[6-9]|2\d|3[01])\./.test(hostname)
+    );
+  } catch { return false; }
+}
+
 app.use(cors({
-  origin: process.env.FRONTEND_URL || true,
+  origin: (origin, cb) => cb(null, isAllowedOrigin(origin) ? (origin ?? true) : false),
   credentials: true,
   allowedHeaders: ['Content-Type', 'Authorization', 'x-trace-id'],
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
@@ -139,7 +180,8 @@ app.use("/api", trace, routes);
 app.get("/api/health", (req, res) =>
   res.json({ status: "ok", timestamp: new Date() }),
 );
-app.use("/api/swagger", swaggerUi.serve, swaggerUi.setup(swaggerSpec));
+// zod-to-openapi docs — see src/openapi/modules.ts for the full set of registered modules.
+app.use("/api/swagger", docsRouter);
 
 app.use(errorHandler);
 
@@ -158,7 +200,9 @@ async function start() {
     process.exit(1);
   }
 
-  await connectMongo();
+  await connectMongo()
+    .then(() => console.log("✔ MongoDB connected"))
+    .catch((err: Error) => console.log("✘ MongoDB connection failed:", err.message));
   await ensureAudioBucket().catch((err: Error) =>
     console.warn("[minio] Bucket init skipped:", err.message),
   );
@@ -168,18 +212,22 @@ async function start() {
   await ensureIssueAttachmentsBucket().catch((err: Error) =>
     console.warn("[minio] Issue attachments bucket init skipped:", err.message),
   );
+  await ensureInboxAttachmentsBucket().catch((err: Error) =>
+    console.warn("[minio] Inbox attachments bucket init skipped:", err.message),
+  );
 
   const httpServer = http.createServer(app);
 
   /* Attach Socket.IO for Inbox real-time events */
   const io = attachInboxSocket(httpServer);
   app.set('io', io);
+  meetingRoomScheduler.setIo(io);
   console.log(`✔ Inbox WebSocket     →  ws://localhost:${ENV.PORT}/ws/inbox`);
 
   httpServer.listen(ENV.PORT, () => {
     console.log(`✔ Backend running     →  http://localhost:${ENV.PORT}`);
     console.log(
-      `✔ Swagger UI          →  http://localhost:${ENV.PORT}/api/swagger`,
+      `✔ API docs            →  http://localhost:${ENV.PORT}/api/swagger`,
     );
   });
 
@@ -198,6 +246,7 @@ async function start() {
   weeklyReminder.start();
   shiftAutoClose.start();
   logPartitions.start();
+  meetingRoomScheduler.start();
 }
 
 start();

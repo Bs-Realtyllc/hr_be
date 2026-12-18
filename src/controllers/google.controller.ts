@@ -39,7 +39,7 @@ export const getStatus = async (req: Request, res: Response) => {
 
 function handleGoogleError(err: any, res: Response) {
   if (err.code === 'GOOGLE_NOT_CONNECTED') return res.status(503).json({ error: err.message, code: err.code });
-  if (err.code === 'GOOGLE_TOKEN_REVOKED') return res.status(401).json({ error: err.message, code: err.code });
+  if (err.code === 'GOOGLE_TOKEN_REVOKED') return res.status(502).json({ error: err.message, code: err.code });
   return res.status(500).json({ error: err.message });
 }
 

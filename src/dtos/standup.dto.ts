@@ -1,3 +1,4 @@
+import "../openapi/zod-extend";
 import { z } from "zod";
 import { bindAndValidate, optionalNullable } from "../pkg/validation";
 
@@ -5,20 +6,44 @@ const dateString = z
   .string()
   .regex(/^\d{4}-\d{2}-\d{2}$/, "must be a date in YYYY-MM-DD format");
 
-const createBodySchema = z.object({
-  employee_id: z.coerce.number().int().positive(),
-  workedOn: z.string().trim().min(1, "Please specify what you've worked on"),
-  completed: z.string().trim().min(1, "Please specify the tasks you've completed"),
-  inProgress: z.string().trim().min(1, "Please specify the tasks remained to work on"),
-  nextUp: z.string().trim().min(1, "Please specify what you'll work on"),
-  blockers: z.string().trim().min(1, "Please specify blockers (none -- if no blockers)"),
-  links: z.string().trim().min(1, "Please specify any links or refrances (none -- if no refrences)"),
+export const createBodySchema = z
+  .object({
+    employee_id: z.coerce.number().int().positive().openapi({ description: 'Coerced to a number server-side.', example: 7 }),
+    workedOn: z.string().trim().min(1, "Please specify what you've worked on").openapi({ example: 'Onboarding form validation' }),
+    completed: z.string().trim().min(1, "Please specify the tasks you've completed").openapi({ example: 'Draft lookup endpoint' }),
+    inProgress: z.string().trim().min(1, "Please specify the tasks remained to work on").openapi({ example: 'Swagger docs for onboarding' }),
+    nextUp: z.string().trim().min(1, "Please specify what you'll work on").openapi({ example: 'Leave module docs' }),
+    blockers: z
+      .string()
+      .trim()
+      .min(1, "Please specify blockers (none -- if no blockers)")
+      .openapi({ description: 'Use "none" if there are no blockers.', example: 'none' }),
+    links: z
+      .string()
+      .trim()
+      .min(1, "Please specify any links or refrances (none -- if no refrences)")
+      .openapi({ description: 'Use "none" if there are no links or references.', example: 'none' }),
+    standup_date: optionalNullable(dateString).openapi({ description: 'Optional.' }),
+  })
+  .openapi('StandupCreateRequest');
 
-  // yesterday: z.string().trim().min(1, "yesterday is required"),
-  // today: z.string().trim().min(1, "today is required"),
-  // blockers: optionalNullable(z.string().trim()),
-  standup_date: optionalNullable(dateString),
-});
+export const standupResponseSchema = z
+  .object({
+    id: z.number().int(),
+    employee_id: z.number().int(),
+    employee_name: z.string(),
+    designation: z.string().nullable(),
+    profile_picture: z.string().nullable(),
+    workedOn: z.string(),
+    completed: z.string(),
+    inProgress: z.string(),
+    nextUp: z.string(),
+    links: z.string(),
+    blockers: z.string(),
+    standup_date: z.string(),
+    created_at: z.string().datetime(),
+  })
+  .openapi('Standup');
 
 export interface StandupCreateInput {
   employee_id: number;

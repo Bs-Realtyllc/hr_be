@@ -1,3 +1,4 @@
+import '../openapi/zod-extend';
 import { z } from 'zod';
 import { bindAndValidate, optionalNullable } from '../pkg/validation';
 import { fromDbUtc, instantField, timeZoneField, toInstantRange, type InstantRange } from '../pkg/instant';
@@ -5,7 +6,7 @@ import { fromDbUtc, instantField, timeZoneField, toInstantRange, type InstantRan
 export const CALENDAR_EVENT_TYPES = ['in-person', 'online'] as const;
 export type CalendarEventType = (typeof CALENDAR_EVENT_TYPES)[number];
 
-const bodySchema = z
+export const bodySchema = z
   .object({
     title: z.string({ error: 'title is required' }).trim().min(1, 'title is required').max(255, 'title must be at most 255 characters'),
     description: optionalNullable(z.string()),
@@ -24,7 +25,8 @@ const bodySchema = z
   .refine((d) => d.event_type !== 'in-person' || !!d.location, {
     message: 'location is required for an in-person event',
     path: ['location'],
-  });
+  })
+  .openapi('CalendarEventInput');
 
 /** Body of POST /calendar-events and PUT /calendar-events/:id (the edit modal sends every field). */
 export interface CalendarEventInput {
@@ -106,3 +108,44 @@ export function toResponse(row: Record<string, any> | null): CalendarEventRespon
 export function toResponseList(rows: Record<string, any>[]): CalendarEventResponse[] {
   return rows.map((r) => toResponse(r) as CalendarEventResponse);
 }
+
+const instantOutSchema = z.string().datetime().openapi({
+  description: "Exact instant, always returned in UTC. Show it in the viewer's own timezone.",
+  example: '2026-11-28T04:15:00.000Z',
+});
+const timeZoneOutSchema = z.string().nullable().openapi({
+  description:
+    "IANA zone the times were entered in (null for older items). Times are exact either way; this lets an edit form reopen in that zone.",
+  example: 'America/New_York',
+});
+
+export const calendarEventResponseSchema = z
+  .object({
+    id: z.number().int(),
+    title: z.string(),
+    description: z.string().nullable(),
+    start_datetime: instantOutSchema,
+    end_datetime: instantOutSchema,
+    event_type: z.enum(CALENDAR_EVENT_TYPES),
+    location: z.string().nullable(),
+    meet_link: z.string().nullable(),
+    attendees: z.array(z.string().email()),
+    time_zone: timeZoneOutSchema,
+    created_by: z.number().int().nullable(),
+    creator_name: z.string().nullable(),
+    created_at: z.string().datetime().nullable(),
+    updated_at: z.string().datetime().nullable(),
+  })
+  .openapi('CalendarEvent');
+
+export const rangeQuerySchema = z.object({
+  from: z.string().optional().openapi({
+    description:
+      'Start of the range, ISO 8601 with a timezone. Items that end after this instant. URL-encode a + offset as %2B (an unencoded + is also accepted).',
+    example: '2026-11-01T00:00:00+05:45',
+  }),
+  to: z.string().optional().openapi({
+    description: 'End of the range (not included), ISO 8601 with a timezone. Items that start before this instant.',
+    example: '2026-12-01T00:00:00+05:45',
+  }),
+});

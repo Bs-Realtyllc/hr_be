@@ -2,6 +2,7 @@ import { eq, and, gt, lt, asc, type SQL } from 'drizzle-orm';
 import { db } from '../config/database';
 import { calendarEvents, employees } from '../../drizzle/schema';
 import type { CalendarEventInput, CalendarEventRange } from '../dtos/calendarEvent.dto';
+import * as livekitSvc from '../services/meetingLivekit.service';
 
 const calendarEventsColumns = {
   id: calendarEvents.id,
@@ -12,6 +13,7 @@ const calendarEventsColumns = {
   event_type: calendarEvents.eventType,
   location: calendarEvents.location,
   meet_link: calendarEvents.meetLink,
+  livekit_room_name: calendarEvents.livekitRoomName,
   attendees: calendarEvents.attendees,
   time_zone: calendarEvents.timeZone,
   created_by: calendarEvents.createdBy,
@@ -53,6 +55,7 @@ export async function findById(id: number | string) {
 }
 
 export async function create(data: CalendarEventInput, actorId: number) {
+  const livekitRoomName = data.event_type === 'online' ? livekitSvc.generateRoomName() : null;
   const result = await db.insert(calendarEvents).values({
     title: data.title,
     description: data.description,
@@ -61,11 +64,12 @@ export async function create(data: CalendarEventInput, actorId: number) {
     eventType: data.event_type,
     location: data.location,
     meetLink: data.meet_link,
+    livekitRoomName,
     attendees: data.attendees,
     timeZone: data.time_zone,
     createdBy: actorId,
     updatedBy: actorId,
-  });
+  } as any);
   return insertedId(result);
 }
 

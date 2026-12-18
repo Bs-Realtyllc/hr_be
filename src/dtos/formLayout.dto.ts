@@ -1,3 +1,4 @@
+import '../openapi/zod-extend';
 import { z } from 'zod';
 import AppError from '../pkg/AppError';
 import { bindAndValidate } from '../pkg/validation';
@@ -52,12 +53,35 @@ const LAYOUT_NAME_RE = new RegExp(
 
 const typeSchema = z.enum(FORM_LAYOUT_TYPES);
 
-const fieldConfigSchema = z.object({
-  name: z.string().trim().min(1, 'name is required'),
-  required: z.boolean({ error: 'required must be a boolean' }),
-});
+const fieldConfigSchema = z
+  .object({
+    name: z.string().trim().min(1, 'name is required'),
+    required: z.boolean({ error: 'required must be a boolean' }),
+  })
+  .openapi('FormFieldConfig');
 
 const sectionSchema = z.array(fieldConfigSchema, { error: 'must be an array of fields' });
+
+export const saveBodySchema = z
+  .record(z.string(), z.array(fieldConfigSchema))
+  .openapi('FormLayoutSaveRequest', {
+    description:
+      'Keyed by section name, one key per section being saved (a subset is fine) — e.g. { "intern_onboard_personal": [{ "name": "dob", "required": true }] }. ' +
+      `Valid keys follow <type>_onboard_<section>, type one of [${FORM_LAYOUT_TYPES.join(', ')}], section one of [${FORM_SECTIONS.join(', ')}]. ` +
+      'All keys in one request must share the same type.',
+  });
+
+export const contractTemplateInfoSchema = z
+  .object({ filename: z.string(), originalName: z.string() })
+  .nullable()
+  .openapi('ContractTemplateInfo');
+
+export const layoutResponseSchema = z
+  .object({
+    data: z.record(z.string(), z.unknown()).openapi({ description: 'Configured sections keyed by name, plus contractTemplate.' }),
+    contractTemplate: contractTemplateInfoSchema,
+  })
+  .openapi('FormLayoutResponse');
 
 export interface FormLayoutRowInput {
   name: string;

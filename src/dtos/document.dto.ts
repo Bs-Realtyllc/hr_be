@@ -1,4 +1,44 @@
+import '../openapi/zod-extend';
+import { z } from 'zod';
 import AppError from '../pkg/AppError';
+
+export const documentResponseSchema = z
+  .object({
+    id: z.number().int().openapi({ example: 12 }),
+    type: z.enum(['file', 'folder']).openapi({ example: 'file' }),
+    title: z.string().openapi({ example: 'Code of Conduct' }),
+    filePath: z.string().nullable().openapi({ description: 'Stored file name; null for folders.', example: 'Code_of_Conduct-1794713986605-124611939.pdf' }),
+    uploadedBy: z.number().int().nullable().openapi({ example: 1 }),
+    isActive: z.boolean().openapi({ example: true }),
+    category: z.string().nullable().openapi({ example: 'HR' }),
+    sizeBytes: z.number().int().nullable().openapi({ example: 183204 }),
+    isPinned: z.boolean().openapi({ example: false }),
+    parentId: z.number().int().nullable().openapi({ description: 'Id of the containing folder, or null at the top level.' }),
+    createdAt: z.string().datetime(),
+    updatedAt: z.string().datetime(),
+    uploaded_by_name: z.string().nullable().optional().openapi({ description: 'Name of the uploader (only in the list response).', example: 'Sita Sharma' }),
+  })
+  .openapi('Document', { description: 'A row on the /documents page: either a PDF file or a folder. Items form a tree through parentId (null = top level).' });
+
+export const uploadBodySchema = z.object({
+  type: z.enum(['file', 'folder']),
+  title: z.string().openapi({ example: 'Code of Conduct' }),
+  category: z.string().optional().openapi({ example: 'HR' }),
+  parentId: z.coerce.number().int().optional().openapi({ description: 'Containing folder id; empty = top level' }),
+  file: z.string().optional().openapi({ type: 'string', format: 'binary', description: 'PDF, required when type=file' } as any),
+}).openapi('DocumentUploadRequest');
+
+export const renameBodySchema = z
+  .object({ name: z.string().max(200).openapi({ example: 'Leave Policy 2027' }) })
+  .openapi('DocumentRenameRequest');
+
+export const pinBodySchema = z.object({ pinned: z.boolean().openapi({ example: true }) }).openapi('DocumentPinRequest');
+
+export const moveBodySchema = z
+  .object({
+    newParentId: z.number().int().nullable().openapi({ description: 'Destination folder id; null moves the item to the top level.', example: 5 }),
+  })
+  .openapi('DocumentMoveRequest');
 
 export interface DocumentUploadInput {
   type: string;

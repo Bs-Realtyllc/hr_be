@@ -1,13 +1,32 @@
+import '../openapi/zod-extend';
 import { z } from 'zod';
 import AppError from '../pkg/AppError';
 import { bindAndValidate, optionalNullable } from '../pkg/validation';
 import { getWeekStartDate } from '../pkg/weekUtil';
 
-const createBodySchema = z.object({
-  employee_id: z.coerce.number().int().positive(),
-  title: z.string().trim().min(1),
-  notes: optionalNullable(z.string()),
-});
+export const createBodySchema = z
+  .object({
+    employee_id: z.coerce.number().int().positive(),
+    title: z.string().trim().min(1),
+    notes: optionalNullable(z.string()),
+  })
+  .openapi('WeeklyReportMetadata');
+
+export const weeklyReportResponseSchema = z
+  .object({
+    id: z.number().int(),
+    employee_id: z.number().int(),
+    employee_name: z.string(),
+    designation: z.string().nullable(),
+    department: z.string().nullable(),
+    title: z.string(),
+    week_start_date: z.string().openapi({ description: 'Monday of the week the report was submitted in, derived server-side, not sent by the client.' }),
+    file_name: z.string(),
+    file_size: z.number().int().nullable(),
+    notes: z.string().nullable(),
+    submitted_at: z.string().datetime(),
+  })
+  .openapi('WeeklyReport');
 
 export interface WeeklyReportCreateInput {
   employee_id: number;

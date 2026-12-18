@@ -93,6 +93,10 @@ export async function list() {
   return employeeRepo.findAllActive();
 }
 
+export async function listForExport() {
+  return employeeRepo.findAllForExport();
+}
+
 export async function listAllNames() {
   return employeeRepo.findAllActiveNames();
 }
@@ -162,6 +166,11 @@ export async function update(
     if (actorRole !== "admin") {
       throw new AppError("Only an admin can change an employee's role", 403);
     }
+  }
+
+  // Internship length/status are HR records (the Intern Duration report): admin only.
+  if (("internship_days" in updates || "internship_status" in updates) && actorRole !== "admin") {
+    throw new AppError("Only an admin can change internship details", 403);
   }
 
   const before = await employeeRepo.findById(id);

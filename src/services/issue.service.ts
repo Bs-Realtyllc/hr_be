@@ -289,6 +289,7 @@ export async function create(
   // the assignee half — kept as one function so create/update can't drift.
   if (input.status === 'done') await assertValidDoneTransition(null, input.assignee_id);
   const id = await issueRepo.create(projectId, input, requester.id);
+  if (input.status === 'done') await issueRepo.setCompletedAt(id, new Date());
   if (input.label_ids?.length) await issueRepo.setIssueLabels(id, input.label_ids);
   await issueRepo.logActivity(id, requester.id, 'created');
   if (input.assignee_id) await notifyAssigneeOfAssignment(id, input.title, input.assignee_id, requester.id);

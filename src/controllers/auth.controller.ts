@@ -2,6 +2,7 @@ import { Request, Response } from 'express';
 import * as authService from '../services/auth.service';
 import * as twoFactorService from '../services/twoFactor.service';
 import * as authDto from '../dtos/auth.dto';
+import * as signInDomainService from '../services/signInDomain.service';
 import asyncHandler from '../middleware/asyncHandler';
 
 const TRUSTED_DEVICE_COOKIE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
@@ -18,6 +19,7 @@ function setTrustedDeviceCookie(res: Response, token: string) {
 
 export const login = asyncHandler(async (req: any, res: Response) => {
   const input = authDto.toLoginInput(req.body);
+  await signInDomainService.assertAllowed(input.email);
   const trustedDeviceToken = req.cookies?.trustedDevice || null;
   const result = await authService.login(input, { ip: req.ip, userAgent: req.headers['user-agent'], trustedDeviceToken });
   res.json(result);

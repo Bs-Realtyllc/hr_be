@@ -1,7 +1,7 @@
 import * as employeeRepo from '../repositories/employee.repository';
 import AppError from '../pkg/AppError';
 import type { ProfileUpdateInput } from '../dtos/profile.dto';
-const cultureEventService = require('../services/cultureEventService');
+import * as cultureEventService from './cultureEvent.service';
 import { FIELD_DESTINATIONS } from '../middleware/uplod';
 import { employeeDocKey, signMediaToken } from '../middleware/auth';
 import path from 'path';

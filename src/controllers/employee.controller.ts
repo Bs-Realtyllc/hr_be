@@ -9,6 +9,11 @@ export const list = asyncHandler(async (req: Request, res: Response) => {
   res.json(employeeDto.toResponseList(employees));
 });
 
+export const exportAll = asyncHandler(async (req: Request, res: Response) => {
+  const rows = await employeeService.listForExport();
+  res.json(rows);
+});
+
 export const listOnboarding = asyncHandler(async (req: Request, res: Response) => {
   const employees = await employeeService.listOnboarding();
   res.json(employeeDto.toResponseList(employees));

@@ -7,10 +7,17 @@ interface AuthUser {
   role: string;
 }
 
+// Whose standups each role can see (by the author's role).
+const VISIBLE_ROLES: Record<string, string[]> = {
+  intern: ['intern'],
+  employee: ['intern', 'employee'],
+  admin: ['intern', 'employee', 'admin'],
+  lead: ['intern', 'employee','admin', 'lead'],
+};
+
 export async function list(user: AuthUser, employeeIdFilter?: string, date?: string, startDate?: string, endDate?: string) {
-  const privileged = ['admin', 'lead'].includes(user.role);
-  const filterEmployeeId = privileged ? employeeIdFilter : user.id;
-  return standupRepo.findWithNames({ employeeId: filterEmployeeId, date, startDate, endDate });
+  const roles = VISIBLE_ROLES[user.role] ?? [];
+  return standupRepo.findWithNames({ employeeId: employeeIdFilter, roles, date, startDate, endDate });
 }
 
 export async function today(user: AuthUser) {

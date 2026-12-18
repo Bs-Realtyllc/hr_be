@@ -1,17 +1,33 @@
+import '../openapi/zod-extend';
 import { z } from 'zod';
 import AppError from '../pkg/AppError';
 import { bindAndValidate } from '../pkg/validation';
 
-const saveBodySchema = z.object({
-  smtp_host: z.string().trim().min(1),
-  smtp_port: z.coerce.number().int().min(1).max(65535),
-  smtp_user: z.string().trim().min(1),
-  smtp_pass: z.string(),
-  smtp_from: z.string(),
-  default_to: z.string(),
-  default_cc: z.string(),
-  default_bcc: z.string(),
-});
+export const saveBodySchema = z
+  .object({
+    smtp_host: z.string().trim().min(1),
+    smtp_port: z.coerce.number().int().min(1).max(65535),
+    smtp_user: z.string().trim().min(1),
+    smtp_pass: z.string().openapi({ description: 'Required on first save; omit on later updates to keep the existing password.' }),
+    smtp_from: z.string(),
+    default_to: z.string(),
+    default_cc: z.string(),
+    default_bcc: z.string(),
+  })
+  .openapi('EmailSettingsInput');
+
+export const emailSettingsResponseSchema = z
+  .object({
+    smtp_host: z.string(),
+    smtp_port: z.number().int(),
+    smtp_user: z.string(),
+    smtp_from: z.string().nullable(),
+    default_to: z.string().nullable(),
+    default_cc: z.string().nullable(),
+    default_bcc: z.string().nullable(),
+  })
+  .nullable()
+  .openapi('EmailSettings', { description: 'null if not configured yet. Never includes the stored password.' });
 
 export interface EmailSettingsSaveInput {
   smtp_host: string;
