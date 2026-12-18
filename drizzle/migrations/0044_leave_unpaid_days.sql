@@ -1,1 +1,0 @@
-ALTER TABLE `leave_requests` ADD `unpaid_days` decimal(6,1) DEFAULT 0 NOT NULL;

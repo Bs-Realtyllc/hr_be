@@ -369,6 +369,7 @@ export interface EmployeeResponse extends OnboardingProfileFields {
   salary: string | null;
   pay_frequency: 'monthly' | 'biweekly' | 'weekly' | null;
   status: string | null;
+  employee_id: string;
 }
 
 export function toCreateInput(body: unknown): EmployeeCreateInput {

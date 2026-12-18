@@ -40,10 +40,24 @@ Drizzle keys are camelCase (`employeeId`); DB columns stay snake_case (`employee
 `drizzle/migrations/0000_baseline.sql` creates the whole schema from scratch; every
 later migration should only add, alter or drop on top of it.
 
+## Resetting migrations to a single baseline
+
+Only while no database holds data worth keeping:
+
+1. Save the hand-written tail of the current `0000_baseline.sql` (everything after the
+   "Hand-written below" comment: the log-table partitions).
+2. `rm -rf drizzle/migrations && npx drizzle-kit generate --name baseline`.
+3. Paste that tail back at the end of the new `0000_baseline.sql`, separated by a
+   statement-breakpoint line. `drizzle-kit` never emits it, and without it `npm run migrate`
+   fails because the log tables aren't partitioned.
+4. Drop every database that ran the old migrations before deploying (their
+   `__drizzle_migrations` rows no longer match the journal), then
+   `npm run build && npm run migrate` and the seeds below.
+
 ## Partitioned log tables
 
 `access_log` and `operation_log` are `PARTITION BY RANGE COLUMNS(created_at)`, five buckets
-per calendar month (`p_YYYY_MM_01/08/15/22/29`, UTC), created by migration `0018`.
+per calendar month (`p_YYYY_MM_01/08/15/22/29`, UTC), created by hand-written SQL at the end of `0000_baseline.sql`.
 Retention is 3 full months plus the current one; old months go by `DROP PARTITION`, not `DELETE`.
 
 - There is no catch-all partition, so a row with no matching partition fails to insert.
@@ -75,8 +89,19 @@ production dump — that dump already contains this data.
 mysql -u <user> -p <dbname> < src/db/seed/payroll_seed.sql
 ```
 
-Seed files live in `src/db/seed/` and use `INSERT IGNORE` throughout, so they are safe
-to re-run if you're unsure whether they've been applied.
+To restore the dev data (every table except the log tables, exported from the dev database
+on 2026-12-17, dummy accounts and credentials included), load it into a freshly migrated DB:
+
+```bash
+npm run seed:dev            # uses the DB in .env, asks before overwriting
+npm run seed:dev -- --yes   # no prompt
+```
+
+It already contains the BS calendar and `payroll_settings`, so `payroll_seed.sql` isn't needed
+after it. It empties each table before inserting, so re-running replaces the data rather than
+duplicating it.
+
+Seed files live in `src/db/seed/` and are safe to re-run if you're unsure whether they've been applied.
 
 ## History
 

@@ -353,10 +353,7 @@ export const employees = mysqlTable("employees", {
 	secondaryEmail: varchar("secondary_email", { length: 150 }),
 	phone: varchar({ length: 20 }),
 	// emergencyContact: varchar("emergency_contact", { length: 150 }),
-	profilePicture: varchar("profile_picture", { length: 255 }),
-	designation: varchar({ length: 100 }),
 	designationId: int("designation_id").references(() => designations.id, { onDelete: "set null" } ),
-	department: varchar({ length: 100 }),
 	departmentId: int("department_id").references(() => departments.id, { onDelete: "set null" } ),
 	managerId: int("manager_id"),
 	// you can use { mode: 'date' }, if you want to have Date as type for this column

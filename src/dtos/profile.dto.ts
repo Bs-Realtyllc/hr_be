@@ -51,6 +51,7 @@ const fieldSchemas = {
   account_type: text(50),
   bank_name: text(50),
   bank_branch_name: text(50),
+  employee_id: z.string().trim().max(8, 'Employee ID can be of maximum 8 characters'),
 } as const;
 
 type ProfileField = keyof typeof fieldSchemas;
@@ -94,6 +95,7 @@ export const profileResponseSchema = z
     address: z.string().nullable(),
     discord_username: z.string().nullable(),
     panNo: z.string().nullable(),
+    employee_id: z.string(),
     role: z.enum(['admin', 'lead', 'employee', 'intern']),
     status: z.string().openapi({ example: 'active' }),
     profile_picture: z.string().nullable().openapi({ description: 'Stored filename, not a URL', example: '1792056880927_ibbowzmnkwb.jpeg' }),
