@@ -1,4 +1,3 @@
-import '../openapi/zod-extend';
 import { z } from 'zod';
 import AppError from '../pkg/AppError';
 import { bindAndValidate, optionalNullable } from '../pkg/validation';
@@ -15,31 +14,27 @@ const serverFields = {
   is_sensitive: z.coerce.boolean(),
 };
 
-export const createBodySchema = z
-  .object({
-    project_id: optionalNullable(z.coerce.number().int().positive()),
-    name: serverFields.name,
-    environment: serverFields.environment,
-    ip_address: optionalNullable(serverFields.ip_address),
-    domain: optionalNullable(serverFields.domain),
-    ssh_user: optionalNullable(serverFields.ssh_user),
-    notes: optionalNullable(serverFields.notes),
-    is_sensitive: optionalNullable(serverFields.is_sensitive).openapi({ default: false } as any),
-  })
-  .openapi('ServerCreateRequest');
+const createBodySchema = z.object({
+  project_id: optionalNullable(z.coerce.number().int().positive()),
+  name: serverFields.name,
+  environment: serverFields.environment,
+  ip_address: optionalNullable(serverFields.ip_address),
+  domain: optionalNullable(serverFields.domain),
+  ssh_user: optionalNullable(serverFields.ssh_user),
+  notes: optionalNullable(serverFields.notes),
+  is_sensitive: optionalNullable(serverFields.is_sensitive),
+});
 
 const UPDATE_FIELD_NAMES = ['name', 'environment', 'ip_address', 'domain', 'ssh_user', 'notes', 'is_sensitive'] as const;
-export const updateBodySchema = z
-  .object({
-    name: optionalNullable(serverFields.name),
-    environment: optionalNullable(serverFields.environment),
-    ip_address: optionalNullable(serverFields.ip_address),
-    domain: optionalNullable(serverFields.domain),
-    ssh_user: optionalNullable(serverFields.ssh_user),
-    notes: optionalNullable(serverFields.notes),
-    is_sensitive: optionalNullable(serverFields.is_sensitive),
-  })
-  .openapi('ServerUpdateRequest');
+const updateBodySchema = z.object({
+  name: optionalNullable(serverFields.name),
+  environment: optionalNullable(serverFields.environment),
+  ip_address: optionalNullable(serverFields.ip_address),
+  domain: optionalNullable(serverFields.domain),
+  ssh_user: optionalNullable(serverFields.ssh_user),
+  notes: optionalNullable(serverFields.notes),
+  is_sensitive: optionalNullable(serverFields.is_sensitive),
+});
 
 export interface ServerCreateInput {
   project_id: number | null;
@@ -103,22 +98,6 @@ export function toUpdateInput(body: unknown): ServerUpdateInput {
   });
   return updates;
 }
-
-export const serverResponseSchema = z
-  .object({
-    id: z.number().int(),
-    project_id: z.number().int().nullable(),
-    project_name: z.string().nullable().optional(),
-    name: z.string(),
-    environment: z.enum(ENVIRONMENTS),
-    ip_address: z.string().nullable(),
-    domain: z.string().nullable(),
-    ssh_user: z.string().nullable(),
-    notes: z.string().nullable(),
-    is_sensitive: z.boolean().nullable(),
-    created_at: z.string().datetime(),
-  })
-  .openapi('Server');
 
 export function toResponseList(rows: Record<string, any>[], showSensitive: boolean): ServerResponse[] {
   return rows.map((r) => ({

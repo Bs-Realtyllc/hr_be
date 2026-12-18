@@ -29,7 +29,3 @@ export const remove = asyncHandler(async (req: Request, res: Response) => {
   await calendarEventService.remove(req.params.id);
   res.json({ success: true });
 });
-
-export const join = asyncHandler(async (req: any, res: Response) => {
-  res.json(await calendarEventService.getJoinToken(Number(req.params.id), req.user));
-});

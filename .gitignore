@@ -3,7 +3,15 @@
 node_modules/
 .env
 dist/
-uploads/
+
+# Never commit these file types
+*.pptx
+*.pdf
+
+# Keep uploads folder structure, ignore actual uploaded files
+uploads/**
+!uploads/**/
+!uploads/**/.gitkeep
+
+instruction.md
 .claude/
-CLAUDE.md
-docs/api/openapi.json
