@@ -1,4 +1,3 @@
-import '../openapi/zod-extend';
 import { z } from 'zod';
 import { bindAndValidate, optionalNullable } from '../pkg/validation';
 
@@ -7,21 +6,19 @@ const STATUSES = ['not_started', 'in_progress', 'at_risk', 'completed', 'missed'
 
 const dateString = optionalNullable(z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'must be a date in YYYY-MM-DD format'));
 
-export const createBodySchema = z
-  .object({
-    employee_id: z.coerce.number().int().positive(),
-    title: z.string().trim().min(1, 'title is required'),
-    description: optionalNullable(z.string()),
-    category: optionalNullable(z.enum(CATEGORIES)).openapi({ description: "Defaults to 'individual'." }),
-    metric_unit: optionalNullable(z.string().trim().min(1)).openapi({ description: "Defaults to '%'." }),
-    target_value: optionalNullable(z.coerce.number()).openapi({ description: 'Defaults to 100.' }),
-    current_value: optionalNullable(z.coerce.number()).openapi({ description: 'Defaults to 0.' }),
-    weight: optionalNullable(z.coerce.number()).openapi({ description: 'Defaults to 3.' }),
-    status: optionalNullable(z.enum(STATUSES)).openapi({ description: "Defaults to 'not_started'." }),
-    start_date: dateString,
-    due_date: dateString,
-  })
-  .openapi('GoalCreateRequest');
+const createBodySchema = z.object({
+  employee_id: z.coerce.number().int().positive(),
+  title: z.string().trim().min(1, 'title is required'),
+  description: optionalNullable(z.string()),
+  category: optionalNullable(z.enum(CATEGORIES)),
+  metric_unit: optionalNullable(z.string().trim().min(1)),
+  target_value: optionalNullable(z.coerce.number()),
+  current_value: optionalNullable(z.coerce.number()),
+  weight: optionalNullable(z.coerce.number()),
+  status: optionalNullable(z.enum(STATUSES)),
+  start_date: dateString,
+  due_date: dateString,
+});
 
 export interface GoalCreateInput {
   employee_id: number;
@@ -56,18 +53,16 @@ export function toCreateInput(body: unknown, createdBy: number | null): GoalCrea
   };
 }
 
-export const updateBodySchema = z
-  .object({
-    title: z.string().trim().min(1, 'title is required'),
-    description: optionalNullable(z.string()),
-    category: optionalNullable(z.enum(CATEGORIES)),
-    metric_unit: optionalNullable(z.string().trim().min(1)),
-    target_value: optionalNullable(z.coerce.number()),
-    weight: optionalNullable(z.coerce.number()),
-    start_date: dateString,
-    due_date: dateString,
-  })
-  .openapi('GoalUpdateRequest');
+const updateBodySchema = z.object({
+  title: z.string().trim().min(1, 'title is required'),
+  description: optionalNullable(z.string()),
+  category: optionalNullable(z.enum(CATEGORIES)),
+  metric_unit: optionalNullable(z.string().trim().min(1)),
+  target_value: optionalNullable(z.coerce.number()),
+  weight: optionalNullable(z.coerce.number()),
+  start_date: dateString,
+  due_date: dateString,
+});
 
 export interface GoalUpdateInput {
   title: string;
@@ -94,48 +89,10 @@ export function toUpdateInput(body: unknown): GoalUpdateInput {
   };
 }
 
-export const progressBodySchema = z
-  .object({
-    current_value: optionalNullable(z.coerce.number()).openapi({ description: 'Defaults to 0.' }),
-    status: optionalNullable(z.enum(STATUSES)).openapi({ description: "Defaults to 'in_progress'." }),
-  })
-  .openapi('GoalProgressRequest');
-
-export const goalResponseSchema = z
-  .object({
-    id: z.number().int(),
-    employee_id: z.number().int(),
-    employee_name: z.string(),
-    designation: z.string().nullable(),
-    department: z.string().nullable(),
-    title: z.string(),
-    description: z.string().nullable(),
-    category: z.enum(CATEGORIES),
-    metric_unit: z.string(),
-    target_value: z.number(),
-    current_value: z.number(),
-    weight: z.number(),
-    status: z.enum(STATUSES),
-    start_date: z.string().nullable(),
-    due_date: z.string().nullable(),
-    created_by: z.number().int().nullable(),
-    created_by_name: z.string().nullable(),
-    updated_by: z.number().int().nullable(),
-    created_at: z.string().datetime(),
-    updated_at: z.string().datetime(),
-  })
-  .openapi('Goal');
-
-export const goalSummaryRowSchema = z
-  .object({
-    employee_id: z.number().int(),
-    employee_name: z.string(),
-    total_goals: z.number().int(),
-    completed_goals: z.number().int(),
-    at_risk_goals: z.number().int(),
-    avg_progress: z.number().nullable().openapi({ description: 'Mean of (current_value / target_value * 100) across the employee\'s goals, capped at 100 each.' }),
-  })
-  .openapi('GoalSummaryRow');
+const progressBodySchema = z.object({
+  current_value: optionalNullable(z.coerce.number()),
+  status: optionalNullable(z.enum(STATUSES)),
+});
 
 export interface GoalProgressInput {
   current_value: number;

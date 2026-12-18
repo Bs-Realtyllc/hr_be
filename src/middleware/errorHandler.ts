@@ -13,12 +13,7 @@ export default function errorHandler(err: any, req: Request, res: Response, next
       },
     });
   if (err.status) {
-    const body: Record<string, unknown> = { error: err.message };
-    if (err.code && typeof err.code === 'string' && err.name === 'AppError') {
-      body.code = err.code;
-      Object.assign(body, err.details || {});
-    }
-    return res.status(err.status).json(body);
+    return res.status(err.status).json({ error: err.message });
   }
 
   // Upload limits, e.g. more otherDocument files than its maxCount.
