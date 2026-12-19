@@ -1,30 +1,24 @@
-import '../openapi/zod-extend';
 import { z } from 'zod';
 import AppError from '../pkg/AppError';
 import { bindAndValidate, optionalNullable } from '../pkg/validation';
 import { fromDbUtc, instantField, timeZoneField } from '../pkg/instant';
 
 // GET /google/meetings?from=&to= takes the same instant range as calendar events.
-export { toRange, rangeQuerySchema, type CalendarEventRange as MeetingRange } from './calendarEvent.dto';
+export { toRange, type CalendarEventRange as MeetingRange } from './calendarEvent.dto';
 
-export const createBodySchema = z
+const createBodySchema = z
   .object({
     title: z.string().trim().min(1, 'title, start_datetime, and end_datetime are required'),
     description: optionalNullable(z.string()),
-    start_datetime: instantField('start_datetime').openapi({ example: '2026-11-28T10:00:00+05:45' } as any),
-    end_datetime: instantField('end_datetime').openapi({ example: '2026-11-28T10:30:00+05:45' } as any),
+    start_datetime: instantField('start_datetime'),
+    end_datetime: instantField('end_datetime'),
     attendees: z.array(z.string().trim().email('attendees must be email addresses')),
-    time_zone: timeZoneField().openapi({
-      description:
-        'IANA zone the times were entered in. Stored, and sets which zone Google shows the event in (attendees still see their own local time; Google falls back to APP_TIMEZONE).',
-      example: 'America/New_York',
-    }),
+    time_zone: timeZoneField(),
   })
   .refine((data) => data.end_datetime > data.start_datetime, {
     message: 'end_datetime must be after start_datetime',
     path: ['end_datetime'],
-  })
-  .openapi('MeetingInput');
+  });
 
 export interface MeetingCreateInput {
   title: string;
@@ -39,8 +33,6 @@ export interface MeetingCreateInput {
    * either way). Null → APP_TIMEZONE for Google.
    */
   time_zone: string | null;
-  recurrence_type?: 'daily' | 'weekly' | 'monthly' | null;
-  recurrence_end_date?: string | null;
 }
 
 export function toCreateInput(body: unknown): MeetingCreateInput {
@@ -57,13 +49,6 @@ export function toCreateInput(body: unknown): MeetingCreateInput {
     attendees: b.attendees || [],
     time_zone: b.time_zone || null,
   });
-
-  const validRecurrenceTypes = ['daily', 'weekly', 'monthly'];
-  const recurrence_type = validRecurrenceTypes.includes(b.recurrence_type) ? b.recurrence_type : null;
-  const recurrence_end_date = recurrence_type && b.recurrence_end_date && !isNaN(Date.parse(b.recurrence_end_date))
-    ? b.recurrence_end_date
-    : null;
-
   return {
     title: parsed.title,
     description: parsed.description ?? null,
@@ -71,8 +56,6 @@ export function toCreateInput(body: unknown): MeetingCreateInput {
     end_datetime: parsed.end_datetime,
     attendees: [...new Set(parsed.attendees.map((email) => email.toLowerCase()))],
     time_zone: parsed.time_zone ?? null,
-    recurrence_type,
-    recurrence_end_date,
   };
 }
 
@@ -117,28 +100,3 @@ export function toResponse(row: Record<string, any> | null): MeetingResponse | n
 export function toResponseList(rows: Record<string, any>[]): MeetingResponse[] {
   return rows.map((r) => toResponse(r) as MeetingResponse);
 }
-
-const instantOutSchema = z.string().datetime().openapi({
-  description: "Exact instant, always returned in UTC. Show it in the viewer's own timezone.",
-  example: '2026-11-28T04:15:00.000Z',
-});
-
-export const meetingResponseSchema = z
-  .object({
-    id: z.number().int(),
-    title: z.string(),
-    description: z.string().nullable(),
-    start_datetime: instantOutSchema,
-    end_datetime: instantOutSchema,
-    attendees: z.array(z.string().email()),
-    google_event_id: z.string().nullable(),
-    meet_link: z.string().url().nullable(),
-    time_zone: z.string().nullable().openapi({
-      description: 'IANA zone the meeting was scheduled in, or null (older meetings).',
-      example: 'America/New_York',
-    }),
-    status: z.enum(['scheduled', 'cancelled']),
-    created_by: z.number().int().nullable(),
-    creator_name: z.string().nullable().optional(),
-  })
-  .openapi('Meeting');

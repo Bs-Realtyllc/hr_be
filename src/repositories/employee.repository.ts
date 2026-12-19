@@ -8,15 +8,12 @@ import {
   departments,
   designations,
   leaveRequests,
-  leaveBalances,
 } from "../../drizzle/schema";
 import type {
   EmployeeCreateInput,
   EmployeeUpdateInput,
 } from "../dtos/employee.dto";
 import AppError from "../pkg/AppError";
-import { carryInto, yearAllotment, yearEndLeftover } from '../pkg/leaveBalance';
-import * as leaveTypeRepo from "./leaveType.repository";
 
 type Db = typeof db;
 type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
@@ -60,12 +57,9 @@ const BASE_COLUMNS = {
   role: employees.role,
   password_hash: employees.passwordHash,
   status: employees.status,
-  internship_days: employees.internshipDays,
-  internship_status: employees.internshipStatus,
   profile_picture: docPic.filename,
   id_front: docIdFront.filename,
   id_back: docIdBack.filename,
-  employee_id: employees.employeeId,
 };
 
 function withDocJoins<T extends { leftJoin: any }>(query: T): T {
@@ -387,8 +381,6 @@ export async function create(
       role: data.role || "employee",
       gender: data.gender ?? null,
       githubUrl: data.github_url ?? null,
-      internshipDays: data.internship_days ?? null,
-      internshipStatus: data.internship_status ?? null,
     });
     const employeeId = insertedId(result);
 
@@ -410,37 +402,17 @@ export async function create(
   });
 }
 
-/**
- * Creates the year's missing balance rows, one per active type that keeps a
- * balance (Settings → Leave Policy). Each row gets the year's allotment (from the
- * start month for someone who joined this year) and what carries over from last
- * year's row under the type's rule. Safe to call again: existing rows are left
- * alone, so a type added mid-year still reaches everyone.
- */
 export async function seedLeaveBalances(
   employeeId: number | string,
   year: number,
 ) {
-  const types = await leaveTypeRepo.findTracked();
-  if (!types.length) return;
-  const [emp] = await db.select({ startDate: employees.startDate }).from(employees).where(eq(employees.id, Number(employeeId))).limit(1);
-  const lastYear = await db
-    .select({ leaveType: leaveBalances.leaveType, total: leaveBalances.total, taken: leaveBalances.taken, carriedOver: leaveBalances.carriedOver, adjusted: leaveBalances.adjusted })
-    .from(leaveBalances)
-    .where(and(eq(leaveBalances.employeeId, Number(employeeId)), eq(leaveBalances.year, year - 1)));
-
-  const values = sql.join(
-    types.map((t) => {
-      const prev = lastYear.find((r) => r.leaveType === t.key);
-      const leftover = prev
-        ? yearEndLeftover({ carriedOver: Number(prev.carriedOver ?? 0), total: Number(prev.total ?? 0), adjusted: Number(prev.adjusted ?? 0), taken: Number(prev.taken ?? 0) })
-        : 0;
-      const total = yearAllotment(t, year, emp?.startDate);
-      return sql`(${employeeId}, ${t.key}, ${total}, 0, ${carryInto(t, leftover)}, ${year})`;
-    }),
-    sql`, `,
-  );
-  await db.execute(sql`INSERT IGNORE INTO leave_balances (employee_id, leave_type, total, taken, carried_over, year) VALUES ${values}`);
+  await db.execute(sql`
+    INSERT IGNORE INTO leave_balances (employee_id, leave_type, total, taken, year) VALUES
+     (${employeeId}, 'sick', 12, 0, ${year}),
+     (${employeeId}, 'bereavement', 3, 0, ${year}),
+     (${employeeId}, 'maternity', 60, 0, ${year}),
+     (${employeeId}, 'paternity', 30, 0, ${year})
+  `);
 }
 
 // Update-request field (snake_case, as sent by the frontend) -> employees column key.
@@ -454,13 +426,13 @@ const EMPLOYEES_TABLE_FIELDS: Record<string, keyof typeof employees.$inferInsert
   nationality:"nationality",
   secondary_email: "secondaryEmail",
   phone: "phone",
+  designation: "designation",
+  department: "department",
   department_id: "departmentId",
   designation_id: "designationId",
   manager_id: "managerId",
   work_location: "workLocation",
   start_date: "startDate",
-  internship_days: "internshipDays",
-  internship_status: "internshipStatus",
   github_url: "githubUrl",
   work_hours: "workHours",
   discord_username: "discordUsername",
@@ -474,8 +446,7 @@ const EMPLOYEES_TABLE_FIELDS: Record<string, keyof typeof employees.$inferInsert
   account_number: "accountNumber",
   account_type : "accountType",
   bank_name: "bankName",
-  bank_branch_name: "bankBranchName",
-  employee_id: 'employeeId'
+  bank_branch_name: "bankBranchName"
 };
 
 export async function update(
@@ -572,8 +543,6 @@ export async function findPayrollBaseById(id: number | string) {
       salary: employeeCompensationHistory.salary,
       pay_frequency: employeeCompensationHistory.payFrequency,
       start_date: employees.startDate,
-      marital_status: employees.maritalStatus,
-      retirement_scheme: employees.retirementScheme,
     })
     .from(employees)
     .leftJoin(designations, eq(employees.designationId, designations.id))
@@ -599,9 +568,6 @@ export async function findPayrollColumns(id: number | string | null) {
     role: employees.role,
     salary: employeeCompensationHistory.salary,
     pay_frequency: employeeCompensationHistory.payFrequency,
-    pan_no: employees.panNo,
-    retirement_scheme: employees.retirementScheme,
-    marital_status: employees.maritalStatus,
   };
   const where = id
     ? and(ACTIVE_ROSTER, eq(employees.id, Number(id)))
@@ -620,15 +586,6 @@ export async function findPayrollColumns(id: number | string | null) {
     )
     .where(where)
     .orderBy(employees.name);
-}
-
-/** Pay-run inputs kept on the employee: retirement fund (PF/SSF/none) and tax slab set. */
-export async function updatePayProfile(
-  id: number | string,
-  data: { retirementScheme: 'none' | 'pf' | 'ssf'; maritalStatus: 'single' | 'married' },
-): Promise<boolean> {
-  const result = await db.update(employees).set(data).where(eq(employees.id, Number(id)));
-  return result[0].affectedRows > 0;
 }
 
 export async function updateSalary(
@@ -673,63 +630,6 @@ const PROFILE_COLUMNS = {
 
   
 };
-
-// Every employees-table column except secrets (password hash, 2FA secret and
-// backup codes), for the admin/lead Excel export. Includes terminated employees.
-const EXPORT_COLUMNS = {
-  id: employees.id,
-  employee_id: employees.employeeId,
-  name: employees.name,
-  email: employees.email,
-  secondary_email: employees.secondaryEmail,
-  phone: employees.phone,
-  gender: employees.gender,
-  dob: employees.dob,
-  nationality: employees.nationality,
-  role: employees.role,
-  status: employees.status,
-  designation: designations.title,
-  department: departments.name,
-  manager: manager.name,
-  start_date: employees.startDate,
-  work_location: employees.workLocation,
-  work_hours: employees.workHours,
-  timezone: employees.timezone,
-  salary: employees.salary,
-  pay_frequency: employees.payFrequency,
-  current_address: employees.currentAddress,
-  permanent_address: employees.permanentAddress,
-  emergency_contact_name: employees.emergencyContactName,
-  emergency_contact_relation: employees.emergencyContactRelation,
-  emergency_contact_phone: employees.emergencyContactPhone,
-  emergency_contact_email: employees.emergencyContactEmail,
-  emergency_contact_address: employees.emergencyContactAddress,
-  account_holder_name: employees.accountHolderName,
-  account_number: employees.accountNumber,
-  account_type: employees.accountType,
-  bank_name: employees.bankName,
-  bank_branch_name: employees.bankBranchName,
-  pan_no: employees.panNo,
-  github_url: employees.githubUrl,
-  linkedin_url: employees.linkedinUrl,
-  portfolio_url: employees.portfolioUrl,
-  discord_username: employees.discordUsername,
-  education_info: employees.educationInfo,
-  previous_experience_info: employees.previousExperienceInfo,
-  leave_policy_accepted: employees.leavePolicyAccepted,
-  leave_policy_accepted_at: employees.leavePolicyAcceptedAt,
-  two_factor_enabled: employees.twoFactorEnabled,
-};
-
-export async function findAllForExport() {
-  return db
-    .select(EXPORT_COLUMNS)
-    .from(employees)
-    .leftJoin(designations, eq(employees.designationId, designations.id))
-    .leftJoin(departments, eq(employees.departmentId, departments.id))
-    .leftJoin(manager, eq(employees.managerId, manager.id))
-    .orderBy(employees.name);
-}
 
 export async function findProfileById(id: number | string) {
   const rows = await withDocJoins(
@@ -1029,18 +929,6 @@ export async function createBulk(
     //   }),
     // );
 
-    // Resolve department/designation names to ids (created if new), once per distinct name.
-    const departmentIds = new Map<string, number | null>();
-    const designationIds = new Map<string, number | null>();
-    for (const data of dataList) {
-      if (data.department && !departmentIds.has(data.department)) {
-        departmentIds.set(data.department, await findOrCreateDepartmentId(data.department, tx));
-      }
-      if (data.designation && !designationIds.has(data.designation)) {
-        designationIds.set(data.designation, await findOrCreateDesignationId(data.designation, tx));
-      }
-    }
-
     // ── Single bulk insert ──
     const result = await tx
       .insert(employees)
@@ -1052,8 +940,8 @@ export async function createBulk(
           secondaryEmail: data.secondary_email,
           phone: data.phone,
           emergencyContact: data.emergency_contact,
-          designationId: data.designation ? (designationIds.get(data.designation) ?? null) : null,
-          departmentId: data.department ? (departmentIds.get(data.department) ?? null) : null,
+          designation: data.designation,
+          department: data.department,
           startDate: data.start_date,
           dob: data.dob,
           githubUrl: data.github_url,

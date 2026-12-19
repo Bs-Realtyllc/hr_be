@@ -38,7 +38,6 @@ export const calendarEvents = mysqlTable("calendar_events", {
 	eventType: mysqlEnum("event_type", ['in-person','online']).notNull(),
 	location: varchar({ length: 255 }),
 	meetLink: varchar("meet_link", { length: 500 }),
-	livekitRoomName: varchar("livekit_room_name", { length: 255 }),
 	attendees: json().$type<string[]>(),
 	// IANA zone the times were entered in (e.g. "America/New_York"). Times are
 	// stored in UTC; this only lets the edit form reopen in that zone.
@@ -70,13 +69,6 @@ export const companySettings = mysqlTable("company_settings", {
 	workStart: time("work_start"),
 	workEnd: time("work_end"),
 	lateGraceMinutes: int("late_grace_minutes").default(15),
-	// Work policy (Settings → Work Week; written only by /work-policy, not /company).
-	// Comma-separated JS day numbers that are the weekly day off: 0 = Sunday … 6 = Saturday.
-	weeklyOffDays: varchar("weekly_off_days", { length: 20 }).default('6').notNull(),
-	// Approved overtime hours per employee per month before the overtime report flags them.
-	overtimeCapHours: int("overtime_cap_hours").default(40).notNull(),
-	// Attendance below this percentage is flagged in the Attendance Summary report.
-	attendanceThresholdPct: int("attendance_threshold_pct").default(85).notNull(),
 	updatedAt: timestamp("updated_at", { mode: 'date' }).defaultNow().onUpdateNow(),
 	updatedBy: int("updated_by"),
 },
@@ -238,8 +230,6 @@ export const employeeDailyClock = mysqlTable("employee_daily_clock", {
 	// Split shifts are allowed (multiple closed shifts per employee per day);
 	// kept as a plain index (not unique) since employee_id is still an FK column.
 	index("employee_daily_clock_employee_id_idx").on(table.employeeId),
-	// Attendance reports read a date range for a set of employees.
-	index("idx_employee_daily_clock_employee_date").on(table.employeeId, table.clockDate),
 	unique("one_open_shift_per_employee").on(table.employeeId, table.openFlag),
 ]);
 
@@ -353,7 +343,10 @@ export const employees = mysqlTable("employees", {
 	secondaryEmail: varchar("secondary_email", { length: 150 }),
 	phone: varchar({ length: 20 }),
 	// emergencyContact: varchar("emergency_contact", { length: 150 }),
+	profilePicture: varchar("profile_picture", { length: 255 }),
+	designation: varchar({ length: 100 }),
 	designationId: int("designation_id").references(() => designations.id, { onDelete: "set null" } ),
+	department: varchar({ length: 100 }),
 	departmentId: int("department_id").references(() => departments.id, { onDelete: "set null" } ),
 	managerId: int("manager_id"),
 	// you can use { mode: 'date' }, if you want to have Date as type for this column
@@ -370,17 +363,7 @@ export const employees = mysqlTable("employees", {
 	passwordHash: varchar("password_hash", { length: 255 }),
 	salary: decimal({ precision: 10, scale: 2 }),
 	payFrequency: mysqlEnum("pay_frequency", ['monthly','biweekly','weekly']).default('monthly'),
-	// Pay run: which retirement fund the employee contributes to (decides PF vs SSF deductions),
-	// and which tax slab set applies (Nepal has separate single / married slabs).
-	retirementScheme: mysqlEnum("retirement_scheme", ['none','pf','ssf']).default('none').notNull(),
-	maritalStatus: mysqlEnum("marital_status", ['single','married']).default('single').notNull(),
 	status: mysqlEnum(['onboarding','active','on_leave','probation','offboarding','terminated']).default('active').notNull(),
-	// Internship length in days for the Intern Duration report; null = the default 90.
-	// HR raises it to extend an internship (e.g. 120).
-	internshipDays: int("internship_days"),
-	// Where the internship stands. Null for anyone who was never an intern; for an
-	// intern, null reads as 'active'. 'converted' = became an employee.
-	internshipStatus: mysqlEnum("internship_status", ['active', 'completed', 'converted', 'terminated']),
 	leavePolicyAccepted: boolean("leave_policy_accepted").default(false),
 	leavePolicyAcceptedAt: timestamp("leave_policy_accepted_at", { mode: 'date' }),
 	twoFactorEnabled: boolean("two_factor_enabled").default(false).notNull(),
@@ -689,16 +672,9 @@ export type InboxVoicePresence = typeof inboxVoicePresence.$inferSelect;
 export const leaveBalances = mysqlTable("leave_balances", {
 	id: int().autoincrement().notNull(),
 	employeeId: int("employee_id").notNull().references(() => employees.id, { onDelete: "cascade" } ),
-	// leave_types.key (admin-defined types, Settings → Leave Policy).
-	leaveType: varchar("leave_type", { length: 40 }).notNull(),
-	// Half days allowed (e.g. 1.5 days earned per month).
-	// Whole-year allotment (monthly types: from the start month for someone who joined this year).
-	total: decimal({ precision: 6, scale: 1, mode: "number" }).default(0),
-	taken: decimal({ precision: 6, scale: 1, mode: "number" }).default(0),
-	// Unused days brought from last year, per the type's carry-over rule.
-	carriedOver: decimal("carried_over", { precision: 6, scale: 1, mode: "number" }).default(0).notNull(),
-	// Sum of leave_balance_adjustments for this row (starting balances, manual corrections); can be negative.
-	adjusted: decimal({ precision: 6, scale: 1, mode: "number" }).default(0).notNull(),
+	leaveType: mysqlEnum("leave_type", ['sick','bereavement','maternity','paternity']).notNull(),
+	total: int().default(0),
+	taken: int().default(0),
 	year: year().notNull(),
 },
 (table) => [
@@ -706,73 +682,18 @@ export const leaveBalances = mysqlTable("leave_balances", {
 	unique("unique_balance").on(table.employeeId, table.leaveType, table.year),
 ]);
 export type LeaveBalance = typeof leaveBalances.$inferSelect;
-
-// Every change an admin makes to a balance outside leave requests, with the reason —
-// starting balances imported from the old sheet and manual corrections.
-export const leaveBalanceAdjustments = mysqlTable("leave_balance_adjustments", {
-	id: int().autoincrement().notNull(),
-	employeeId: int("employee_id").notNull().references(() => employees.id, { onDelete: "cascade" } ),
-	leaveType: varchar("leave_type", { length: 40 }).notNull(),
-	year: year().notNull(),
-	// Days added (positive) or taken away (negative); half days allowed.
-	days: decimal({ precision: 6, scale: 1, mode: "number" }).notNull(),
-	reason: varchar({ length: 255 }).notNull(),
-	createdBy: int("created_by").references(() => employees.id, { onDelete: "set null" } ),
-	createdAt: timestamp("created_at", { mode: 'date' }).defaultNow().notNull(),
-},
-(table) => [
-	primaryKey({ columns: [table.id], name: "leave_balance_adjustments_id"}),
-	index("idx_leave_adjustments_balance").on(table.employeeId, table.leaveType, table.year),
-]);
-export type LeaveBalanceAdjustment = typeof leaveBalanceAdjustments.$inferSelect;
 export type NewLeaveBalance = typeof leaveBalances.$inferInsert;
-
-// Leave types, managed by admins in Settings → Leave Policy. `key` is what
-// leave_requests.leave_type and leave_balances.leave_type store; it never changes,
-// so a type is deactivated rather than deleted once it has been used.
-export const leaveTypes = mysqlTable("leave_types", {
-	key: varchar({ length: 40 }).notNull(),
-	name: varchar({ length: 80 }).notNull(),
-	// How the balance is earned: per month, per year, per occasion (each request may use up to `days`, no balance kept), or not tracked.
-	accrual: mysqlEnum(['monthly','yearly','per_leave','none']).notNull(),
-	// Days earned per month / per year, or allowed per request (half days allowed); ignored when accrual is 'none'.
-	days: decimal({ precision: 5, scale: 1, mode: "number" }).default(0).notNull(),
-	// Unused days at the end of the year: all move to next year, up to carryOverLimit, or none.
-	carryOver: mysqlEnum("carry_over", ['all','limit','none']).default('none').notNull(),
-	carryOverLimit: decimal("carry_over_limit", { precision: 5, scale: 1, mode: "number" }),
-	// Unpaid types are deducted from salary for every day taken.
-	paid: boolean().default(true).notNull(),
-	// 'female' = not offered to men; 'male' = not offered to women (unknown gender sees both).
-	appliesTo: mysqlEnum("applies_to", ['all','female','male']).default('all').notNull(),
-	active: boolean().default(true).notNull(),
-	sortOrder: int("sort_order").default(0).notNull(),
-	updatedAt: timestamp("updated_at", { mode: 'date' }).defaultNow().onUpdateNow(),
-	updatedBy: int("updated_by"),
-},
-(table) => [
-	primaryKey({ columns: [table.key], name: "leave_types_key"}),
-]);
-export type LeaveType = typeof leaveTypes.$inferSelect;
 
 export const leaveRequests = mysqlTable("leave_requests", {
 	id: int().autoincrement().notNull(),
 	employeeId: int("employee_id").notNull().references(() => employees.id, { onDelete: "cascade" } ),
-	// leave_types.key
-	leaveType: varchar("leave_type", { length: 40 }).notNull(),
+	leaveType: mysqlEnum("leave_type", ['sick','bereavement','maternity','paternity','casual','annual']).notNull(),
 	// you can use { mode: 'date' }, if you want to have Date as type for this column
 	startDate: date("start_date", { mode: 'string' }).notNull(),
 	// you can use { mode: 'date' }, if you want to have Date as type for this column
 	endDate: date("end_date", { mode: 'string' }).notNull(),
-	// Half a day off; only for one-day requests (start = end), counts as 0.5 days.
-	halfDay: boolean("half_day").default(false).notNull(),
-	// Days of this leave that weren't covered (beyond the balance, beyond the per-occasion
-	// allowance, or an unpaid type), worked out on approval. Only the rest come off the balance.
-	unpaidDays: decimal("unpaid_days", { precision: 6, scale: 1, mode: "number" }).default(0).notNull(),
 	reason: text(),
 	status: mysqlEnum(['pending','approved','rejected']).default('pending'),
-	// Set automatically on approval: a request longer than the remaining balance for its
-	// type becomes 'unpaid' as a whole, and pay runs deduct its days from salary.
-	payType: mysqlEnum("pay_type", ['paid','unpaid']).default('paid').notNull(),
 	reviewedBy: int("reviewed_by").references(() => employees.id, { onDelete: "set null" } ),
 	reviewedAt: timestamp("reviewed_at", { mode: 'date' }),
 	createdAt: timestamp("created_at", { mode: 'date' }).defaultNow(),
@@ -816,8 +737,6 @@ export const meetings = mysqlTable("meetings", {
 	attendees: json().$type<string[]>(),
 	googleEventId: varchar("google_event_id", { length: 255 }),
 	meetLink: varchar("meet_link", { length: 500 }),
-	livekitRoomName: varchar("livekit_room_name", { length: 255 }),
-	livekitRoomStatus: mysqlEnum("livekit_room_status", ['pending','active','closed']).default('pending').notNull(),
 	// IANA zone the meeting was scheduled in (also the zone Google shows it in).
 	// Times are stored in UTC; this only lets the edit form reopen in that zone.
 	timeZone: varchar("time_zone", { length: 64 }),
@@ -826,9 +745,6 @@ export const meetings = mysqlTable("meetings", {
 	updatedBy: int("updated_by").references(() => employees.id, { onDelete: "set null" } ),
 	createdAt: timestamp("created_at", { mode: 'date' }).defaultNow(),
 	updatedAt: timestamp("updated_at", { mode: 'date' }).defaultNow().onUpdateNow(),
-	recurrenceType: mysqlEnum("recurrence_type", ['daily', 'weekly', 'monthly']),
-	recurrenceEndDate: datetime("recurrence_end_date", { mode: 'string' }),
-	parentMeetingId: int("parent_meeting_id"),
 },
 (table) => [
 	index("created_by").on(table.createdBy),
@@ -1073,17 +989,11 @@ export type NewPasswordResetToken = typeof passwordResetTokens.$inferInsert;
 export const payrollAdjustments = mysqlTable("payroll_adjustments", {
 	id: int().autoincrement().notNull(),
 	employeeId: int("employee_id").notNull().references(() => employees.id, { onDelete: "cascade" } ),
-	// overtime_pay / leave_deduction / leave_bonus are legacy rows written on OT approval,
-	// leave approval and the year-end bonus; they feed the older summary/financial reports and
-	// pay runs ignore them. bonus / allowance / deduction / fine are entered against a BS month
-	// (bs_year + bs_month) and are what pay runs pick up.
-	type: mysqlEnum(['overtime_pay','leave_deduction','leave_bonus','bonus','allowance','deduction','fine']).notNull(),
+	type: mysqlEnum(['overtime_pay','leave_deduction','leave_bonus']).notNull(),
 	title: varchar({ length: 150 }).notNull(),
 	amount: decimal({ precision: 12, scale: 2 }).notNull(),
 	year: year().notNull(),
 	month: tinyint(),
-	bsYear: smallint("bs_year"),
-	bsMonth: tinyint("bs_month"),
 	referenceType: mysqlEnum("reference_type", ['overtime_request','leave_request']),
 	referenceId: int("reference_id"),
 	notes: text(),
@@ -1091,112 +1001,10 @@ export const payrollAdjustments = mysqlTable("payroll_adjustments", {
 },
 (table) => [
 	index("employee_id").on(table.employeeId),
-	// Payroll totals for a period (financial report, Reports salary sheet) filter by year/month.
-	index("idx_payroll_adjustments_period").on(table.year, table.month),
-	index("idx_payroll_adjustments_bs_period").on(table.bsYear, table.bsMonth),
 	primaryKey({ columns: [table.id], name: "payroll_adjustments_id"}),
 ]);
 export type PayrollAdjustment = typeof payrollAdjustments.$inferSelect;
 export type NewPayrollAdjustment = typeof payrollAdjustments.$inferInsert;
-
-// ── Pay runs ────────────────────────────────────────────────────────────────
-// See docs/Pay_Run_Prototype_Spec_v1.0.pdf. One run per Nepali (Bikram Sambat) month.
-
-export interface TaxSlab { upTo: number | null; rate: number } // upTo null = no upper bound
-export interface TaxSlabSet { single: TaxSlab[]; married: TaxSlab[] }
-
-// Seed data: one row per BS month with its AD date range. Nepali fiscal year runs Shrawan–Asar.
-export const bsCalendar = mysqlTable("bs_calendar", {
-	bsYear: smallint("bs_year").notNull(),
-	bsMonth: tinyint("bs_month").notNull(),
-	monthName: varchar("month_name", { length: 20 }).notNull(),
-	startDate: date("start_date", { mode: 'string' }).notNull(),
-	endDate: date("end_date", { mode: 'string' }).notNull(),
-	daysInMonth: tinyint("days_in_month").notNull(),
-	fiscalYear: varchar("fiscal_year", { length: 7 }).notNull(),
-},
-(table) => [
-	primaryKey({ columns: [table.bsYear, table.bsMonth], name: "bs_calendar_pk"}),
-	index("idx_bs_calendar_dates").on(table.startDate, table.endDate),
-	index("idx_bs_calendar_fiscal_year").on(table.fiscalYear),
-]);
-export type BsCalendar = typeof bsCalendar.$inferSelect;
-
-// Single row (id = 1), like company_settings. Rates are percentages (10 = 10%).
-export const payrollSettings = mysqlTable("payroll_settings", {
-	id: int().autoincrement().notNull(),
-	pfEmployeeRate: decimal("pf_employee_rate", { precision: 5, scale: 2 }).notNull(),
-	pfEmployerRate: decimal("pf_employer_rate", { precision: 5, scale: 2 }).notNull(),
-	ssfEmployeeRate: decimal("ssf_employee_rate", { precision: 5, scale: 2 }).notNull(),
-	ssfEmployerRate: decimal("ssf_employer_rate", { precision: 5, scale: 2 }).notNull(),
-	taxSlabs: json("tax_slabs").$type<TaxSlabSet>().notNull(),
-	updatedAt: timestamp("updated_at", { mode: 'date' }).defaultNow().onUpdateNow(),
-	updatedBy: int("updated_by").references(() => employees.id, { onDelete: "set null" } ),
-},
-(table) => [
-	primaryKey({ columns: [table.id], name: "payroll_settings_id"}),
-]);
-export type PayrollSettings = typeof payrollSettings.$inferSelect;
-
-export const payRuns = mysqlTable("pay_runs", {
-	id: int().autoincrement().notNull(),
-	code: varchar({ length: 20 }).notNull(),
-	bsYear: smallint("bs_year").notNull(),
-	bsMonth: tinyint("bs_month").notNull(),
-	fiscalYear: varchar("fiscal_year", { length: 7 }).notNull(),
-	status: mysqlEnum(['open','processing','paid','locked']).default('open').notNull(),
-	totalGross: decimal("total_gross", { precision: 14, scale: 2 }),
-	totalNet: decimal("total_net", { precision: 14, scale: 2 }),
-	employeeCount: int("employee_count"),
-	paidOn: date("paid_on", { mode: 'string' }),
-	lockedAt: timestamp("locked_at", { mode: 'date' }),
-	createdBy: int("created_by").references(() => employees.id, { onDelete: "set null" } ),
-	createdAt: timestamp("created_at", { mode: 'date' }).defaultNow(),
-},
-(table) => [
-	primaryKey({ columns: [table.id], name: "pay_runs_id"}),
-	unique("uq_pay_runs_code").on(table.code),
-	unique("uq_pay_runs_bs_period").on(table.bsYear, table.bsMonth),
-	index("idx_pay_runs_fiscal_year").on(table.fiscalYear),
-	foreignKey({ columns: [table.bsYear, table.bsMonth], foreignColumns: [bsCalendar.bsYear, bsCalendar.bsMonth], name: "pay_runs_bs_calendar_fk" }),
-]);
-export type PayRun = typeof payRuns.$inferSelect;
-
-export const payRunItems = mysqlTable("pay_run_items", {
-	id: int().autoincrement().notNull(),
-	payRunId: int("pay_run_id").notNull(),
-	empId: int("emp_id").notNull().references(() => employees.id, { onDelete: "cascade" } ),
-	// Null when the employee had no salary record for the period (MISSING_SALARY warning).
-	compensationId: int("compensation_id"),
-	daysInMonth: tinyint("days_in_month").notNull(),
-	paidDays: decimal("paid_days", { precision: 5, scale: 1 }).notNull(),
-	unpaidLeaveDays: decimal("unpaid_leave_days", { precision: 5, scale: 1 }).default('0').notNull(),
-	baseSalary: decimal("base_salary", { precision: 12, scale: 2 }).notNull(),
-	overtimePay: decimal("overtime_pay", { precision: 12, scale: 2 }).notNull(),
-	allowances: decimal({ precision: 12, scale: 2 }).notNull(),
-	bonus: decimal({ precision: 12, scale: 2 }).notNull(),
-	leaveDeduction: decimal("leave_deduction", { precision: 12, scale: 2 }).notNull(),
-	grossSalary: decimal("gross_salary", { precision: 12, scale: 2 }).notNull(),
-	pfEmployee: decimal("pf_employee", { precision: 12, scale: 2 }).notNull(),
-	pfEmployer: decimal("pf_employer", { precision: 12, scale: 2 }).notNull(),
-	ssfEmployee: decimal("ssf_employee", { precision: 12, scale: 2 }).notNull(),
-	ssfEmployer: decimal("ssf_employer", { precision: 12, scale: 2 }).notNull(),
-	tdsAmount: decimal("tds_amount", { precision: 12, scale: 2 }).notNull(),
-	// Fines + other one-off deductions from payroll_adjustments.
-	otherDeductions: decimal("other_deductions", { precision: 12, scale: 2 }).notNull(),
-	netSalary: decimal("net_salary", { precision: 12, scale: 2 }).notNull(),
-	warnings: json().$type<string[]>(),
-	createdAt: timestamp("created_at", { mode: 'date' }).defaultNow(),
-},
-(table) => [
-	primaryKey({ columns: [table.id], name: "pay_run_items_id"}),
-	unique("uq_pay_run_items_run_emp").on(table.payRunId, table.empId),
-	index("idx_pay_run_items_emp").on(table.empId),
-	foreignKey({ columns: [table.payRunId], foreignColumns: [payRuns.id], name: "pay_run_items_pay_run_fk" }).onDelete("cascade"),
-	// Explicit short name — the generated one exceeds MySQL's 64-char identifier limit.
-	foreignKey({ columns: [table.compensationId], foreignColumns: [employeeCompensationHistory.id], name: "pay_run_items_compensation_fk" }).onDelete("set null"),
-]);
-export type PayRunItem = typeof payRunItems.$inferSelect;
 
 export const performanceReviews = mysqlTable("performance_reviews", {
 	id: int().autoincrement().notNull(),
@@ -1209,16 +1017,9 @@ export const performanceReviews = mysqlTable("performance_reviews", {
 	improvements: text(),
 	managerComments: text("manager_comments"),
 	employeeComments: text("employee_comments"),
-	status: mysqlEnum(['draft','self_assess_requested','self_assessed','submitted','acknowledged']).default('draft'),
+	status: mysqlEnum(['draft','submitted','acknowledged']).default('draft'),
 	submittedAt: timestamp("submitted_at", { mode: 'date' }),
 	acknowledgedAt: timestamp("acknowledged_at", { mode: 'date' }),
-	// Self-assessment fields (3.1)
-	selfRatings: json("self_ratings").$type<Record<string, number>>(),
-	selfStrengths: text("self_strengths"),
-	selfImprovements: text("self_improvements"),
-	finalRating: decimal("final_rating", { precision: 2, scale: 1 }),
-	// Goal ratings (3.3) — key: goal_id (string), value: "met"|"partial"|"missed"
-	goalRatings: json("goal_ratings").$type<Record<string, 'met' | 'partial' | 'missed'>>(),
 	createdAt: timestamp("created_at", { mode: 'date' }).defaultNow(),
 	updatedAt: timestamp("updated_at", { mode: 'date' }).defaultNow().onUpdateNow(),
 	updatedBy: int("updated_by").references(() => employees.id, { onDelete: "set null" } ),
@@ -1231,36 +1032,6 @@ export const performanceReviews = mysqlTable("performance_reviews", {
 ]);
 export type PerformanceReview = typeof performanceReviews.$inferSelect;
 export type NewPerformanceReview = typeof performanceReviews.$inferInsert;
-
-// Performance Cycles (3.2)
-export const performanceCycles = mysqlTable("performance_cycles", {
-	id: int().autoincrement().notNull(),
-	name: varchar({ length: 200 }).notNull(),
-	periodLabel: varchar("period_label", { length: 50 }).notNull(),
-	dueDate: date("due_date", { mode: 'string' }).notNull(),
-	status: mysqlEnum(['active','completed','cancelled']).default('active'),
-	createdBy: int("created_by").references(() => employees.id, { onDelete: "set null" }),
-	createdAt: timestamp("created_at", { mode: 'date' }).defaultNow(),
-	updatedAt: timestamp("updated_at", { mode: 'date' }).defaultNow().onUpdateNow(),
-},
-(table) => [
-	index("idx_perf_cycles_status").on(table.status),
-	primaryKey({ columns: [table.id], name: "performance_cycles_id"}),
-]);
-export type PerformanceCycle = typeof performanceCycles.$inferSelect;
-export type NewPerformanceCycle = typeof performanceCycles.$inferInsert;
-
-// Cycle-Reviews join table (3.2)
-export const cycleReviews = mysqlTable("cycle_reviews", {
-	cycleId: int("cycle_id").notNull().references(() => performanceCycles.id, { onDelete: "cascade" }),
-	reviewId: int("review_id").notNull().references(() => performanceReviews.id, { onDelete: "cascade" }),
-},
-(table) => [
-	index("idx_cycle_reviews_review").on(table.reviewId),
-	primaryKey({ columns: [table.cycleId, table.reviewId], name: "cycle_reviews_pk"}),
-]);
-export type CycleReview = typeof cycleReviews.$inferSelect;
-export type NewCycleReview = typeof cycleReviews.$inferInsert;
 
 export const documents = mysqlTable("documents", {
 	id: int().autoincrement().notNull(),
@@ -1731,49 +1502,3 @@ export const employeeOffboardingTasks = mysqlTable("employee_offboarding_tasks",
 ]);
 export type EmployeeOffboardingTask = typeof employeeOffboardingTasks.$inferSelect;
 export type NewEmployeeOffboardingTask = typeof employeeOffboardingTasks.$inferInsert;
-
-// Per-user settings that follow the user across devices, one row per key.
-// e.g. key 'reports.starred' → ["leave-balance", "headcount"].
-export const userPreferences = mysqlTable("user_preferences", {
-	id: int().autoincrement().notNull(),
-	employeeId: int("employee_id").notNull().references(() => employees.id, { onDelete: "cascade" } ),
-	prefKey: varchar("pref_key", { length: 64 }).notNull(),
-	value: json("value").notNull(),
-	updatedAt: timestamp("updated_at", { mode: 'date' }).defaultNow().onUpdateNow().notNull(),
-},
-(table) => [
-	primaryKey({ columns: [table.id], name: "user_preferences_id"}),
-	unique("uq_user_preferences_employee_key").on(table.employeeId, table.prefKey),
-]);
-export type UserPreference = typeof userPreferences.$inferSelect;
-export type NewUserPreference = typeof userPreferences.$inferInsert;
-
-// "Ask for a report" on the Reports hub — requests for a report that doesn't exist yet,
-// reviewed by admins.
-export const reportRequests = mysqlTable("report_requests", {
-	id: int().autoincrement().notNull(),
-	requestedBy: int("requested_by").references(() => employees.id, { onDelete: "set null" } ),
-	title: varchar({ length: 150 }).notNull(),
-	description: text().notNull(),
-	status: mysqlEnum(['open','planned','done','declined']).default('open').notNull(),
-	createdAt: timestamp("created_at", { mode: 'date' }).defaultNow().notNull(),
-	updatedAt: timestamp("updated_at", { mode: 'date' }).defaultNow().onUpdateNow().notNull(),
-	updatedBy: int("updated_by").references(() => employees.id, { onDelete: "set null" } ),
-},
-(table) => [
-	primaryKey({ columns: [table.id], name: "report_requests_id"}),
-	index("idx_report_requests_status").on(table.status, table.createdAt),
-]);
-export type ReportRequest = typeof reportRequests.$inferSelect;
-export type NewReportRequest = typeof reportRequests.$inferInsert;
-
-// Email domains whose accounts may sign in (Settings → Sign-in). Login refuses any other domain.
-export const signInDomains = mysqlTable("sign_in_domains", {
-	domain: varchar({ length: 253 }).notNull(),
-	createdBy: int("created_by").references(() => employees.id, { onDelete: "set null" } ),
-	createdAt: timestamp("created_at", { mode: 'date' }).defaultNow().notNull(),
-},
-(table) => [
-	primaryKey({ columns: [table.domain], name: "sign_in_domains_domain"}),
-]);
-export type SignInDomain = typeof signInDomains.$inferSelect;

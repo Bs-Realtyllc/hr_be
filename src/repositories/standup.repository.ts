@@ -1,4 +1,4 @@
-import { eq, and, gte, lte, desc, sql, inArray } from "drizzle-orm";
+import { eq, and, gte, lte, desc, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/mysql-core";
 import { db } from "../config/database";
 import {
@@ -18,23 +18,17 @@ const authorDoc = alias(employeeDocuments, "standup_author_doc");
 
 export async function findWithNames({
   employeeId,
-  roles,
   date,
   startDate,
   endDate,
 }: {
   employeeId?: number | string;
-  roles?: string[];
   date?: string;
   startDate?: string;
   endDate?: string;
 }) {
   const conditions = [];
   if (employeeId) conditions.push(eq(standups.employeeId, Number(employeeId)));
-  if (roles) {
-    if (!roles.length) return [];
-    conditions.push(inArray(author.role, roles as any));
-  }
   if (date) {
     conditions.push(eq(standups.standupDate, date));
   } else {
