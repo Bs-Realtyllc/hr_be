@@ -3,12 +3,12 @@
   "version": "1.0.0",
   "main": "dist/index.js",
   "scripts": {
-    "build": "tsc && shx mkdir -p dist/src/db/seed && shx cp src/db/seed/*.sql dist/src/db/seed/ && shx rm -rf dist/drizzle/migrations && shx mkdir -p dist/drizzle && shx cp -R drizzle/migrations dist/drizzle/migrations",
+    "build": "tsc && shx rm -rf dist/drizzle/migrations && shx mkdir -p dist/drizzle && shx cp -R drizzle/migrations dist/drizzle/migrations",
     "start": "node dist/index.js",
     "dev": "tsx watch index.ts",
     "migrate": "node dist/src/db/migrate.js",
     "db:generate": "drizzle-kit generate",
-    "seed:roadmap": "node dist/src/db/seed/run-roadmap-seed.js",
+    "seed:dev": "tsx scripts/seed-dev-data.ts",
     "create-admin": "node dist/src/db/create-admin.js",
     "generate:openapi": "npm run build && node scripts/generate-openapi.js",
     "setup:minio": "tsx scripts/setup-minio.ts",
@@ -16,6 +16,7 @@
     "db:check-sync": "tsx scripts/check-db-sync.ts"
   },
   "dependencies": {
+    "@asteasolutions/zod-to-openapi": "^9.2.0",
     "bcryptjs": "^2.4.3",
     "cookie-parser": "^1.4.7",
     "cors": "^2.8.5",
@@ -32,6 +33,7 @@
     "morgan": "^1.12.1",
     "multer": "^2.1.1",
     "mysql2": "^3.6.0",
+    "nepali-date-converter": "^3.4.2",
     "node-cron": "^4.6.0",
     "nodemailer": "^8.0.8",
     "otplib": "^12.0.1",
