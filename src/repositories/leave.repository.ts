@@ -2,6 +2,7 @@ import { eq, and, sql, desc, inArray } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/mysql-core';
 import { db } from '../config/database';
 import { leaveRequests, leaveBalances, employees, designations, departments, employeeDocuments } from '../../drizzle/schema';
+import { paginatedResult, toOffset, type PaginationParams } from '../lib/pagination';
 
 const leaveBalancesColumns = {
   id: leaveBalances.id,
@@ -41,33 +42,45 @@ export async function findAllLeaveRequests() {
   return db.select(leaveRequestsColumns).from(leaveRequests);
 }
 
-export async function findWithNames({
-  employeeId,
-  employeeIds,
-  status,
-}: {
-  employeeId?: number | string;
-  employeeIds?: (number | string)[];
-  status?: string;
-}) {
+export async function findWithNames(
+  {
+    employeeId,
+    employeeIds,
+    status,
+  }: {
+    employeeId?: number | string;
+    employeeIds?: (number | string)[];
+    status?: string;
+  },
+  pagination: PaginationParams,
+) {
   const conditions = [];
   if (employeeId) conditions.push(eq(leaveRequests.employeeId, Number(employeeId)));
   if (employeeIds?.length) conditions.push(inArray(leaveRequests.employeeId, employeeIds.map(Number)));
   if (status) conditions.push(eq(leaveRequests.status, status as any));
 
-  return db
-    .select({
-      ...leaveRequestsColumns,
-      employee_name: requester.name,
-      designation: requesterDesignation.title,
-      reviewer_name: reviewer.name,
-    })
-    .from(leaveRequests)
-    .innerJoin(requester, eq(leaveRequests.employeeId, requester.id))
-    .leftJoin(requesterDesignation, eq(requester.designationId, requesterDesignation.id))
-    .leftJoin(reviewer, eq(leaveRequests.reviewedBy, reviewer.id))
-    .where(conditions.length ? and(...conditions) : undefined)
-    .orderBy(desc(leaveRequests.createdAt));
+  const where = conditions.length ? and(...conditions) : undefined;
+  const { limit, offset } = toOffset(pagination);
+
+  const [rows, [countRow]] = await Promise.all([
+    db
+      .select({
+        ...leaveRequestsColumns,
+        employee_name: requester.name,
+        designation: requesterDesignation.title,
+        reviewer_name: reviewer.name,
+      })
+      .from(leaveRequests)
+      .innerJoin(requester, eq(leaveRequests.employeeId, requester.id))
+      .leftJoin(requesterDesignation, eq(requester.designationId, requesterDesignation.id))
+      .leftJoin(reviewer, eq(leaveRequests.reviewedBy, reviewer.id))
+      .where(where)
+      .orderBy(desc(leaveRequests.createdAt))
+      .limit(limit)
+      .offset(offset),
+    db.select({ count: sql`COUNT(*)` }).from(leaveRequests).where(where),
+  ]);
+  return paginatedResult(rows, Number((countRow as any).count), pagination);
 }
 
 export async function findBalances(employeeId: number | string, year: number) {

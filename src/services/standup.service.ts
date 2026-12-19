@@ -1,16 +1,17 @@
 import * as standupRepo from '../repositories/standup.repository';
 import * as employeeRepo from '../repositories/employee.repository';
 import type { StandupCreateInput } from '../dtos/standup.dto';
+import type { PaginationParams } from '../lib/pagination';
 
 interface AuthUser {
   id: number;
   role: string;
 }
 
-export async function list(user: AuthUser, employeeIdFilter?: string, date?: string, startDate?: string, endDate?: string) {
+export async function list(user: AuthUser, employeeIdFilter?: string, date?: string, startDate?: string, endDate?: string, pagination?: PaginationParams) {
   const privileged = ['admin', 'lead'].includes(user.role);
   const filterEmployeeId = privileged ? employeeIdFilter : user.id;
-  return standupRepo.findWithNames({ employeeId: filterEmployeeId, date, startDate, endDate });
+  return standupRepo.findWithNames({ employeeId: filterEmployeeId, date, startDate, endDate }, pagination ?? { page: 1, pageSize: 20 });
 }
 
 export async function today(user: AuthUser) {

@@ -5,6 +5,7 @@ import * as employeeRepo from "../repositories/employee.repository";
 import * as payrollAdjustmentRepo from "../repositories/payrollAdjustment.repository";
 import * as notificationPreferenceService from "./notificationPreference.service";
 import { sendPlatformMail } from "../pkg/mailer";
+import type { PaginationParams } from "../lib/pagination";
 import type {
   EmployeeCreateInput,
   EmployeeUpdateInput,
@@ -89,7 +90,8 @@ export async function sendApproveMailBulk(emails: string[]) {
   });
 }
 
-export async function list() {
+export async function list(pagination?: PaginationParams) {
+  if (pagination) return employeeRepo.findAllActivePaginated(pagination);
   return employeeRepo.findAllActive();
 }
 
@@ -101,11 +103,13 @@ export async function listStaffNames() {
   return employeeRepo.findActiveStaffNames();
 }
 
-export async function listTeamAccess() {
+export async function listTeamAccess(pagination?: PaginationParams) {
+  if (pagination) return employeeRepo.findForTeamAccessPaginated(pagination);
   return employeeRepo.findForTeamAccess();
 }
 
-export async function listOnboarding() {
+export async function listOnboarding(pagination?: PaginationParams) {
+  if (pagination) return employeeRepo.findAllOnboardingPaginated(pagination);
   return employeeRepo.findAllOnboarding();
 }
 

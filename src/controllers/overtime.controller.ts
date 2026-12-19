@@ -2,11 +2,13 @@ import { Response } from 'express';
 import * as overtimeService from '../services/overtime.service';
 import * as overtimeDto from '../dtos/overtime.dto';
 import asyncHandler from '../middleware/asyncHandler';
+import { parsePaginationParams } from '../lib/pagination';
 
 export const list = asyncHandler(async (req: any, res: Response) => {
   const { employee_id, status } = req.query;
-  const rows = await overtimeService.list(req.user, employee_id, status);
-  res.json(overtimeDto.toResponseList(rows));
+  const pagination = parsePaginationParams(req.query);
+  const result = await overtimeService.list(req.user, employee_id, status, pagination);
+  res.json({ data: overtimeDto.toResponseList(result.data), meta: result.meta });
 });
 
 export const create = asyncHandler(async (req: any, res: Response) => {

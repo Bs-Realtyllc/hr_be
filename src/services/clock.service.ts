@@ -3,6 +3,7 @@ import { nepalDateString, nepalTimeToUtc } from "../pkg/timezone";
 import * as employeeDailyClockRepo from "../repositories/clock.repository";
 import * as companySettingsRepo from "../repositories/companySettings.repository";
 import * as trackerService from "./tracker.service";
+import { parsePaginationParams } from "../lib/pagination";
 
 export interface AttendanceQuery {
   employeeId?: string;
@@ -464,17 +465,16 @@ export async function getActiveNow() {
 
 // service
 export async function getAttendance(query: AttendanceQuery) {
+  const pagination = parsePaginationParams(query as any);
   const filters = {
     employeeId: query.employeeId ? Number(query.employeeId) : undefined,
     startDate: (query.startDate as string) || null,
     endDate: (query.endDate as string) || null,
-    page: query.page ? Math.max(1, Number(query.page)) : 1,
-    limit: query.limit ? Math.min(Number(query.limit), 100) : 20,
     sortDir: query.sortDir === "asc" ? ("asc" as const) : ("desc" as const),
   };
- 
-  const [{ data, total, page, limit }, isLate] = await Promise.all([
-    employeeDailyClockRepo.getAttendance(filters),
+
+  const [result, isLate] = await Promise.all([
+    employeeDailyClockRepo.getAttendance(filters, pagination),
     buildLateChecker(),
   ]);
 
@@ -486,42 +486,34 @@ export async function getAttendance(query: AttendanceQuery) {
   // that only evidenced time counts. Still-running shifts keep ticking on
   // raw clocked time since their segments haven't all flushed yet; web
   // shifts never run the tracker, so raw clocked time is all there is.
-  const closedDesktopClockIds = data
+  const closedDesktopClockIds = result.data
     .filter((record) => record.source === "desktop" && record.clockOut)
     .map((record) => record.clockId);
   const verifiedSecondsByClockId = await trackerService.getVerifiedSecondsByClockIds(closedDesktopClockIds);
 
-   const now = Date.now();
-   const result = data.map((record) => {
-     const totalPauseDuration = record.pauses.reduce(
-       (sum, p) => sum + (p.pauseDuration ?? 0),
-       0,
-     );
+  const now = Date.now();
+  const processedData = result.data.map((record) => {
+    const totalPauseDuration = record.pauses.reduce(
+      (sum, p) => sum + (p.pauseDuration ?? 0),
+      0,
+    );
 
-     const start = new Date(record.clockIn).getTime();
-     const end = record.clockOut ? new Date(record.clockOut).getTime() : now;
-     const grossSeconds = Math.floor((end - start) / 1000);
+    const start = new Date(record.clockIn).getTime();
+    const end = record.clockOut ? new Date(record.clockOut).getTime() : now;
+    const grossSeconds = Math.floor((end - start) / 1000);
 
-     const totalClockInDuration = record.source === "desktop" && record.clockOut
-       ? verifiedSecondsByClockId.get(record.clockId) ?? 0
-       : Math.max(0, grossSeconds - totalPauseDuration);
+    const totalClockInDuration = record.source === "desktop" && record.clockOut
+      ? verifiedSecondsByClockId.get(record.clockId) ?? 0
+      : Math.max(0, grossSeconds - totalPauseDuration);
 
-     return {
-       ...record,
-       clockOutEstimated: Boolean(record.clockOutEstimated),
-       totalPauseDuration,
-       totalClockInDuration,
-       isLate: isLate(record.clockIn, record.clockDate),
-     };
-   });
- 
-  return {
-    data: result,
-    pagination: {
-      page,
-      limit,
-      total,
-      totalPages: Math.max(1, Math.ceil(total / limit)),
-    },
-  };
+    return {
+      ...record,
+      clockOutEstimated: Boolean(record.clockOutEstimated),
+      totalPauseDuration,
+      totalClockInDuration,
+      isLate: isLate(record.clockIn, record.clockDate),
+    };
+  });
+
+  return { data: processedData, meta: result.meta };
 }

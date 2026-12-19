@@ -1,15 +1,16 @@
 import * as weeklyReportRepo from '../repositories/weeklyReport.repository';
 import AppError from '../pkg/AppError';
+import type { PaginationParams } from '../lib/pagination';
 
 interface AuthUser {
   id: number;
   role: string;
 }
 
-export async function list(user: AuthUser, weekStartDate?: string, year?: string) {
+export async function list(user: AuthUser, weekStartDate?: string, year?: string, pagination?: PaginationParams) {
   const privileged = ['admin', 'lead'].includes(user.role);
   const employeeId = privileged ? null : user.id;
-  return weeklyReportRepo.findWithEmployeeNames({ employeeId, weekStartDate, year });
+  return weeklyReportRepo.findWithEmployeeNames({ employeeId, weekStartDate, year }, pagination ?? { page: 1, pageSize: 20 });
 }
 
 export async function submit(data: any) {

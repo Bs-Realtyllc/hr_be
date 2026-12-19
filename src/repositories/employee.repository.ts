@@ -9,6 +9,7 @@ import {
   designations,
   leaveRequests,
 } from "../../drizzle/schema";
+import { paginatedResult, toOffset, type PaginationParams } from "../lib/pagination";
 import type {
   EmployeeCreateInput,
   EmployeeUpdateInput,
@@ -151,6 +152,48 @@ export async function findAllOnboarding() {
   return baseQueryWithManager()
     .where(eq(employees.status, "onboarding"))
     .orderBy(employees.name);
+}
+
+export async function findAllActivePaginated(pagination: PaginationParams) {
+  const { limit, offset } = toOffset(pagination);
+  const [rows, [countRow]] = await Promise.all([
+    baseQueryWithManager().where(ACTIVE_ROSTER).orderBy(employees.name).limit(limit).offset(offset),
+    db.select({ count: sql`COUNT(*)` }).from(employees).where(ACTIVE_ROSTER),
+  ]);
+  return paginatedResult(rows, Number((countRow as any).count), pagination);
+}
+
+export async function findAllOnboardingPaginated(pagination: PaginationParams) {
+  const { limit, offset } = toOffset(pagination);
+  const [rows, [countRow]] = await Promise.all([
+    baseQueryWithManager().where(eq(employees.status, "onboarding")).orderBy(employees.name).limit(limit).offset(offset),
+    db.select({ count: sql`COUNT(*)` }).from(employees).where(eq(employees.status, "onboarding")),
+  ]);
+  return paginatedResult(rows, Number((countRow as any).count), pagination);
+}
+
+export async function findForTeamAccessPaginated(pagination: PaginationParams) {
+  const { limit, offset } = toOffset(pagination);
+  const [rows, [countRow]] = await Promise.all([
+    db
+      .select({
+        id: employees.id,
+        name: employees.name,
+        email: employees.email,
+        designation: designations.title,
+        role: employees.role,
+        status: employees.status,
+        start_date: employees.startDate,
+      })
+      .from(employees)
+      .leftJoin(designations, eq(employees.designationId, designations.id))
+      .where(ACTIVE_ROSTER)
+      .orderBy(employees.name)
+      .limit(limit)
+      .offset(offset),
+    db.select({ count: sql`COUNT(*)` }).from(employees).where(ACTIVE_ROSTER),
+  ]);
+  return paginatedResult(rows, Number((countRow as any).count), pagination);
 }
 
 export async function findById(id: number | string) {
