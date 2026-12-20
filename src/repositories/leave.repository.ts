@@ -88,7 +88,7 @@ export async function findBalances(employeeId: number | string, year: number) {
     .select(leaveBalancesColumns)
     .from(leaveBalances)
     .where(and(eq(leaveBalances.employeeId, Number(employeeId)), eq(leaveBalances.year, year)));
-  return rows.map((r) => ({ ...r, remaining: (r.total ?? 0) - (r.taken ?? 0) }));
+  return rows.map((r) => ({ ...r, remaining: Number(r.total ?? 0) - Number(r.taken ?? 0) }));
 }
 
 export async function findBalanceForType(employeeId: number | string, leaveType: string, year: number) {
@@ -104,7 +104,7 @@ export async function findBalanceForType(employeeId: number | string, leaveType:
     )
     .limit(1);
   const row = rows[0];
-  return row ? { ...row, remaining: (row.total ?? 0) - (row.taken ?? 0) } : null;
+  return row ? { ...row, remaining: Number(row.total ?? 0) - Number(row.taken ?? 0) } : null;
 }
 
 export async function findBalanceTotalsForYear(year: number) {
