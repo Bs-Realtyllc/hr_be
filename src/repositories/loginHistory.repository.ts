@@ -1,6 +1,7 @@
 import { eq, desc, sql, and } from 'drizzle-orm';
 import { db } from '../config/database';
 import { loginHistory, employees } from '../../drizzle/schema';
+import { paginatedResult, toOffset, type PaginationParams } from '../lib/pagination';
 
 const loginHistoryColumns = {
   id: loginHistory.id,
@@ -33,13 +34,8 @@ export async function record({ employeeId, email, ipAddress, userAgent, success,
   });
 }
 
-interface Pagination {
-  page: number;
-  limit: number;
-}
-
-export async function findByEmployeeId(employeeId: number, { page, limit }: Pagination) {
-  const offset = (page - 1) * limit;
+export async function findByEmployeeId(employeeId: number, pagination: PaginationParams) {
+  const { limit, offset } = toOffset(pagination);
 
   const [entries, countResult] = await Promise.all([
     db
@@ -55,7 +51,7 @@ export async function findByEmployeeId(employeeId: number, { page, limit }: Pagi
       .where(eq(loginHistory.employeeId, employeeId)),
   ]);
 
-  return { entries, total: countResult[0]?.count ?? 0 };
+  return paginatedResult(entries, countResult[0]?.count ?? 0, pagination);
 }
 
 // ipAddress/userAgent are the same defaulted ('unknown'/null-coalesced) strings
@@ -76,8 +72,8 @@ export async function hasPriorSuccessfulLogin(employeeId: number, ipAddress: str
   return rows.length > 0;
 }
 
-export async function findAll({ page, limit }: Pagination) {
-  const offset = (page - 1) * limit;
+export async function findAll(pagination: PaginationParams) {
+  const { limit, offset } = toOffset(pagination);
 
   const [entries, countResult] = await Promise.all([
     db
@@ -100,5 +96,5 @@ export async function findAll({ page, limit }: Pagination) {
     db.select({ count: sql<number>`COUNT(*)`.mapWith(Number) }).from(loginHistory),
   ]);
 
-  return { entries, total: countResult[0]?.count ?? 0 };
+  return paginatedResult(entries, countResult[0]?.count ?? 0, pagination);
 }

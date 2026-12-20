@@ -15,6 +15,13 @@
       "when": 1797483821000,
       "tag": "0001_seed_company",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "5",
+      "when": 1797483822000,
+      "tag": "0002_leave_types_and_policy",
+      "breakpoints": true
     }
   ]
 }

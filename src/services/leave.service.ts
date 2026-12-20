@@ -4,7 +4,8 @@ import * as payrollAdjustmentRepo from '../repositories/payrollAdjustment.reposi
 import * as notificationPreferenceService from './notificationPreference.service';
 import AppError from '../pkg/AppError';
 import type { LeaveCreateInput, LeaveUpdateInput } from '../dtos/leave.dto';
-import { toMonthlySalary, calculateLeaveDeduction } from '../pkg/payrollCalculator';
+import type { PaginationParams } from '../lib/pagination';
+import { toMonthlySalary, calculateLeaveDeduction } from '../lib/payroll';
 import { buildLeaveEmailSubject, buildLeaveEmailHtml } from './leaveEmailTemplate';
 import { sendPlatformMail } from '../pkg/mailer';
 
@@ -94,9 +95,10 @@ interface AuthUser {
   role: string;
 }
 
-export async function list(user: AuthUser, employeeIdFilter?: string, status?: string) {
+export async function list(user: AuthUser, employeeIdFilter?: string, status?: string, pagination?: PaginationParams) {
+  const pag = pagination ?? { page: 1, pageSize: 20 };
   if (user.role === 'admin') {
-    return leaveRepo.findWithNames({ employeeId: employeeIdFilter, status });
+    return leaveRepo.findWithNames({ employeeId: employeeIdFilter, status }, pag);
   }
 
   if (user.role === 'lead') {
@@ -105,10 +107,10 @@ export async function list(user: AuthUser, employeeIdFilter?: string, status?: s
     if (employeeIdFilter && !allowedIds.includes(Number(employeeIdFilter))) {
       throw new AppError('Cannot view leave requests outside your team', 403);
     }
-    return leaveRepo.findWithNames({ employeeIds: employeeIdFilter ? [Number(employeeIdFilter)] : allowedIds, status });
+    return leaveRepo.findWithNames({ employeeIds: employeeIdFilter ? [Number(employeeIdFilter)] : allowedIds, status }, pag);
   }
 
-  return leaveRepo.findWithNames({ employeeId: user.id, status });
+  return leaveRepo.findWithNames({ employeeId: user.id, status }, pag);
 }
 
 export async function balances(employeeId: string, actorId:string) {
@@ -320,8 +322,8 @@ async function applyLeaveDeductionIfNeeded(leave: any, days: number, year: numbe
   const emp = await employeeRepo.findPayrollBaseById(leave.employee_id);
   if (!emp?.salary) return;
 
-  const monthlySalary = toMonthlySalary(emp.salary, emp.pay_frequency);
-  const { dailyRate, amount } = calculateLeaveDeduction(monthlySalary, excessDays);
+  const monthlySalary = toMonthlySalary({ salary: emp.salary, payFrequency: emp.pay_frequency });
+  const { dailyRate, amount } = calculateLeaveDeduction({ monthlySalary, excessDays });
   if (amount <= 0) return;
 
   await payrollAdjustmentRepo.create({

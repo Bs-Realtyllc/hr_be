@@ -1,15 +1,16 @@
 import * as monthlyReportRepo from '../repositories/monthlyReport.repository';
 import AppError from '../pkg/AppError';
+import type { PaginationParams } from '../lib/pagination';
 
 interface AuthUser {
   id: number;
   role: string;
 }
 
-export async function list(user: AuthUser, filters: Record<string, any>) {
+export async function list(user: AuthUser, filters: Record<string, any>, pagination?: PaginationParams) {
   const privileged = ['admin', 'lead'].includes(user.role);
   const employeeId = privileged ? null : user.id;
-  return monthlyReportRepo.findWithEmployeeNames({ employeeId, ...filters });
+  return monthlyReportRepo.findWithEmployeeNames({ employeeId, ...filters }, pagination ?? { page: 1, pageSize: 20 });
 }
 
 export async function submit(data: any) {

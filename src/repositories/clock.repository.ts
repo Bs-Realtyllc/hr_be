@@ -3,13 +3,12 @@ import { db } from "../config/database";
 import AppError from "../pkg/AppError";
 import { nepalDateString, NEPAL_END_OF_DAY_UTC_OFFSET_SECONDS } from "../pkg/timezone";
 import { and, eq, inArray, asc, desc, isNull, sql } from "drizzle-orm";
+import { paginatedResult, toOffset, type PaginationParams } from "../lib/pagination";
 
 export interface AttendanceFilters {
   employeeId?: number;
   startDate?: string | null;
   endDate?: string | null;
-  page?: number;
-  limit?: number;
   sortDir?: "asc" | "desc";
 }
  
@@ -44,12 +43,6 @@ export interface ClockRow {
   source: 'web' | 'desktop';
 }
 
-export interface AttendanceRepoResult {
-  data: (ClockRow & { pauses: PauseRow[] })[];
-  total: number;
-  page: number;
-  limit: number;
-}
 
 export async function getClockRow(empId: number, today: string) {
   const [row] = await db
@@ -277,15 +270,15 @@ const result = await db
 
 export async function getAttendance(
   filters: AttendanceFilters,
-): Promise<AttendanceRepoResult> {
+  pagination: PaginationParams,
+) {
   const {
     employeeId,
     startDate,
     endDate,
-    page = 1,
-    limit = 20,
     sortDir = "desc",
   } = filters;
+  const { limit, offset } = toOffset(pagination);
  
   const conditions = [eq(employees.status, "active")];
  
@@ -300,7 +293,6 @@ export async function getAttendance(
   }
  
   const whereClause = and(...conditions);
-  const offset = (page - 1) * limit;
   const orderFn = sortDir === "asc" ? asc : desc;
  
   // 1) Paginate over CLOCK RECORDS, not raw joined rows.
@@ -347,7 +339,7 @@ export async function getAttendance(
   const total = countResult[0]?.count ?? 0;
  
   if (clockRows.length === 0) {
-    return { data: [], total, page, limit };
+    return paginatedResult([], total, pagination);
   }
  
   // 3) Fetch pauses ONLY for this page's clock records — no limit/offset here,
@@ -383,6 +375,6 @@ export async function getAttendance(
     pauses: pausesByClockId.get(row.clockId) ?? [],
   }));
  
-  return { data, total, page, limit };
+  return paginatedResult(data, total, pagination);
 }
  

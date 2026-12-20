@@ -11,6 +11,7 @@ import * as notificationPreferenceService from './notificationPreference.service
 import * as authDto from '../dtos/auth.dto';
 import type { LoginInput, ChangePasswordInput, ForgotPasswordInput, ResetPasswordInput } from '../dtos/auth.dto';
 import AppError from '../pkg/AppError';
+import { parsePaginationParams } from '../lib/pagination';
 
 
 function unauthorized(message: string): never {
@@ -333,33 +334,19 @@ export async function resetPassword({ token, new_password }: ResetPasswordInput)
   await passwordResetTokenRepo.markUsed(row.id);
 }
 
-interface LoginHistoryQuery {
-  page?: string | number;
-  limit?: string | number;
+export async function getLoginHistory(employeeId: number, query: Record<string, unknown> = {}) {
+  const pagination = parsePaginationParams(query);
+  const result = await loginHistoryRepo.findByEmployeeId(employeeId, pagination);
+  return result;
 }
 
-function parsePagination(query: LoginHistoryQuery = {}) {
-  // Number(query.page) is NaN for garbage input (e.g. "abc"); `|| 1` / `|| 20`
-  // catches both NaN and 0 and falls back to the default instead of handing
-  // LIMIT/OFFSET a NaN, which mysql2 rejects outright.
-  const page = Math.max(1, Math.trunc(Number(query.page)) || 1);
-  const limit = Math.min(100, Math.max(1, Math.trunc(Number(query.limit)) || 20));
-  return { page, limit };
+export async function adminGetAllLoginHistory(query: Record<string, unknown> = {}) {
+  const pagination = parsePaginationParams(query);
+  const result = await loginHistoryRepo.findAll(pagination);
+  return result;
 }
 
-export async function getLoginHistory(employeeId: number, query: LoginHistoryQuery = {}) {
-  const { page, limit } = parsePagination(query);
-  const { entries, total } = await loginHistoryRepo.findByEmployeeId(employeeId, { page, limit });
-  return { entries, total, page, limit, totalPages: Math.ceil(total / limit) };
-}
-
-export async function adminGetAllLoginHistory(query: LoginHistoryQuery = {}) {
-  const { page, limit } = parsePagination(query);
-  const { entries, total } = await loginHistoryRepo.findAll({ page, limit });
-  return { entries, total, page, limit, totalPages: Math.ceil(total / limit) };
-}
-
-export async function adminGetEmployeeLoginHistory(employeeId: number, query: LoginHistoryQuery = {}) {
+export async function adminGetEmployeeLoginHistory(employeeId: number, query: Record<string, unknown> = {}) {
   const emp = await employeeRepo.findById(employeeId);
   if (!emp) throw new AppError('Employee not found', 404);
   return getLoginHistory(employeeId, query);

@@ -5,11 +5,13 @@ import * as monthlyReportService from '../services/monthlyReport.service';
 import * as monthlyReportDto from '../dtos/monthlyReport.dto';
 import asyncHandler from '../middleware/asyncHandler';
 import AppError from '../pkg/AppError';
+import { parsePaginationParams } from '../lib/pagination';
 
 export const list = asyncHandler(async (req: any, res: Response) => {
   const { month, year, fromYear, fromMonth, toYear, toMonth } = req.query;
-  const rows = await monthlyReportService.list(req.user, { month, year, fromYear, fromMonth, toYear, toMonth });
-  res.json(rows);
+  const pagination = parsePaginationParams(req.query);
+  const result = await monthlyReportService.list(req.user, { month, year, fromYear, fromMonth, toYear, toMonth }, pagination);
+  res.json(result);
 });
 
 export const submit = asyncHandler(async (req: any, res: Response) => {

@@ -1,3 +1,74 @@
+# HR Platform Backend — Claude Code Guide
+
+Express + TypeScript + Drizzle ORM + MySQL 8. JWT auth. Zod validation.
+Socket.IO inbox. MinIO file storage. MongoDB for inbox messages only.
+
+## Commands
+
+```bash
+npm run dev              # tsx watch — hot reload
+npm run build            # tsc → dist/
+npm run migrate          # apply drizzle migrations (dist/ must be built first)
+npm run db:generate      # generate a new migration from schema.ts changes
+npm run generate:openapi # regenerate docs/api/openapi.json
+npm run create-admin     # seed the first admin user
+npm run db:check-sync    # compare two DB environments column-by-column
+```
+
+## Layout
+
+```
+index.ts                 ← server bootstrap, middleware wiring
+src/
+  routes/modules/        ← express routers — auth guards only, no logic
+  controllers/           ← asyncHandler wrappers, delegates immediately
+  services/              ← business logic, orchestration
+  repositories/          ← Drizzle queries only, no business logic
+  dtos/                  ← Zod schemas + toInput()/toResponse() transforms
+  middleware/            ← asyncHandler, auth, errorHandler, rateLimiters
+  pkg/                   ← pure utilities (AppError, mailer, taxCalc, …)
+  config/                ← db, minio, mongodb connections
+drizzle/
+  schema.ts              ← single source of truth for all table definitions
+  migrations/            ← numbered SQL files; journal tracked in meta/
+```
+
+## Non-negotiable invariants
+
+1. **Every route is guarded.** `authenticate` on all routes; `requireRole(...)` on any route that isn't open to all authenticated users.
+2. **Controllers are pass-throughs.** Wrap with `asyncHandler`, call the service, return the result. Zero business logic in controllers.
+3. **All DB access lives in repositories.** Never call `db` directly from a controller or service. Import from `repositories/`.
+4. **All input goes through Zod.** Use `bindAndValidate(schema, body)` from `src/pkg/validation.ts`. Never trust `req.body` raw.
+5. **Schema changes go through migrations.** Generate with `npm run db:generate`, review the SQL, commit both. Never run `drizzle-kit push` — it bypasses the journal and will break existing environments.
+
+## Golden examples
+
+| Layer | File |
+|---|---|
+| Route | `src/routes/modules/leave.routes.ts` |
+| Controller | `src/controllers/department.controller.ts` |
+| Service | `src/services/holiday.service.ts` |
+| Repository | `src/repositories/department.repository.ts` |
+| DTO | `src/dtos/holiday.dto.ts` |
+
+## Rules and skills
+
+- `.claude/rules/architecture.md` — layer contracts and naming
+- `.claude/rules/db-and-migrations.md` — Drizzle, schema, migration workflow
+- `.claude/rules/api-conventions.md` — routes, auth, DTOs, error handling
+- `.claude/skills/feature-scaffold/SKILL.md` — scaffold a new module end-to-end
+- `.claude/skills/pr-pattern-check/SKILL.md` — review a diff before opening a PR
+
+## Special cases
+
+- `access_log` and `operation_log` are **range-partitioned**. Never run `drizzle-kit push` or any DDL against them. See the comment in `drizzle/schema.ts` and `src/pkg/maintainLogPartitions.ts`.
+- Inbox messages live in **MongoDB** via Mongoose (`src/db/mongo/`). Everything else is MySQL.
+- `drizzle/migrations/0000_baseline.sql` is the full squashed schema. Only `0001_seed_company.sql` exists alongside it. New migrations start at the next available index.
+
+---
+
+<!-- doc-gen: everything below this line is also read by scripts/generate_docs_*.py -->
+
 # Documentation conventions for this repo
 
 This file is read by `scripts/generate_docs_incremental.py` and

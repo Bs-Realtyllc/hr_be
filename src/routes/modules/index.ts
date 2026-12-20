@@ -36,6 +36,11 @@ import departmentRoutes from './department.routes'
 import designationRoutes from './designation.routes'
 import orgChartRoutes from './orgChart.routes'
 import trackerRoutes from './tracker.routes'
+import leaveTypeRoutes from './leaveType.routes'
+import workPolicyRoutes from './workPolicy.routes'
+import signInDomainRoutes from './signInDomain.routes'
+import leaveBalanceRoutes from './leaveBalance.routes'
+import analyticsRoutes from './analytics.routes'
 
 const modules: Array<{ path: string; router: Router }> = [
   { path: '/auth', router: authRoutes },
@@ -75,8 +80,11 @@ const modules: Array<{ path: string; router: Router }> = [
   { path: '/designations', router: designationRoutes },
   { path: '/org-chart',    router: orgChartRoutes },
   { path: '/tracker',      router: trackerRoutes },
-
-
+  { path: '/leave-types',    router: leaveTypeRoutes },
+  { path: '/work-policy',    router: workPolicyRoutes },
+  { path: '/sign-in-domains', router: signInDomainRoutes },
+  { path: '/leave-balances', router: leaveBalanceRoutes },
+  { path: '/analytics',      router: analyticsRoutes },
 ];
 
 const router = Router();

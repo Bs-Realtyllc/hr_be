@@ -669,12 +669,69 @@ export const inboxVoicePresence = mysqlTable("inbox_voice_presence", {
 ]);
 export type InboxVoicePresence = typeof inboxVoicePresence.$inferSelect;
 
+export const leaveTypes = mysqlTable("leave_types", {
+	key: varchar({ length: 50 }).notNull(),
+	name: varchar({ length: 80 }).notNull(),
+	accrual: mysqlEnum('accrual', ['monthly','yearly','per_leave','none']).notNull().default('monthly'),
+	days: decimal({ precision: 5, scale: 1 }).notNull().default('0'),
+	carryOver: mysqlEnum('carry_over', ['all','limit','none']).notNull().default('none'),
+	carryOverLimit: decimal('carry_over_limit', { precision: 5, scale: 1 }),
+	paid: boolean().notNull().default(true),
+	appliesTo: mysqlEnum('applies_to', ['all','female','male']).notNull().default('all'),
+	active: boolean().notNull().default(true),
+	sortOrder: int('sort_order').notNull().default(0),
+	createdAt: timestamp('created_at', { mode: 'date' }).defaultNow(),
+	updatedAt: timestamp('updated_at', { mode: 'date' }).defaultNow().onUpdateNow(),
+}, (table) => [
+	primaryKey({ columns: [table.key], name: 'leave_types_key' }),
+]);
+export type LeaveType = typeof leaveTypes.$inferSelect;
+export type NewLeaveType = typeof leaveTypes.$inferInsert;
+
+export const workPolicy = mysqlTable("work_policy", {
+	id: int().autoincrement().notNull(),
+	weeklyOffDays: json('weekly_off_days').$type<number[]>().notNull().default([0, 6]),
+	overtimeCapHours: int('overtime_cap_hours').notNull().default(40),
+	attendanceThresholdPct: int('attendance_threshold_pct').notNull().default(80),
+	updatedAt: timestamp('updated_at', { mode: 'date' }).defaultNow().onUpdateNow(),
+	updatedBy: int('updated_by').references(() => employees.id, { onDelete: 'set null' }),
+}, (table) => [
+	primaryKey({ columns: [table.id], name: 'work_policy_id' }),
+]);
+export type WorkPolicy = typeof workPolicy.$inferSelect;
+export type NewWorkPolicy = typeof workPolicy.$inferInsert;
+
+export const signInDomains = mysqlTable("sign_in_domains", {
+	domain: varchar({ length: 255 }).notNull(),
+	createdAt: timestamp('created_at', { mode: 'date' }).defaultNow(),
+	createdBy: int('created_by').references(() => employees.id, { onDelete: 'set null' }),
+}, (table) => [
+	primaryKey({ columns: [table.domain], name: 'sign_in_domains_domain' }),
+]);
+export type SignInDomain = typeof signInDomains.$inferSelect;
+export type NewSignInDomain = typeof signInDomains.$inferInsert;
+
+export const leaveBalanceAdjustments = mysqlTable("leave_balance_adjustments", {
+	id: int().autoincrement().notNull(),
+	employeeId: int('employee_id').notNull().references(() => employees.id, { onDelete: 'cascade' }),
+	leaveType: varchar('leave_type', { length: 50 }).notNull(),
+	days: decimal({ precision: 5, scale: 1 }).notNull(),
+	reason: text().notNull(),
+	createdBy: int('created_by').references(() => employees.id, { onDelete: 'set null' }),
+	createdAt: timestamp('created_at', { mode: 'date' }).defaultNow(),
+}, (table) => [
+	primaryKey({ columns: [table.id], name: 'leave_balance_adjustments_id' }),
+	index('idx_lba_employee_type').on(table.employeeId, table.leaveType),
+]);
+export type LeaveBalanceAdjustment = typeof leaveBalanceAdjustments.$inferSelect;
+export type NewLeaveBalanceAdjustment = typeof leaveBalanceAdjustments.$inferInsert;
+
 export const leaveBalances = mysqlTable("leave_balances", {
 	id: int().autoincrement().notNull(),
 	employeeId: int("employee_id").notNull().references(() => employees.id, { onDelete: "cascade" } ),
-	leaveType: mysqlEnum("leave_type", ['sick','bereavement','maternity','paternity']).notNull(),
-	total: int().default(0),
-	taken: int().default(0),
+	leaveType: varchar('leave_type', { length: 50 }).notNull(),
+	total: decimal({ precision: 5, scale: 1 }).default('0'),
+	taken: decimal({ precision: 5, scale: 1 }).default('0'),
 	year: year().notNull(),
 },
 (table) => [
@@ -687,7 +744,7 @@ export type NewLeaveBalance = typeof leaveBalances.$inferInsert;
 export const leaveRequests = mysqlTable("leave_requests", {
 	id: int().autoincrement().notNull(),
 	employeeId: int("employee_id").notNull().references(() => employees.id, { onDelete: "cascade" } ),
-	leaveType: mysqlEnum("leave_type", ['sick','bereavement','maternity','paternity','casual','annual']).notNull(),
+	leaveType: varchar('leave_type', { length: 50 }).notNull(),
 	// you can use { mode: 'date' }, if you want to have Date as type for this column
 	startDate: date("start_date", { mode: 'string' }).notNull(),
 	// you can use { mode: 'date' }, if you want to have Date as type for this column
