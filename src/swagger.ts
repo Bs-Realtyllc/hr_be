@@ -14,7 +14,7 @@ const ERR = (description: string) => ({
   content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } },
 });
 
-// ?from=&to= on GET /api/clock/stats and /api/clock/chart.
+// ?from=&to= on the /api/clock date-range endpoints.
 const CLOCK_RANGE_PARAMS = [
   {
     name: "from",
@@ -31,6 +31,77 @@ const CLOCK_RANGE_PARAMS = [
     description: "Inclusive upper bound on clockDate (YYYY-MM-DD).",
   },
 ];
+
+const CLOCK_SCOPE_PARAM = {
+  name: "scope",
+  in: "query",
+  required: false,
+  schema: { type: "string", enum: ["me"] },
+  description: "Send `me` to get only your own time. Matters for admin and lead, who otherwise get everyone.",
+};
+
+const DAILY_ATTENDANCE_PARAMS = [
+  ...CLOCK_RANGE_PARAMS,
+  {
+    name: "status",
+    in: "query",
+    required: false,
+    schema: { type: "string", enum: ["active", "inactive", "on_leave", "absent"] },
+  },
+  { name: "sortDir", in: "query", required: false, schema: { type: "string", enum: ["asc", "desc"], default: "desc" }, description: "By date." },
+  { name: "page", in: "query", required: false, schema: { type: "integer", minimum: 1, default: 1 } },
+  { name: "limit", in: "query", required: false, schema: { type: "integer", minimum: 1, maximum: 100, default: 31 } },
+];
+
+const DAILY_ATTENDANCE_RULES =
+  "Days off are included, with a status and a note saying why; future days and days before the person joined are left out. " +
+  "Several shifts on one day are combined. The range can be at most 366 days.";
+
+const DAILY_ATTENDANCE_RESPONSES = {
+  200: {
+    description: "Attendance days",
+    content: {
+      "application/json": {
+        schema: {
+          type: "object",
+          properties: {
+            data: {
+              type: "array",
+              items: {
+                type: "object",
+                properties: {
+                  employee_id: { type: "integer", description: "Numeric employee id.", example: 7 },
+                  employee_code: { type: "string", nullable: true, description: "Company employee ID.", example: "GITGI-007" },
+                  name: { type: "string", example: "Sita Sharma" },
+                  department: { type: "string", nullable: true, example: "Engineering" },
+                  date: { type: "string", format: "date", example: "2026-12-01" },
+                  clock_in: { type: "string", format: "date-time", nullable: true, description: "The day's first clock-in." },
+                  clock_out: { type: "string", format: "date-time", nullable: true, description: "The day's last clock-out; null while still clocked in." },
+                  break_count: { type: "integer", example: 2 },
+                  break_minutes: { type: "integer", example: 60 },
+                  active_minutes: { type: "integer", example: 480 },
+                  overtime_minutes: { type: "integer", description: "Approved overtime for the day; already part of active_minutes.", example: 60 },
+                  total_minutes: { type: "integer", description: "active_minutes + break_minutes.", example: 540 },
+                  is_late: { type: "boolean" },
+                  status: {
+                    type: "string",
+                    enum: ["active", "inactive", "on_leave", "absent"],
+                    description:
+                      "active = clocked in that day; on_leave = approved leave; absent = a past working day with no clock-in and no leave; inactive = weekly day off, public holiday, or no clock-in yet today.",
+                  },
+                  note: { type: "string", nullable: true, description: "Why there is no clock-in, when known.", example: "Holiday (Dashain)" },
+                },
+              },
+            },
+            pagination: { $ref: "#/components/schemas/AttendancePagination" },
+          },
+        },
+      },
+    },
+  },
+  400: ERR("Missing or invalid from/to or filter, or a range over 366 days"),
+  401: ERR("Unauthenticated"),
+};
 
 // ?from=&to= on the calendar lists (calendar events, meetings): exact
 // instants, so "a day" or "a month" is the viewer's own (the frontend sends
@@ -332,6 +403,12 @@ const options = {
             panNo: { type: "string", nullable: true },
             role: { $ref: "#/components/schemas/EmployeeRole" },
             status: { $ref: "#/components/schemas/EmployeeStatus" },
+            employee_id: { type: "string", nullable: true, description: "Company employee ID.", example: "GITGI-007" },
+            employee_type: {
+              type: "string",
+              enum: ["full-time", "part-time", "intern"],
+              description: "`intern` whenever role is `intern`.",
+            },
             profile_picture: {
               type: "string",
               nullable: true,
@@ -375,7 +452,17 @@ const options = {
             start_date: { type: "string", format: "date", nullable: true },
             designation: { type: "string", nullable: true },
             department: { type: "string", nullable: true },
-            status: { $ref: "#/components/schemas/EmployeeStatus" },
+            status: {
+              type: "string",
+              enum: ["active", "inactive", "onboarding"],
+              default: "active",
+              description: "`inactive` is stored as `terminated`: the person cannot log in and gets no welcome email.",
+            },
+            employee_type: {
+              type: "string",
+              enum: ["full-time", "part-time", "intern"],
+              description: "Defaults to `full-time`, or `intern` when role is `intern`. Sending `intern` without a role sets the role to `intern`.",
+            },
             role: {
               $ref: "#/components/schemas/EmployeeRole",
               description: "Defaults to `employee`.",
@@ -409,6 +496,17 @@ const options = {
             "Send only the fields to change. An empty body returns 400.",
           properties: {
             name: { type: "string" },
+            role: { $ref: "#/components/schemas/EmployeeRole" },
+            status: {
+              type: "string",
+              enum: ["active", "inactive"],
+              description: "Admin only, and not for yourself. `inactive` is stored and returned as `terminated`; `active` brings the person back.",
+            },
+            employee_type: {
+              type: "string",
+              enum: ["full-time", "part-time", "intern"],
+              description: "To make someone an intern (or stop being one), send the matching `role` too.",
+            },
             email: { type: "string", format: "email" },
             secondary_email: {
               type: "string",
@@ -457,7 +555,16 @@ const options = {
           properties: {
             name: { type: "string" },
             email: { type: "string", format: "email" },
-            status: { $ref: "#/components/schemas/EmployeeStatus" },
+            status: {
+              type: "string",
+              enum: ["onboarding", "active", "on_leave", "probation", "terminated", "inactive"],
+              description: "`inactive` is stored as `terminated`.",
+            },
+            employee_type: {
+              type: "string",
+              enum: ["full-time", "part-time", "intern"],
+              description: "Must agree with role about `intern`.",
+            },
             role: { $ref: "#/components/schemas/EmployeeRole" },
             secondary_email: {
               type: "string",
@@ -3659,20 +3766,44 @@ const options = {
           tags: ["Employees"],
           summary: "List employees",
           description:
-            "Any authenticated user. Returns everyone except terminated employees (onboarding employees are included), sorted by name.",
+            "Any authenticated user. Returns everyone except terminated employees (onboarding employees are included), sorted by name. Always paginated. Use `status` to get inactive (terminated) employees too.",
           security: [{ bearerAuth: [] }],
+          parameters: [
+            {
+              name: "status",
+              in: "query",
+              required: false,
+              schema: { type: "string", enum: ["active", "inactive", "all"], default: "active" },
+              description: "`active` = everyone except terminated employees. `inactive` = terminated only. `inactive` and `all` are for admin and lead.",
+            },
+            { name: "page", in: "query", required: false, schema: { type: "integer", minimum: 1, default: 1 } },
+            { name: "pageSize", in: "query", required: false, schema: { type: "integer", minimum: 1, maximum: 100, default: 20 } },
+          ],
           responses: {
             200: {
               description: "Employees",
               content: {
                 "application/json": {
                   schema: {
-                    type: "array",
-                    items: { $ref: "#/components/schemas/Employee" },
+                    type: "object",
+                    properties: {
+                      data: { type: "array", items: { $ref: "#/components/schemas/Employee" } },
+                      meta: {
+                        type: "object",
+                        properties: {
+                          total: { type: "integer" },
+                          page: { type: "integer" },
+                          pageSize: { type: "integer" },
+                          totalPages: { type: "integer" },
+                        },
+                      },
+                    },
                   },
                 },
               },
             },
+            400: ERR("Unknown status"),
+            403: ERR("`inactive` or `all` requested by an employee or intern"),
             401: {
               description: "Unauthenticated",
               content: {
@@ -3687,7 +3818,7 @@ const options = {
           tags: ["Employees"],
           summary: "Create an employee",
           description:
-            "Admin or lead. Seeds this year's leave balances and sends a welcome email if MAIL_HOST is configured.",
+            "Admin or lead. Assigns the employee ID (GITGI-001 style), seeds this year's leave balances and sends a welcome email if MAIL_HOST is configured.",
           security: [{ bearerAuth: [] }],
           requestBody: {
             required: true,
@@ -3709,7 +3840,7 @@ const options = {
               },
             },
             400: {
-              description: "Invalid body (e.g. bad manager_id)",
+              description: "Invalid body (e.g. bad manager_id, or employee_type and role disagree about intern)",
               content: {
                 "application/json": {
                   schema: { $ref: "#/components/schemas/Error" },
@@ -3841,7 +3972,7 @@ const options = {
           tags: ["Employees"],
           summary: "Create employees in bulk",
           description:
-            "Any authenticated user (no role check). All rows are validated first and inserted in one transaction, so one bad row rejects the whole batch. Seeds leave balances for each and sends one BCC welcome email.",
+            "Admin or lead. All rows are validated first and inserted in one transaction, so one bad row rejects the whole batch. Assigns employee IDs, seeds leave balances for each and sends one BCC welcome email.",
           security: [{ bearerAuth: [] }],
           requestBody: {
             required: true,
@@ -3873,6 +4004,7 @@ const options = {
                 },
               },
             },
+            403: ERR("Forbidden (admin or lead only)"),
             401: {
               description: "Unauthenticated",
               content: {
@@ -3930,7 +4062,7 @@ const options = {
           tags: ["Employees"],
           summary: "Update an employee",
           description:
-            "If designation or department changes, emails the employee an employee_updates notification if that preference is enabled (see /api/notifications/preferences). Admin or lead for most fields — partial update, department and designation are set by name (created if new). The `role` field is stricter: it's admin-only even though the rest of this endpoint is open to leads, and a caller can never change their own role — not even an admin — to prevent accidental self-lockout.",
+            "If designation or department changes, emails the employee an employee_updates notification if that preference is enabled (see /api/notifications/preferences). Admin or lead for most fields — partial update, department and designation are set by name (created if new). The `role` field is stricter: it's admin-only even though the rest of this endpoint is open to leads, and a caller can never change their own role — not even an admin — to prevent accidental self-lockout. `status` follows the same two rules, and can't be used on someone who is still onboarding (approve or reject them).",
             security: [{ bearerAuth: [] }],
           parameters: [
             {
@@ -3958,7 +4090,7 @@ const options = {
               },
             },
             400: {
-              description: "Nothing to update, own-manager, reporting cycle, or an attempt to change your own role",
+              description: "Nothing to update, own-manager, reporting cycle, an attempt to change your own role or status, a status change on an onboarding employee, or employee_type and role disagree about intern",
               content: {
                 "application/json": {
                   schema: { $ref: "#/components/schemas/Error" },
@@ -3974,7 +4106,7 @@ const options = {
               },
             },
             403: {
-              description: "Forbidden — caller isn't admin/lead, or a lead attempted to change the role field (admin-only)",
+              description: "Forbidden — caller isn't admin/lead, or a lead attempted to change role or status (admin-only)",
               content: {
                 "application/json": {
                   schema: { $ref: "#/components/schemas/Error" },
@@ -9346,6 +9478,33 @@ const options = {
         },
       },
 
+      "/api/clock/attendance/daily": {
+        get: {
+          tags: ["Clock"],
+          summary: "Everyone's attendance, one row per day",
+          description: `Admin or lead. One row per employee per day, with filters. Admins only appear on days they clocked in. ${DAILY_ATTENDANCE_RULES}`,
+          security: [{ bearerAuth: [] }],
+          parameters: [
+            ...DAILY_ATTENDANCE_PARAMS,
+            { name: "employeeId", in: "query", required: false, schema: { type: "integer", minimum: 1 }, description: "Numeric employee id." },
+            { name: "departmentId", in: "query", required: false, schema: { type: "integer", minimum: 1 } },
+            { name: "search", in: "query", required: false, schema: { type: "string", maxLength: 100 }, description: "Part of a name or company employee ID (GITGI-007)." },
+          ],
+          responses: { ...DAILY_ATTENDANCE_RESPONSES, 403: ERR("Forbidden (admin or lead only)") },
+        },
+      },
+
+      "/api/clock/attendance/daily/me": {
+        get: {
+          tags: ["Clock"],
+          summary: "The caller's own attendance, one row per day",
+          description: `Any authenticated user. ${DAILY_ATTENDANCE_RULES}`,
+          security: [{ bearerAuth: [] }],
+          parameters: DAILY_ATTENDANCE_PARAMS,
+          responses: DAILY_ATTENDANCE_RESPONSES,
+        },
+      },
+
       "/api/clock/stats": {
         get: {
           tags: ["Clock"],
@@ -9355,7 +9514,7 @@ const options = {
             "Counts shifts whose clockDate is within [from, to]. active_minutes is clocked time minus pauses (verified tracker time for closed desktop shifts); " +
             "break_minutes is paused time; total_minutes = active_minutes + break_minutes. Open shifts/pauses count up to now.",
           security: [{ bearerAuth: [] }],
-          parameters: CLOCK_RANGE_PARAMS,
+          parameters: [...CLOCK_RANGE_PARAMS, CLOCK_SCOPE_PARAM],
           responses: {
             200: {
               description: "Totals in minutes",
@@ -9367,6 +9526,11 @@ const options = {
                       total_minutes: { type: "integer", example: 728 },
                       active_minutes: { type: "integer", example: 600 },
                       break_minutes: { type: "integer", example: 128 },
+                      overtime_minutes: {
+                        type: "integer",
+                        example: 60,
+                        description: "Approved overtime with a work date in the range (planned overtime counts once reconciled). Already part of active_minutes.",
+                      },
                     },
                   },
                 },
@@ -9386,7 +9550,7 @@ const options = {
             "Any logged-in user. Same scoping and time rules as GET /api/clock/stats. One entry per clockDate that has shifts, sorted ascending; " +
             "multiple shifts on one day (and, for admin/lead, all employees) are summed into that day's entry. Days without shifts are omitted.",
           security: [{ bearerAuth: [] }],
-          parameters: CLOCK_RANGE_PARAMS,
+          parameters: [...CLOCK_RANGE_PARAMS, CLOCK_SCOPE_PARAM],
           responses: {
             200: {
               description: "Per-day totals in minutes",
