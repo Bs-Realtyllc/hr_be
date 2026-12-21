@@ -7,6 +7,8 @@ import cookieParser from "cookie-parser";
 import helmet from "helmet";
 import swaggerUi from "swagger-ui-express";
 import morgan from "morgan";
+import mysql from "mysql2/promise";
+import { migrate } from "drizzle-orm/mysql2/migrator";
 import { enqueueAccessLog } from "./src/pkg/requestLogQueue";
 import { attachInboxSocket } from "./src/ws/inboxSocket";
 import { connectMongo } from "./src/config/mongodb";
@@ -15,7 +17,7 @@ import { ensureAudioBucket, ensureTrackerBucket, ensureIssueAttachmentsBucket } 
 import { sql } from "drizzle-orm";
 import swaggerSpec from "./src/swagger";
 import routes from "./src/routes";
-import { db } from "./src/config/database";
+import { db, pool } from "./src/config/database";
 import { renewWebhookChannelIfNeeded } from "./src/services/googleCalendar";
 import * as weeklyReminder from "./src/services/weeklyReminder";
 import * as shiftAutoClose from "./src/services/shiftAutoClose";
@@ -24,6 +26,8 @@ import errorHandler from "./src/middleware/errorHandler";
 import { authenticate, requireRole } from "./src/middleware/auth";
 import { RequestContext } from "./src/pkg/requestContext";
 import { trace } from "./src/middleware/trace";
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const journal = require("./drizzle/migrations/meta/_journal.json") as { entries: Array<{ when: number; tag: string }> };
 
 const REQUIRED_ENV = [
   "DB_HOST",
@@ -143,6 +147,27 @@ app.use("/api/swagger", swaggerUi.serve, swaggerUi.setup(swaggerSpec));
 
 app.use(errorHandler);
 
+async function runMigrations() {
+  const migrationsFolder = path.join(__dirname, "drizzle/migrations");
+  await migrate(db, { migrationsFolder });
+
+  // Verify every journal entry was actually recorded in the tracking table.
+  // Drizzle's migrator silently no-ops when a tracking row has a bad timestamp,
+  // so we double-check here and abort startup if anything is missing.
+  const [rows] = await pool.query<mysql.RowDataPacket[]>("SELECT created_at FROM __drizzle_migrations");
+  const appliedTimestamps = new Set(rows.map((row) => Number(row.created_at)));
+  const missing = journal.entries.filter((entry) => !appliedTimestamps.has(entry.when));
+  if (missing.length > 0) {
+    const tags = missing.map((entry) => entry.tag).join(", ");
+    throw new Error(
+      `Migration tracking is out of sync — never actually applied: ${tags}. ` +
+        `Check __drizzle_migrations for a row with a bad created_at.`,
+    );
+  }
+
+  console.log(`✔ Migrations          →  up to date (${journal.entries.length} applied)`);
+}
+
 async function start() {
   try {
     await db.execute(sql`SELECT 1`);
@@ -155,6 +180,13 @@ async function start() {
     console.error(`  Database : ${ENV.DB_NAME}`);
     console.error(`  User     : ${ENV.DB_USER}`);
     console.error(`  Error    : ${err.message}`);
+    process.exit(1);
+  }
+
+  try {
+    await runMigrations();
+  } catch (err: any) {
+    console.error("✘ Migration failed:", err.message);
     process.exit(1);
   }
 
