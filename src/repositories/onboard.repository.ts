@@ -408,6 +408,8 @@ export async function approveOnboardProfile(id: number) {
       startDate: new Date().toISOString().split('T')[0]
     });
 
+    await employeeRepo.assignEmployeeCodes([insertResult.insertId], tx);
+
     //copy onboard data to employee_documents table.
     // Slot names are camelCase and match the onboarding file viewer's upload field
     // names. Empty slots are skipped since employee_documents.filename is NOT NULL.

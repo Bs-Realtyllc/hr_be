@@ -1,6 +1,8 @@
 import asyncHandler from "../middleware/asyncHandler";
 import { Request, Response } from "express";
 import * as clockServices from "../services/clock.service";
+import * as dailyAttendanceService from "../services/dailyAttendance.service";
+import { toDailyAttendanceQuery, toMyDailyAttendanceQuery } from "../dtos/clock.dto";
 
 export const clockIn = asyncHandler(async (req: any, res: Response) => {
   const {lat, lng, source} = req.body;
@@ -62,5 +64,24 @@ export const getMyAttendance = asyncHandler(async (req: any, res: Response) => {
   // employeeId always comes from the token, never the query string —
   // this is the one attendance route every employee can call for themselves.
   const result = await clockServices.getAttendance({ ...req.query, employeeId: String(req.user.id) });
+  res.status(200).json(result);
+});
+
+export const getDailyAttendance = asyncHandler(async (req: Request, res: Response) => {
+  res.status(200).json(await dailyAttendanceService.team(toDailyAttendanceQuery(req.query)));
+});
+
+export const getMyDailyAttendance = asyncHandler(async (req: any, res: Response) => {
+  res.status(200).json(await dailyAttendanceService.mine(req.user.id, toMyDailyAttendanceQuery(req.query)));
+});
+
+// Admin/lead get totals across all employees (or their own with ?scope=me); employee/intern only their own.
+export const getClockStats = asyncHandler(async (req: any, res: Response) => {
+  const result = await clockServices.getClockStats(req.query, req.user);
+  res.status(200).json(result);
+});
+
+export const getClockChart = asyncHandler(async (req: any, res: Response) => {
+  const result = await clockServices.getClockChart(req.query, req.user);
   res.status(200).json(result);
 });

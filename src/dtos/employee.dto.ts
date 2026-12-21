@@ -5,6 +5,15 @@ import { bindAndValidate, optionalNullable } from '../pkg/validation';
 const ROLES = ['admin', 'lead', 'employee', 'intern'] as const;
 const GENDERS = ['male', 'female', 'other', 'prefer_not_to_say'] as const;
 
+/** `intern` always goes with role `intern`; everyone else is full-time or part-time. */
+export const EMPLOYEE_TYPES = ['full-time', 'part-time', 'intern'] as const;
+const employeeTypeSchema = z.enum(EMPLOYEE_TYPES);
+
+// active = everyone except terminated employees; inactive = terminated only.
+const employeeListQuerySchema = z.object({
+  status: z.enum(['active', 'inactive', 'all']).default('active'),
+});
+
 const emailField = z.string().trim().email('must be a valid email address');
 const dateField = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'must be a date in YYYY-MM-DD format');
 const urlField = z.string().trim().url('must be a valid URL');
@@ -19,7 +28,7 @@ const employeeFields = {
   manager_id: z.coerce.number().int().positive().nullable(),
   start_date: dateField.nullable(),
   role: z.enum(ROLES),
-  status: z.enum(['onboarding', 'active']),
+  status: z.enum(['onboarding', 'active', 'inactive']),
   gender: z.enum(GENDERS).nullable(),
   dob: dateField.nullable(),
   address: z.string().trim().nullable(),
@@ -58,6 +67,7 @@ const createBodySchema = z.object({
   start_date: optionalNullable(employeeFields.start_date),
   role: optionalNullable(employeeFields.role),
   status: optionalNullable(employeeFields.status),
+  employee_type: optionalNullable(employeeTypeSchema),
   dob: optionalNullable(employeeFields.dob),
   address: optionalNullable(employeeFields.address),
   panNo: optionalNullable(employeeFields.panNo),
@@ -74,6 +84,8 @@ const updateBodySchema = z.object({
   manager_id: optionalNullable(employeeFields.manager_id),
   start_date: optionalNullable(employeeFields.start_date),
   role: optionalNullable(employeeFields.role),
+  employee_type: employeeTypeSchema.optional(),
+  status: z.enum(['active', 'inactive']).optional(),
   dob: optionalNullable(employeeFields.dob),
   address: optionalNullable(employeeFields.address),
   panNo: optionalNullable(employeeFields.panNo),
@@ -104,7 +116,8 @@ export interface EmployeeCreateInput extends OnboardingProfileFields {
   manager_id: number | null;
   start_date: string | null;
   role: (typeof ROLES)[number];
-  status: 'onboarding' | 'active';
+  status: 'onboarding' | 'active' | 'terminated';
+  employee_type: 'full-time' | 'part-time';
   dob: string | null;
   address: string | null;
   panNo: string | null;
@@ -121,6 +134,8 @@ export interface EmployeeUpdateInput extends Partial<OnboardingProfileFields> {
   manager_id?: number | null;
   start_date?: string | null;
   role?: (typeof ROLES)[number];
+  employee_type?: (typeof EMPLOYEE_TYPES)[number];
+  status?: 'active' | 'terminated';
   dob?: string | null;
   address?: string | null;
   panNo?: string | null;
@@ -150,6 +165,23 @@ export interface EmployeeResponse extends OnboardingProfileFields {
   salary: string | null;
   pay_frequency: 'monthly' | 'biweekly' | 'weekly' | null;
   status: string | null;
+  employee_id: string | null;
+  employee_type: (typeof EMPLOYEE_TYPES)[number];
+}
+
+export function toListStatus(query: unknown): z.infer<typeof employeeListQuerySchema>['status'] {
+  return bindAndValidate(employeeListQuerySchema, query, 'status must be active, inactive or all').status;
+}
+
+/** Interns are identified by role, so a type of 'intern' and a role of 'intern' must come together. */
+export function assertTypeMatchesRole(employeeType: (typeof EMPLOYEE_TYPES)[number], role: string | null): void {
+  if ((employeeType === 'intern') === (role === 'intern')) return;
+  throw new AppError(
+    employeeType === 'intern'
+      ? 'employee_type intern needs role intern'
+      : `An intern cannot be ${employeeType} — change role as well`,
+    400,
+  );
 }
 
 export function toCreateInput(body: unknown): EmployeeCreateInput {
@@ -158,6 +190,8 @@ export function toCreateInput(body: unknown): EmployeeCreateInput {
     throw new AppError('name and email are required', 400);
   }
   const parsed = bindAndValidate(createBodySchema, body);
+  const role = parsed.role || (parsed.employee_type === 'intern' ? 'intern' : 'employee');
+  if (parsed.employee_type) assertTypeMatchesRole(parsed.employee_type, role);
 
   return {
     name: parsed.name,
@@ -168,8 +202,9 @@ export function toCreateInput(body: unknown): EmployeeCreateInput {
     department: parsed.department || null,
     manager_id: parsed.manager_id || null,
     start_date: parsed.start_date || null,
-    role: parsed.role || 'employee',
-    status: parsed.status || 'active',
+    role,
+    status: parsed.status === 'inactive' ? 'terminated' : parsed.status || 'active',
+    employee_type: parsed.employee_type === 'part-time' ? 'part-time' : 'full-time',
     dob: parsed.dob || null,
     address: parsed.address || null,
     panNo: parsed.panNo || null,
@@ -193,6 +228,7 @@ export function toUpdateInput(body: unknown): EmployeeUpdateInput {
   UPDATE_FIELD_NAMES.forEach((f) => {
     if (b[f] !== undefined) (updates as any)[f] = parsed[f];
   });
+  if (parsed.status === 'inactive') updates.status = 'terminated';
   return updates;
 }
 

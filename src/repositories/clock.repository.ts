@@ -1,8 +1,8 @@
-import { employeeClockPauses, employeeDailyClock, employees } from "../../drizzle/schema";
+import { departments, employeeClockPauses, employeeDailyClock, employees } from "../../drizzle/schema";
 import { db } from "../config/database";
 import AppError from "../pkg/AppError";
 import { nepalDateString, NEPAL_END_OF_DAY_UTC_OFFSET_SECONDS } from "../pkg/timezone";
-import { and, eq, inArray, asc, desc, isNull, sql } from "drizzle-orm";
+import { and, eq, inArray, asc, desc, isNull, like, notInArray, or, sql } from "drizzle-orm";
 import { paginatedResult, toOffset, type PaginationParams } from "../lib/pagination";
 
 export interface AttendanceFilters {
@@ -378,3 +378,88 @@ export async function getAttendance(
   return paginatedResult(data, total, pagination);
 }
  
+export interface ShiftTimeRow {
+  clockId: number;
+  employeeId: number;
+  clockDate: string;
+  clockIn: Date;
+  clockOut: Date | null;
+  source: 'web' | 'desktop';
+  pauseSeconds: number;
+  pauseCount: number;
+}
+
+// One row per shift in [from, to] (inclusive, on clock_date) with its total
+// paused seconds already summed — feeds GET /clock/stats and /clock/chart.
+// A pause still open counts up to the shift's clock_out, or up to now if the
+// shift itself is still open. Without employeeIds it covers every employee
+// except terminated ones (same roster rule as the rest of the app).
+export async function getShiftTimes(from: string, to: string, employeeIds?: number[]): Promise<ShiftTimeRow[]> {
+  if (employeeIds && !employeeIds.length) return [];
+  const conditions = [
+    sql`${employeeDailyClock.clockDate} >= ${from}`,
+    sql`${employeeDailyClock.clockDate} <= ${to}`,
+    employeeIds
+      ? inArray(employeeDailyClock.employeeId, employeeIds)
+      : sql`${employees.status} NOT IN ('terminated')`,
+  ];
+
+  return db
+    .select({
+      clockId: employeeDailyClock.id,
+      employeeId: employeeDailyClock.employeeId,
+      clockDate: employeeDailyClock.clockDate,
+      clockIn: employeeDailyClock.clockIn,
+      clockOut: employeeDailyClock.clockOut,
+      source: employeeDailyClock.source,
+      pauseSeconds: sql<number>`COALESCE(SUM(GREATEST(0, TIMESTAMPDIFF(SECOND, ${employeeClockPauses.pause}, COALESCE(${employeeClockPauses.resume}, ${employeeDailyClock.clockOut}, CURRENT_TIMESTAMP)))), 0)`.mapWith(Number),
+      pauseCount: sql<number>`COUNT(${employeeClockPauses.id})`.mapWith(Number),
+    })
+    .from(employeeDailyClock)
+    .innerJoin(employees, eq(employeeDailyClock.employeeId, employees.id))
+    .leftJoin(employeeClockPauses, eq(employeeClockPauses.clockId, employeeDailyClock.id))
+    .where(and(...conditions))
+    .groupBy(employeeDailyClock.id)
+    .orderBy(asc(employeeDailyClock.clockDate));
+}
+
+export interface AttendanceEmployeeFilters {
+  employeeId?: number;
+  departmentId?: number;
+  /** Part of a name or company employee ID. */
+  search?: string;
+}
+
+const ATTENDANCE_EMPLOYEE_COLUMNS = {
+  id: employees.id,
+  code: employees.employeeId,
+  name: employees.name,
+  role: employees.role,
+  startDate: employees.startDate,
+  department: departments.name,
+};
+
+/** Employees on the roster (not onboarding, not terminated) for the daily attendance list. */
+export async function findAttendanceEmployees({ employeeId, departmentId, search }: AttendanceEmployeeFilters) {
+  // Escaped so a typed % or _ is matched literally.
+  const pattern = search ? `%${search.replace(/[\\%_]/g, '\\$&')}%` : null;
+  return db
+    .select(ATTENDANCE_EMPLOYEE_COLUMNS)
+    .from(employees)
+    .leftJoin(departments, eq(departments.id, employees.departmentId))
+    .where(and(
+      notInArray(employees.status, ['onboarding', 'terminated']),
+      employeeId ? eq(employees.id, employeeId) : undefined,
+      departmentId ? eq(employees.departmentId, departmentId) : undefined,
+      pattern ? or(like(employees.name, pattern), like(employees.employeeId, pattern)) : undefined,
+    ));
+}
+
+/** One employee whatever their status: someone reading their own attendance. */
+export async function findAttendanceEmployee(id: number) {
+  return db
+    .select(ATTENDANCE_EMPLOYEE_COLUMNS)
+    .from(employees)
+    .leftJoin(departments, eq(departments.id, employees.departmentId))
+    .where(eq(employees.id, id));
+}

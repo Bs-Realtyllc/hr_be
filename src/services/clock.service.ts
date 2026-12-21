@@ -2,6 +2,9 @@ import AppError from "../pkg/AppError";
 import { nepalDateString, nepalTimeToUtc } from "../pkg/timezone";
 import * as employeeDailyClockRepo from "../repositories/clock.repository";
 import * as companySettingsRepo from "../repositories/companySettings.repository";
+import * as employeeRepo from "../repositories/employee.repository";
+import * as dailyAttendanceRepo from "../repositories/dailyAttendance.repository";
+import { sumOvertime } from "../pkg/overtime";
 import * as trackerService from "./tracker.service";
 import { parsePaginationParams } from "../lib/pagination";
 
@@ -78,7 +81,7 @@ function groupByClockId(rows: RawRow[]): GroupedClockRecord[] {
 // Company working hours are optional — until an admin sets them, nothing
 // is ever flagged late. When set, "late" means the clock-in happened after
 // work_start + the configured grace period, on that shift's own Nepal day.
-async function buildLateChecker() {
+export async function buildLateChecker() {
   const settings = await companySettingsRepo.find();
   const workStart = settings?.work_start;
   if (!workStart) return () => false;
@@ -516,4 +519,112 @@ export async function getAttendance(query: AttendanceQuery) {
   });
 
   return { data: processedData, meta: result.meta };
+}
+
+// ---- GET /clock/stats and GET /clock/chart ---------------------------------
+
+export interface ClockRangeQuery {
+  from?: string;
+  to?: string;
+  /** 'me' = only the caller, even for admin/lead. */
+  scope?: string;
+}
+
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+export function parseRange(query: ClockRangeQuery): { from: string; to: string } {
+  const from = typeof query.from === "string" ? query.from.trim() : "";
+  const to = typeof query.to === "string" ? query.to.trim() : "";
+  if (!from || !to) throw new AppError("No params passed. Both from and to (YYYY-MM-DD) are required.", 400);
+  for (const [name, value] of [["from", from], ["to", to]] as const) {
+    if (!ISO_DATE.test(value) || Number.isNaN(Date.parse(`${value}T00:00:00Z`))) {
+      throw new AppError(`Invalid ${name} date — expected YYYY-MM-DD.`, 400);
+    }
+  }
+  if (from > to) throw new AppError("from must be on or before to.", 400);
+  return { from, to };
+}
+
+// Admin/lead see everyone's time (undefined) unless they ask for scope=me;
+// employee/intern only ever their own.
+function scopeEmployeeIds(query: ClockRangeQuery, user: { id: number; role: string }): number[] | undefined {
+  if (query.scope !== undefined && query.scope !== "me") throw new AppError("scope must be me.", 400);
+  const seesTeam = user.role === "admin" || user.role === "lead";
+  return seesTeam && query.scope !== "me" ? undefined : [Number(user.id)];
+}
+
+// Active/break seconds per shift. Active time follows the same policy as
+// the attendance list: a closed desktop shift counts its verified
+// (screenshot-backed) seconds, everything else is wall-clock minus pauses.
+export async function getShiftActiveBreak(from: string, to: string, employeeIds?: number[]) {
+  const shifts = await employeeDailyClockRepo.getShiftTimes(from, to, employeeIds);
+
+  const closedDesktopClockIds = shifts
+    .filter((s) => s.source === "desktop" && s.clockOut)
+    .map((s) => s.clockId);
+  const verifiedByClockId = await trackerService.getVerifiedSecondsByClockIds(closedDesktopClockIds);
+
+  const now = Date.now();
+  return shifts.map((s) => {
+    const breakSeconds = Math.max(0, s.pauseSeconds ?? 0);
+    let activeSeconds: number;
+    if (s.source === "desktop" && s.clockOut) {
+      activeSeconds = verifiedByClockId.get(s.clockId) ?? 0;
+    } else {
+      const end = s.clockOut ? new Date(s.clockOut).getTime() : now;
+      const gross = Math.floor((end - new Date(s.clockIn).getTime()) / 1000);
+      activeSeconds = Math.max(0, gross - breakSeconds);
+    }
+    return {
+      employeeId: s.employeeId,
+      date: s.clockDate,
+      clockIn: s.clockIn,
+      clockOut: s.clockOut,
+      breakCount: s.pauseCount,
+      activeSeconds,
+      breakSeconds,
+    };
+  });
+}
+
+export const toMinutes = (seconds: number) => Math.round(seconds / 60);
+
+export async function getClockStats(query: ClockRangeQuery, user: { id: number; role: string }) {
+  const { from, to } = parseRange(query);
+  const scope = scopeEmployeeIds(query, user);
+  const employeeIds = scope ?? (await employeeRepo.findAllActiveNames()).map((e) => e.id);
+  const [shifts, overtime] = await Promise.all([
+    getShiftActiveBreak(from, to, employeeIds),
+    dailyAttendanceRepo.findOvertimeRequests(from, to, employeeIds),
+  ]);
+  const overtimeHours = [...sumOvertime(overtime).values()].reduce((sum, t) => sum + t.hours, 0);
+  const active_minutes = toMinutes(shifts.reduce((sum, s) => sum + s.activeSeconds, 0));
+  const break_minutes = toMinutes(shifts.reduce((sum, s) => sum + s.breakSeconds, 0));
+  return {
+    total_minutes: active_minutes + break_minutes,
+    active_minutes,
+    break_minutes,
+    overtime_minutes: Math.round(overtimeHours * 60),
+  };
+}
+
+// One entry per clock_date — split shifts (clock in/out/in again on the same
+// day) and, for admin/lead, every employee's shifts are summed into it.
+export async function getClockChart(query: ClockRangeQuery, user: { id: number; role: string }) {
+  const { from, to } = parseRange(query);
+  const shifts = await getShiftActiveBreak(from, to, scopeEmployeeIds(query, user));
+  const byDate = new Map<string, { active: number; brk: number }>();
+  for (const s of shifts) {
+    const entry = byDate.get(s.date) ?? { active: 0, brk: 0 };
+    entry.active += s.activeSeconds;
+    entry.brk += s.breakSeconds;
+    byDate.set(s.date, entry);
+  }
+  return Array.from(byDate.entries())
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([date, { active, brk }]) => ({
+      date,
+      active_minutes: toMinutes(active),
+      break_minutes: toMinutes(brk),
+    }));
 }

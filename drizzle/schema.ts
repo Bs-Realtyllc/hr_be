@@ -375,7 +375,10 @@ export const employees = mysqlTable("employees", {
 	welcomeSeenAt: timestamp("welcome_seen_at", { mode: 'date' }),
 
 	//new columns - Nov 13th, 2026 -- to map onboarding profile after accept.
-	employeeId: varchar('employee_id',{length:8}),
+	// Company ID shown to people, e.g. GITGI-001; set when the employee is created (src/pkg/employeeCode.ts).
+	employeeId: varchar('employee_id',{length:20}),
+	// Interns are identified by role = 'intern', so the API reports 'intern' for them whatever is stored here.
+	employeeType: mysqlEnum("employee_type", ['full-time','part-time']).default('full-time').notNull(),
 	nationality: varchar({length: 40}),
 	currentAddress: varchar("current_address", { length: 60 }),
 	permanentAddress: varchar("permanent_address", { length: 60 }),
