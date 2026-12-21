@@ -1,1 +1,0 @@
-ALTER TABLE `leave_requests` ADD `half_day` boolean DEFAULT false NOT NULL;

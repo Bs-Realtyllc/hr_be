@@ -1,6 +1,7 @@
 import { eq, and, sql, desc } from 'drizzle-orm';
 import { db } from '../config/database';
 import { payrollAdjustments, employees, designations } from '../../drizzle/schema';
+import { paginatedResult, toOffset, type PaginationParams } from '../lib/pagination';
 
 const payrollAdjustmentsColumns = {
   id: payrollAdjustments.id,
@@ -60,31 +61,43 @@ export async function findForEmployeePeriod(employeeId: number | string, year: n
     .orderBy(desc(payrollAdjustments.createdAt));
 }
 
-export async function findAll({
-  employeeId,
-  year,
-  month,
-}: {
-  employeeId?: number | string | null;
-  year?: number | null;
-  month?: number | null;
-}) {
+export async function findAll(
+  {
+    employeeId,
+    year,
+    month,
+  }: {
+    employeeId?: number | string | null;
+    year?: number | null;
+    month?: number | null;
+  },
+  pagination: PaginationParams,
+) {
   const conditions = [];
   if (employeeId) conditions.push(eq(payrollAdjustments.employeeId, Number(employeeId)));
   if (year) conditions.push(eq(payrollAdjustments.year, year));
   if (month) conditions.push(eq(payrollAdjustments.month, month));
 
-  return db
-    .select({
-      ...payrollAdjustmentsColumns,
-      employee_name: employees.name,
-      designation: designations.title,
-    })
-    .from(payrollAdjustments)
-    .innerJoin(employees, eq(payrollAdjustments.employeeId, employees.id))
-    .leftJoin(designations, eq(employees.designationId, designations.id))
-    .where(conditions.length ? and(...conditions) : undefined)
-    .orderBy(desc(payrollAdjustments.createdAt));
+  const where = conditions.length ? and(...conditions) : undefined;
+  const { limit, offset } = toOffset(pagination);
+
+  const [rows, [countRow]] = await Promise.all([
+    db
+      .select({
+        ...payrollAdjustmentsColumns,
+        employee_name: employees.name,
+        designation: designations.title,
+      })
+      .from(payrollAdjustments)
+      .innerJoin(employees, eq(payrollAdjustments.employeeId, employees.id))
+      .leftJoin(designations, eq(employees.designationId, designations.id))
+      .where(where)
+      .orderBy(desc(payrollAdjustments.createdAt))
+      .limit(limit)
+      .offset(offset),
+    db.select({ count: sql`COUNT(*)` }).from(payrollAdjustments).where(where),
+  ]);
+  return paginatedResult(rows, Number((countRow as any).count), pagination);
 }
 
 export async function summaryForPeriod(year: number, month: number) {

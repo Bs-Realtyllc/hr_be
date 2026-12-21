@@ -2,12 +2,15 @@ import { Request, Response } from "express";
 import * as leaveService from "../services/leave.service";
 import * as leaveDto from "../dtos/leave.dto";
 import asyncHandler from "../middleware/asyncHandler";
+import { requestedPagination } from "../lib/pagination";
 // import employeeRepo from '../repositories/'
 
 export const list = asyncHandler(async (req: any, res: Response) => {
   const { employee_id, status } = req.query;
-  const rows = await leaveService.list(req.user, employee_id, status);
-  res.json(leaveDto.toResponseList(rows));
+  const pagination = requestedPagination(req.query);
+  const result = await leaveService.list(req.user, employee_id, status, pagination);
+  const data = leaveDto.toResponseList(result.data);
+  res.json(pagination ? { data, meta: result.meta } : data);
 });
 
 export const balances = asyncHandler(async (req: any, res: Response) => {

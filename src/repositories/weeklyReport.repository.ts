@@ -1,6 +1,7 @@
 import { eq, and, sql, desc } from 'drizzle-orm';
 import { db } from '../config/database';
 import { weeklyReports, employees, designations, departments } from '../../drizzle/schema';
+import { paginatedResult, toOffset, type PaginationParams } from '../lib/pagination';
 
 const weeklyReportsColumns = {
   id: weeklyReports.id,
@@ -18,33 +19,45 @@ function insertedId(result: any): number {
   return result[0].insertId as number;
 }
 
-export async function findWithEmployeeNames({
-  employeeId,
-  weekStartDate,
-  year,
-}: {
-  employeeId?: number | string | null;
-  weekStartDate?: string;
-  year?: number | string;
-}) {
+export async function findWithEmployeeNames(
+  {
+    employeeId,
+    weekStartDate,
+    year,
+  }: {
+    employeeId?: number | string | null;
+    weekStartDate?: string;
+    year?: number | string;
+  },
+  pagination: PaginationParams,
+) {
   const conditions = [];
   if (employeeId) conditions.push(eq(weeklyReports.employeeId, Number(employeeId)));
   if (weekStartDate) conditions.push(eq(weeklyReports.weekStartDate, weekStartDate));
   if (year) conditions.push(sql`YEAR(${weeklyReports.weekStartDate}) = ${Number(year)}`);
 
-  return db
-    .select({
-      ...weeklyReportsColumns,
-      employee_name: employees.name,
-      designation: designations.title,
-      department: departments.name,
-    })
-    .from(weeklyReports)
-    .innerJoin(employees, eq(weeklyReports.employeeId, employees.id))
-    .leftJoin(designations, eq(employees.designationId, designations.id))
-    .leftJoin(departments, eq(employees.departmentId, departments.id))
-    .where(conditions.length ? and(...conditions) : undefined)
-    .orderBy(desc(weeklyReports.weekStartDate), desc(weeklyReports.submittedAt));
+  const where = conditions.length ? and(...conditions) : undefined;
+  const { limit, offset } = toOffset(pagination);
+
+  const [rows, [countRow]] = await Promise.all([
+    db
+      .select({
+        ...weeklyReportsColumns,
+        employee_name: employees.name,
+        designation: designations.title,
+        department: departments.name,
+      })
+      .from(weeklyReports)
+      .innerJoin(employees, eq(weeklyReports.employeeId, employees.id))
+      .leftJoin(designations, eq(employees.designationId, designations.id))
+      .leftJoin(departments, eq(employees.departmentId, departments.id))
+      .where(where)
+      .orderBy(desc(weeklyReports.weekStartDate), desc(weeklyReports.submittedAt))
+      .limit(limit)
+      .offset(offset),
+    db.select({ count: sql`COUNT(*)` }).from(weeklyReports).where(where),
+  ]);
+  return paginatedResult(rows, Number((countRow as any).count), pagination);
 }
 
 export async function create(data: any) {

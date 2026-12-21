@@ -24,9 +24,7 @@ export async function findLeaveBalances({ year, employeeIds, departmentId }: Lea
       employeeId: employees.id,
       employeeName: employees.name,
       department: departments.name,
-      departmentText: employees.department,
       designation: designations.title,
-      designationText: employees.designation,
       startDate: employees.startDate,
       gender: employees.gender,
       leaveType: leaveBalances.leaveType,
@@ -112,9 +110,7 @@ export async function findRosterHistory({ employeeIds, departmentId }: RosterFil
       exitDate: exitDate,
       exitType: exitType,
       department: departments.name,
-      departmentText: employees.department,
       designation: designations.title,
-      designationText: employees.designation,
     })
     .from(employees)
     .leftJoin(departments, eq(departments.id, employees.departmentId))
@@ -155,7 +151,6 @@ export async function findInterns({ employeeIds, departmentId }: RosterFilters) 
       internshipStatus: employees.internshipStatus,
       exitDate: exitDate,
       department: departments.name,
-      departmentText: employees.department,
     })
     .from(employees)
     .leftJoin(departments, eq(departments.id, employees.departmentId))
@@ -176,9 +171,7 @@ export async function findAttendanceRoster({ employeeIds, departmentId }: Roster
       employeeName: employees.name,
       startDate: employees.startDate,
       department: departments.name,
-      departmentText: employees.department,
       designation: designations.title,
-      designationText: employees.designation,
     })
     .from(employees)
     .leftJoin(departments, eq(departments.id, employees.departmentId))
@@ -305,9 +298,7 @@ export async function findReviews({ employeeIds, departmentId }: RosterFilters) 
       employeeId: employees.id,
       employeeName: employees.name,
       department: departments.name,
-      departmentText: employees.department,
       designation: designations.title,
-      designationText: employees.designation,
       reviewerName: reviewer.name,
       period: performanceReviews.reviewPeriod,
       overallRating: performanceReviews.overallRating,

@@ -24,8 +24,8 @@ import { TENURE_BANDS, median, salaryHistogram, tenureBand, yearsBetween } from 
 import { daysBetween, monthBounds, resolveDateRange } from '../pkg/dateRange';
 import { nepalDateString } from '../pkg/timezone';
 import { salariesInEffect } from '../pkg/compensation';
-import { toMonthlySalary } from '../pkg/payrollCalculator';
-import { estimateAnnualTax, toAnnualSalary } from '../pkg/taxCalculator';
+import { toMonthlySalary } from '../lib/payroll';
+import { estimateAnnualTax, toAnnualSalary } from '../lib/tax';
 import { buildPunchDays, taskDetailLine } from '../pkg/punches';
 import { dayStatus, effectiveInternshipStatus, internDayCounts } from '../pkg/timesheet';
 import { DEFAULT_INTERNSHIP_DAYS } from '../dtos/employee.dto';
@@ -116,9 +116,8 @@ async function balanceRows(user: AuthUser, query: LeaveBalanceQuery) {
       row = {
         employeeId: r.employeeId,
         employeeName: r.employeeName,
-        // Prefer the linked department/designation; fall back to the legacy text column.
-        department: r.department ?? r.departmentText ?? null,
-        designation: r.designation ?? r.designationText ?? null,
+        department: r.department ?? null,
+        designation: r.designation ?? null,
         gender: r.gender,
         startDate: r.startDate ?? null,
         balances: {},
@@ -239,7 +238,7 @@ export async function headcount(user: AuthUser, query: HeadcountQuery) {
   const byDepartment = new Map<string, number>();
   const byStatus: Record<string, number> = {};
   for (const r of onRoster) {
-    const dept = r.department ?? r.departmentText ?? 'No department';
+    const dept = r.department ?? 'No department';
     byDepartment.set(dept, (byDepartment.get(dept) ?? 0) + 1);
     byStatus[r.status] = (byStatus[r.status] ?? 0) + 1;
   }
@@ -320,8 +319,8 @@ export async function attendanceSummary(user: AuthUser, query: AttendanceSummary
     return {
       employeeId: e.employeeId,
       employeeName: e.employeeName,
-      department: e.department ?? e.departmentText ?? null,
-      designation: e.designation ?? e.designationText ?? null,
+      department: e.department ?? null,
+      designation: e.designation ?? null,
       ...result,
       belowThreshold: result.attendancePct !== null && result.attendancePct < workPolicy.attendanceThresholdPct,
     };
@@ -362,8 +361,8 @@ export async function overtime(user: AuthUser, query: OvertimeQuery) {
       return {
         employeeId: e.employeeId,
         employeeName: e.employeeName,
-        department: e.department ?? e.departmentText ?? null,
-        designation: e.designation ?? e.designationText ?? null,
+        department: e.department ?? null,
+        designation: e.designation ?? null,
         ...t,
         ...overCap(t.hours, capHours),
       };
@@ -466,7 +465,7 @@ export async function internDuration(user: AuthUser, query: InternDurationQuery)
     return {
       employeeId: i.employeeId,
       employeeName: i.employeeName,
-      department: i.department ?? i.departmentText ?? null,
+      department: i.department ?? null,
       joiningDate: i.startDate,
       internshipDays,
       calendarDays: counts.calendarDays,
@@ -545,8 +544,8 @@ export async function timesheet(user: AuthUser, query: TimesheetQuery) {
       return {
         employeeId: e.employeeId,
         employeeName: e.employeeName,
-        designation: e.designation ?? e.designationText ?? null,
-        department: e.department ?? e.departmentText ?? null,
+        designation: e.designation ?? null,
+        department: e.department ?? null,
         regularHours: round2(Math.max(0, totalHours - overtimeHours)),
         overtimeHours,
         totalHours,
@@ -611,9 +610,9 @@ export async function getPayrollForMonth(year: number, month: number) {
       const comp = salaryAt.get(id);
       const salary = Number(comp?.salary ?? 0);
       const frequency = comp?.payFrequency ?? 'monthly';
-      baseSalary = Math.round(toMonthlySalary(salary, frequency));
+      baseSalary = Math.round(toMonthlySalary({ salary, payFrequency: frequency }));
       if (storedTax.get(id) == null) {
-        tax = Math.round(estimateAnnualTax(toAnnualSalary(salary, frequency)) / 12);
+        tax = Math.round(estimateAnnualTax({ annualIncome: toAnnualSalary({ salary, payFrequency: frequency }) }) / 12);
       }
     }
     const grossPay = baseSalary + r.overtime_pay;
@@ -706,12 +705,12 @@ export async function salarySheet(query: SalarySheetQuery) {
 type RosterRow = Awaited<ReturnType<typeof analyticsRepo.findRosterHistory>>[number];
 
 const isOnRoster = (r: RosterRow) => r.status !== 'onboarding' && r.status !== 'terminated';
-const deptOf = (r: RosterRow) => r.department ?? r.departmentText ?? null;
+const deptOf = (r: RosterRow) => r.department ?? null;
 const person = (r: RosterRow) => ({
   employeeId: r.employeeId,
   employeeName: r.employeeName,
   department: deptOf(r),
-  designation: r.designation ?? r.designationText ?? null,
+  designation: r.designation ?? null,
 });
 
 /** First day of the period covering the last `months` months (current month included). */
@@ -878,8 +877,8 @@ export async function appraisalResults(user: AuthUser, query: AppraisalResultsQu
       reviewId: r.reviewId,
       employeeId: r.employeeId,
       employeeName: r.employeeName,
-      department: r.department ?? r.departmentText ?? null,
-      designation: r.designation ?? r.designationText ?? null,
+      department: r.department ?? null,
+      designation: r.designation ?? null,
       reviewerName: r.reviewerName ?? null,
       period: r.period,
       overallRating: r.overallRating === null ? null : Number(r.overallRating),

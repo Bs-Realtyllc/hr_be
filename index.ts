@@ -98,13 +98,20 @@ app.use(
       // Also keeps short-lived auth tokens out of a persisted log table.
       const path = (tokens.url(req, res) ?? "").split("?")[0].slice(0, 255);
 
+      // When the client drops the connection before a response is sent (React Query
+      // cancelling a request, navigating away), morgan's status and response-time tokens
+      // are undefined. Number(undefined) is NaN, which MySQL rejects, failing the whole
+      // batch. Log those as 499 ("client closed request") with no duration.
+      const status = Number(tokens.status(req, res));
+      const duration = Number(tokens["response-time"](req, res));
+
       enqueueAccessLog({
         traceId: ctx?.traceId ?? "-",
         employeeId: ctx?.employeeId ?? null,
         method: tokens.method(req, res),
         endpoint: path,
-        responseStatus: Number(tokens.status(req, res)),
-        responseDurationMs: Number(tokens["response-time"](req, res)),
+        responseStatus: Number.isFinite(status) ? status : 499,
+        responseDurationMs: Number.isFinite(duration) ? Math.round(duration) : null,
         ipAddress: tokens["remote-addr"](req, res),
         requestTimestamp: new Date(),
         userAgent: tokens["user-agent"](req, res),
@@ -193,7 +200,9 @@ async function start() {
     process.exit(1);
   }
 
-  await connectMongo();
+  await connectMongo()
+    .then(() => console.log("✔ MongoDB connected"))
+    .catch((err: Error) => console.log("✘ MongoDB connection failed:", err.message));
   await ensureAudioBucket().catch((err: Error) =>
     console.warn("[minio] Bucket init skipped:", err.message),
   );

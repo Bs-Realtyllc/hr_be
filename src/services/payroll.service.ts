@@ -5,13 +5,12 @@ import * as payrollAdjustmentRepo from "../repositories/payrollAdjustment.reposi
 import * as employeeTaxRepo from "../repositories/employeeTax.repository";
 import * as notificationPreferenceService from "./notificationPreference.service";
 import AppError from "../pkg/AppError";
-import { estimateAnnualTax, toAnnualSalary, DEFAULT_TAX_SLABS } from "../pkg/taxCalculator";
+import type { PaginationParams } from "../lib/pagination";
+import { ALL_ROWS } from "../lib/pagination";
+import { toAnnualSalary, estimateTax, DEFAULT_TAX_SLABS } from "../lib/tax";
+import { toMonthlySalary, calculateYearEndBonusBatch } from "../lib/payroll";
 import * as payrollSettingsRepo from "../repositories/payrollSettings.repository";
 import type { TaxSlabSet } from "../../drizzle/schema";
-import {
-  toMonthlySalary,
-  calculateYearEndLeaveBonus,
-} from "../pkg/payrollCalculator";
 import { sendPlatformMail } from "../pkg/mailer";
 
 /** Tax slabs from payroll_settings (falls back to the built-in single slabs if the row is missing). */
@@ -21,31 +20,24 @@ export async function loadTaxSlabs(): Promise<TaxSlabSet> {
 }
 
 export function withTaxEstimate(r: any, slabSet?: TaxSlabSet) {
-  const annualSalary = toAnnualSalary(r.salary, r.pay_frequency);
-  const monthlySalary = toMonthlySalary(r.salary, r.pay_frequency);
-  const slabs = slabSet ? (r.marital_status === "married" ? slabSet.married : slabSet.single) : undefined;
-  const estimatedAnnualTax = estimateAnnualTax(annualSalary, slabs, { skipFirstSlab: r.retirement_scheme === "ssf" });
-  const estimatedMonthlyTax = Math.round(estimatedAnnualTax / 12);
+  const annualSalary  = toAnnualSalary({ salary: r.salary, payFrequency: r.pay_frequency });
+  const monthlySalary = toMonthlySalary({ salary: r.salary, payFrequency: r.pay_frequency });
+  const slabs         = slabSet ? (r.marital_status === "married" ? slabSet.married : slabSet.single) : undefined;
+  const estimate      = estimateTax({ annualIncome: annualSalary, slabs, skipFirstSlab: r.retirement_scheme === "ssf" });
 
-  const amount =
-    r.amount != null ? Number(r.amount) : Math.round(monthlySalary);
-  const taxAmount =
-    r.tax_amount != null ? Number(r.tax_amount) : estimatedMonthlyTax;
-  const taxPerc =
-    r.tax_perc != null
-      ? Number(r.tax_perc)
-      : annualSalary > 0
-        ? Number(((estimatedAnnualTax / annualSalary) * 100).toFixed(1))
-        : 0;
+  // Prefer explicitly stored values; fall back to lib-computed estimates.
+  const amount    = r.amount     != null ? Number(r.amount)     : Math.round(monthlySalary);
+  const taxAmount = r.tax_amount != null ? Number(r.tax_amount) : estimate.monthlyTax;
+  const taxPerc   = r.tax_perc   != null ? Number(r.tax_perc)   : estimate.effectiveRate;
 
   return {
     ...r,
-    annual_salary: Math.round(annualSalary),
+    annual_salary:          Math.round(annualSalary),
     amount,
-    tax_amount: taxAmount,
-    tax_perc: taxPerc,
-    estimated_annual_tax: estimatedAnnualTax,
-    estimated_monthly_tax: estimatedMonthlyTax,
+    tax_amount:             taxAmount,
+    tax_perc:               taxPerc,
+    estimated_annual_tax:   estimate.annualTax,
+    estimated_monthly_tax:  estimate.monthlyTax,
   };
 }
 
@@ -151,12 +143,16 @@ export async function getAdjustments(
   employeeId?: string,
   year?: string,
   month?: string,
+  pagination?: PaginationParams,
 ) {
-  return payrollAdjustmentRepo.findAll({
-    employeeId: privileged ? employeeId || null : userId,
-    year: year ? Number(year) : null,
-    month: month ? Number(month) : null,
-  });
+  return payrollAdjustmentRepo.findAll(
+    {
+      employeeId: privileged ? employeeId || null : userId,
+      year: year ? Number(year) : null,
+      month: month ? Number(month) : null,
+    },
+    pagination ?? ALL_ROWS,
+  );
 }
 
 export async function buildSummary(privileged: boolean, userId: number) {
@@ -173,7 +169,7 @@ export async function buildSummary(privileged: boolean, userId: number) {
   );
 
   return rows.map((r: any) => {
-    const baseMonthly = toMonthlySalary(r.salary, r.pay_frequency);
+    const baseMonthly = toMonthlySalary({ salary: r.salary, payFrequency: r.pay_frequency });
     const t = totalsByEmployee[r.id] || {
       overtime_pay: 0,
       leave_deduction: 0,
@@ -201,51 +197,69 @@ export async function buildSummary(privileged: boolean, userId: number) {
 }
 
 export async function runYearEndBonus(year: number) {
-  const employees = await employeeRepo.findPayrollColumns(null);
+  const employees = await employeeRepo.findPayrollColumns(null) as any[];
 
-  let processed = 0;
-  let totalBonus = 0;
-  const details: any[] = [];
+  // Filter out employees with no salary or an already-recorded bonus in
+  // parallel — each eligibility check is independent.
+  const eligible = (
+    await Promise.all(
+      employees.map(async (emp) => {
+        if (!emp.salary) return null;
+        if (await payrollAdjustmentRepo.existsBonusForYear(emp.id, year)) return null;
+        return emp;
+      }),
+    )
+  ).filter(Boolean) as any[];
 
-  for (const emp of employees as any[]) {
-    if (!emp.salary) continue;
-    if (await payrollAdjustmentRepo.existsBonusForYear(emp.id, year)) continue;
+  // Fetch leave balances for all eligible employees concurrently.
+  const balancesPerEmp = await Promise.all(
+    eligible.map((emp) => leaveRepo.findBalances(emp.id, year)),
+  );
 
-    const balances = await leaveRepo.findBalances(emp.id, year);
-    const remainingDays = balances.reduce(
+  // Compute bonuses via the lib batch processor — all independent.
+  const bonusInputs = eligible.map((emp, i) => {
+    const remainingDays = (balancesPerEmp[i] as any[]).reduce(
       (sum: number, b: any) => sum + Math.max(Number(b.remaining) || 0, 0),
       0,
     );
-    if (remainingDays <= 0) continue;
-
-    const monthlySalary = toMonthlySalary(emp.salary, emp.pay_frequency);
-    const { dailyRate, amount } = calculateYearEndLeaveBonus(
-      monthlySalary,
+    return {
+      emp,
       remainingDays,
-    );
-    if (amount <= 0) continue;
+      monthlySalary: toMonthlySalary({ salary: emp.salary, payFrequency: emp.pay_frequency }),
+    };
+  }).filter(({ remainingDays }) => remainingDays > 0);
 
-    await payrollAdjustmentRepo.create({
-      employee_id: emp.id,
-      type: "leave_bonus",
-      title: `Year-End Leave Bonus — ${remainingDays} unused day(s) (${year})`,
-      amount,
-      year,
-      month: null,
-      reference_type: null,
-      reference_id: null,
-      notes: `Daily rate Rs. ${dailyRate} × ${remainingDays} unused day(s)`,
-    });
+  const bonusResults = await calculateYearEndBonusBatch(
+    bonusInputs.map(({ monthlySalary, remainingDays }) => ({ monthlySalary, remainingDays })),
+  );
 
-    processed += 1;
-    totalBonus += amount;
-    details.push({
-      employee_id: emp.id,
-      name: emp.name,
-      remaining_days: remainingDays,
-      amount,
-    });
-  }
+  // Write all bonus records concurrently, skipping zero-amount results.
+  const details: any[] = [];
+  let processed  = 0;
+  let totalBonus = 0;
+
+  await Promise.all(
+    bonusInputs.map(async ({ emp, remainingDays }, i) => {
+      const { dailyRate, amount } = bonusResults[i];
+      if (amount <= 0) return;
+
+      await payrollAdjustmentRepo.create({
+        employee_id:    emp.id,
+        type:           'leave_bonus',
+        title:          `Year-End Leave Bonus — ${remainingDays} unused day(s) (${year})`,
+        amount,
+        year,
+        month:          null,
+        reference_type: null,
+        reference_id:   null,
+        notes:          `Daily rate Rs. ${dailyRate} × ${remainingDays} unused day(s)`,
+      });
+
+      processed  += 1;
+      totalBonus += amount;
+      details.push({ employee_id: emp.id, name: emp.name, remaining_days: remainingDays, amount });
+    }),
+  );
 
   return { year, processed, total_bonus: Math.round(totalBonus), details };
 }
@@ -269,7 +283,7 @@ export async function buildFinancialReport(
     const r = withTaxEstimate(raw, slabSet);
     const t = totalsByEmployee[r.id] || { overtime_pay: 0, leave_deduction: 0 };
 
-    const baseSalary = toMonthlySalary(r.salary, r.pay_frequency);
+    const baseSalary = toMonthlySalary({ salary: r.salary, payFrequency: r.pay_frequency });
     const overtimePay = Number(t.overtime_pay);
     const deductedAmount = Math.abs(Number(t.leave_deduction));
     const taxAmount = r.tax_amount;

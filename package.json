@@ -8,7 +8,7 @@
     "dev": "tsx watch index.ts",
     "migrate": "node dist/src/db/migrate.js",
     "db:generate": "drizzle-kit generate",
-    "seed:roadmap": "node dist/src/db/seed/run-roadmap-seed.js",
+    "seed:dev": "tsx scripts/seed-dev-data.ts",
     "create-admin": "node dist/src/db/create-admin.js",
     "generate:openapi": "npm run build && node scripts/generate-openapi.js",
     "setup:minio": "tsx scripts/setup-minio.ts",

@@ -3,10 +3,16 @@ import * as employeeService from '../services/employee.service';
 import * as employeeDto from '../dtos/employee.dto';
 import asyncHandler from '../middleware/asyncHandler';
 import AppError from '../pkg/AppError';
+import { requestedPagination } from '../lib/pagination';
 
 export const list = asyncHandler(async (req: Request, res: Response) => {
-  const employees = await employeeService.list();
-  res.json(employeeDto.toResponseList(employees));
+  const pagination = requestedPagination(req.query as any);
+  const result = await employeeService.list(pagination);
+  if (result && 'meta' in result) {
+    res.json({ data: employeeDto.toResponseList((result as any).data), meta: (result as any).meta });
+  } else {
+    res.json(employeeDto.toResponseList(result as any));
+  }
 });
 
 export const exportAll = asyncHandler(async (req: Request, res: Response) => {
@@ -15,8 +21,13 @@ export const exportAll = asyncHandler(async (req: Request, res: Response) => {
 });
 
 export const listOnboarding = asyncHandler(async (req: Request, res: Response) => {
-  const employees = await employeeService.listOnboarding();
-  res.json(employeeDto.toResponseList(employees));
+  const pagination = requestedPagination(req.query as any);
+  const result = await employeeService.listOnboarding(pagination);
+  if (result && 'meta' in result) {
+    res.json({ data: employeeDto.toResponseList((result as any).data), meta: (result as any).meta });
+  } else {
+    res.json(employeeDto.toResponseList(result as any));
+  }
 });
 
 export const get = asyncHandler(async (req: Request, res: Response) => {

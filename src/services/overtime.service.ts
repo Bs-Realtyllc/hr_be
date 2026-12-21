@@ -6,8 +6,10 @@ import * as notificationPreferenceService from './notificationPreference.service
 import * as clockService from './clock.service';
 import AppError from '../pkg/AppError';
 import type { OvertimeCreateInput } from '../dtos/overtime.dto';
+import type { PaginationParams } from '../lib/pagination';
+import { ALL_ROWS } from '../lib/pagination';
 import * as overtimeDto from '../dtos/overtime.dto';
-import { toMonthlySalary, calculateOvertimePay } from '../pkg/payrollCalculator';
+import { toMonthlySalary, calculateOvertimePay } from '../lib/payroll';
 import { sendPlatformMail } from '../pkg/mailer';
 import { nepalDateString } from '../pkg/timezone';
 
@@ -111,15 +113,16 @@ interface AuthUser {
   role: string;
 }
 
-export async function list(user: AuthUser, employeeIdFilter?: string, status?: string) {
+export async function list(user: AuthUser, employeeIdFilter?: string, status?: string, pagination?: PaginationParams) {
+  const pag = pagination ?? ALL_ROWS;
   const privileged = ['admin', 'lead'].includes(user.role);
   const filterEmployeeId = privileged ? employeeIdFilter : user.id;
-  const rows = await overtimeRepo.findWithNames({ employeeId: filterEmployeeId, status });
-  const verified = await verifyAgainstClockData(rows as any);
+  const result = await overtimeRepo.findWithNames({ employeeId: filterEmployeeId, status }, pag);
+  const verified = await verifyAgainstClockData(result.data as any);
 
   const sessionsByRequest = await overtimeRepo.findSessionsForRequests(verified.map((r: any) => r.id));
   const today = nepalDateString();
-  return verified.map((r: any) => {
+  const processedArray = verified.map((r: any) => {
     const sessions = sessionsByRequest.get(r.id) ?? [];
     return {
       ...r,
@@ -129,6 +132,7 @@ export async function list(user: AuthUser, employeeIdFilter?: string, status?: s
         r.request_type === 'planned' && r.status === 'approved' && !r.reconciled_at && r.work_date <= today,
     };
   });
+  return { data: processedArray, meta: result.meta };
 }
 
 export async function create(data: OvertimeCreateInput, userRole: string) {
@@ -241,8 +245,8 @@ export async function approve(id: string, user: AuthUser) {
     throw new AppError("This employee's salary isn't configured yet — set it under Payroll first", 400);
   }
 
-  const monthlySalary = toMonthlySalary(emp.salary, emp.pay_frequency);
-  const { hourlyRate, overtimeHourlyRate, amount } = calculateOvertimePay(monthlySalary, ot.hours);
+  const monthlySalary = toMonthlySalary({ salary: emp.salary, payFrequency: emp.pay_frequency });
+  const { hourlyRate, overtimeHourlyRate, amount } = calculateOvertimePay({ monthlySalary, hours: ot.hours });
 
   const won = await overtimeRepo.approve(id, user.id, { hourlyRate, overtimeRate: overtimeHourlyRate, amount, approvedDespiteMismatch: false });
   if (!won) {
@@ -330,8 +334,8 @@ export async function reconcile(id: string, user: AuthUser) {
     throw new AppError("This employee's salary isn't configured yet — set it under Payroll first", 400);
   }
 
-  const monthlySalary = toMonthlySalary(emp.salary, emp.pay_frequency);
-  const { hourlyRate, overtimeHourlyRate, amount } = calculateOvertimePay(monthlySalary, actualHours);
+  const monthlySalary = toMonthlySalary({ salary: emp.salary, payFrequency: emp.pay_frequency });
+  const { hourlyRate, overtimeHourlyRate, amount } = calculateOvertimePay({ monthlySalary, hours: actualHours });
 
   const won = await overtimeRepo.reconcile(id, user.id, { actualHours, hourlyRate, overtimeRate: overtimeHourlyRate, amount });
   if (!won) {

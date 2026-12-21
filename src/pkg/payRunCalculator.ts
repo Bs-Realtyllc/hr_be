@@ -5,8 +5,8 @@
 // annualised basic plus this month's OT, bonus and allowances; SSF members skip the 1% slab.
 
 import type { TaxSlabSet } from '../../drizzle/schema';
-import { toMonthlySalary } from './payrollCalculator';
-import { annualTaxExact } from './taxCalculator';
+import { toMonthlySalary } from '../lib/payroll';
+import { annualTaxExact } from '../lib/tax';
 
 export const BLOCKING_WARNINGS = ['NEGATIVE_NET', 'MISSING_SALARY'] as const;
 export type PayRunWarning = 'NEGATIVE_NET' | 'MISSING_SALARY' | 'MISSING_PAN' | 'UNRECONCILED_OT';
@@ -91,7 +91,7 @@ export function calculatePayRunItem(input: PayRunCalcInput): PayRunCalcResult {
   }
 
   // Earnings
-  const monthlyBasic = toMonthlySalary(input.compensation.salary, input.compensation.payFrequency);
+  const monthlyBasic = toMonthlySalary({ salary: input.compensation.salary, payFrequency: input.compensation.payFrequency });
   const perDay = monthlyBasic / days;
   const baseSalary = round2(employed >= days ? monthlyBasic : perDay * employed);
   const leaveDeduction = round2(perDay * unpaid);
@@ -116,8 +116,8 @@ export function calculatePayRunItem(input: PayRunCalcInput): PayRunCalcResult {
   const taxOpts = { skipFirstSlab: isSsf };
   const annualBasic = monthlyBasic * 12;
   const oneOffs = overtimePay + allowances + bonus;
-  const regularAnnualTax = annualTaxExact(annualBasic, slabs, taxOpts);
-  const withOneOffs = annualTaxExact(annualBasic + oneOffs, slabs, taxOpts);
+  const regularAnnualTax = annualTaxExact({ annualIncome: annualBasic, slabs, ...taxOpts });
+  const withOneOffs = annualTaxExact({ annualIncome: annualBasic + oneOffs, slabs, ...taxOpts });
   const tdsAmount = round2(regularAnnualTax / 12 + (withOneOffs - regularAnnualTax));
 
   const otherDeductions = round2(Math.max(input.otherDeductions, 0));

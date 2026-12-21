@@ -5,7 +5,7 @@ import * as performanceRepo from "../repositories/performanceReview.repository";
 import * as employeeTaxRepo from "../repositories/employeeTax.repository";
 import * as payrollAdjustmentRepo from "../repositories/payrollAdjustment.repository";
 
-import { toMonthlySalary } from "../pkg/payrollCalculator";
+import { toMonthlySalary } from "../lib/payroll";
 import { withTaxEstimate, loadTaxSlabs } from "./payroll.service";
 
 function daysTakenByEmployee(ranges: any[], rangeStart: Date, rangeEnd: Date) {
@@ -79,7 +79,7 @@ export async function financial_report() {
     const r = withTaxEstimate(raw, slabSet);
     const t = totalsByEmployee[r.id] || { overtime_pay: 0, leave_deduction: 0 };
 
-    const baseSalary = toMonthlySalary(r.salary, r.pay_frequency);
+    const baseSalary = toMonthlySalary({ salary: r.salary, payFrequency: r.pay_frequency });
     const overtimePay = Number(t.overtime_pay);
     const deductedAmount = Math.abs(Number(t.leave_deduction));
     const taxAmount = r.tax_amount;

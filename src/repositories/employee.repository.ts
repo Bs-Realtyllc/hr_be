@@ -10,6 +10,7 @@ import {
   leaveRequests,
   leaveBalances,
 } from "../../drizzle/schema";
+import { paginatedResult, toOffset, type PaginationParams } from "../lib/pagination";
 import type {
   EmployeeCreateInput,
   EmployeeUpdateInput,
@@ -65,6 +66,7 @@ const BASE_COLUMNS = {
   profile_picture: docPic.filename,
   id_front: docIdFront.filename,
   id_back: docIdBack.filename,
+  employee_id: employees.employeeId,
 };
 
 function withDocJoins<T extends { leftJoin: any }>(query: T): T {
@@ -156,6 +158,48 @@ export async function findAllOnboarding() {
   return baseQueryWithManager()
     .where(eq(employees.status, "onboarding"))
     .orderBy(employees.name);
+}
+
+export async function findAllActivePaginated(pagination: PaginationParams) {
+  const { limit, offset } = toOffset(pagination);
+  const [rows, [countRow]] = await Promise.all([
+    baseQueryWithManager().where(ACTIVE_ROSTER).orderBy(employees.name).limit(limit).offset(offset),
+    db.select({ count: sql`COUNT(*)` }).from(employees).where(ACTIVE_ROSTER),
+  ]);
+  return paginatedResult(rows, Number((countRow as any).count), pagination);
+}
+
+export async function findAllOnboardingPaginated(pagination: PaginationParams) {
+  const { limit, offset } = toOffset(pagination);
+  const [rows, [countRow]] = await Promise.all([
+    baseQueryWithManager().where(eq(employees.status, "onboarding")).orderBy(employees.name).limit(limit).offset(offset),
+    db.select({ count: sql`COUNT(*)` }).from(employees).where(eq(employees.status, "onboarding")),
+  ]);
+  return paginatedResult(rows, Number((countRow as any).count), pagination);
+}
+
+export async function findForTeamAccessPaginated(pagination: PaginationParams) {
+  const { limit, offset } = toOffset(pagination);
+  const [rows, [countRow]] = await Promise.all([
+    db
+      .select({
+        id: employees.id,
+        name: employees.name,
+        email: employees.email,
+        designation: designations.title,
+        role: employees.role,
+        status: employees.status,
+        start_date: employees.startDate,
+      })
+      .from(employees)
+      .leftJoin(designations, eq(employees.designationId, designations.id))
+      .where(ACTIVE_ROSTER)
+      .orderBy(employees.name)
+      .limit(limit)
+      .offset(offset),
+    db.select({ count: sql`COUNT(*)` }).from(employees).where(ACTIVE_ROSTER),
+  ]);
+  return paginatedResult(rows, Number((countRow as any).count), pagination);
 }
 
 export async function findById(id: number | string) {
@@ -453,8 +497,6 @@ const EMPLOYEES_TABLE_FIELDS: Record<string, keyof typeof employees.$inferInsert
   nationality:"nationality",
   secondary_email: "secondaryEmail",
   phone: "phone",
-  designation: "designation",
-  department: "department",
   department_id: "departmentId",
   designation_id: "designationId",
   manager_id: "managerId",
@@ -475,7 +517,8 @@ const EMPLOYEES_TABLE_FIELDS: Record<string, keyof typeof employees.$inferInsert
   account_number: "accountNumber",
   account_type : "accountType",
   bank_name: "bankName",
-  bank_branch_name: "bankBranchName"
+  bank_branch_name: "bankBranchName",
+  employee_id: 'employeeId'
 };
 
 export async function update(
@@ -1029,6 +1072,18 @@ export async function createBulk(
     //   }),
     // );
 
+    // Resolve department/designation names to ids (created if new), once per distinct name.
+    const departmentIds = new Map<string, number | null>();
+    const designationIds = new Map<string, number | null>();
+    for (const data of dataList) {
+      if (data.department && !departmentIds.has(data.department)) {
+        departmentIds.set(data.department, await findOrCreateDepartmentId(data.department, tx));
+      }
+      if (data.designation && !designationIds.has(data.designation)) {
+        designationIds.set(data.designation, await findOrCreateDesignationId(data.designation, tx));
+      }
+    }
+
     // ── Single bulk insert ──
     const result = await tx
       .insert(employees)
@@ -1040,8 +1095,8 @@ export async function createBulk(
           secondaryEmail: data.secondary_email,
           phone: data.phone,
           emergencyContact: data.emergency_contact,
-          designation: data.designation,
-          department: data.department,
+          designationId: data.designation ? (designationIds.get(data.designation) ?? null) : null,
+          departmentId: data.department ? (departmentIds.get(data.department) ?? null) : null,
           startDate: data.start_date,
           dob: data.dob,
           githubUrl: data.github_url,

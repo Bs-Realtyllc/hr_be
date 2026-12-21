@@ -2,6 +2,7 @@ import { Response } from 'express';
 import * as payrollService from '../services/payroll.service';
 import * as payrollDto from '../dtos/payroll.dto';
 import asyncHandler from '../middleware/asyncHandler';
+import { requestedPagination } from '../lib/pagination';
 
 export const getPayroll = asyncHandler(async (req: any, res: Response) => {
   const privileged = ['admin', 'lead'].includes(req.user?.role);
@@ -44,8 +45,9 @@ export const updateTaxProfile = asyncHandler(async (req: any, res: Response) => 
 export const getAdjustments = asyncHandler(async (req: any, res: Response) => {
   const privileged = ['admin', 'lead'].includes(req.user?.role);
   const { employee_id, year, month } = req.query;
-  const rows = await payrollService.getAdjustments(privileged, req.user.id, employee_id, year, month);
-  res.json(rows);
+  const pagination = requestedPagination(req.query);
+  const result = await payrollService.getAdjustments(privileged, req.user.id, employee_id, year, month, pagination);
+  res.json(pagination ? result : result.data);
 });
 
 export const getSummary = asyncHandler(async (req: any, res: Response) => {
