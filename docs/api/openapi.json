@@ -606,7 +606,18 @@
           },
           "status": {
             "type": "string",
-            "nullable": true
+            "nullable": true,
+            "description": "Inactive employees have `terminated`.",
+            "example": "active"
+          },
+          "employee_id": {
+            "type": "string",
+            "nullable": true,
+            "description": "Company employee ID.",
+            "example": "GITGI-007"
+          },
+          "employee_type": {
+            "$ref": "#/components/schemas/EmployeeType"
           },
           "gender": {
             "type": "string",
@@ -683,6 +694,8 @@
           "salary",
           "pay_frequency",
           "status",
+          "employee_id",
+          "employee_type",
           "gender",
           "education_level",
           "institution_name",
@@ -706,6 +719,15 @@
           "intern",
           null
         ]
+      },
+      "EmployeeType": {
+        "type": "string",
+        "enum": [
+          "full-time",
+          "part-time",
+          "intern"
+        ],
+        "description": "`intern` always goes with role `intern`; everyone else is `full-time` or `part-time`."
       },
       "InternshipStatus": {
         "type": "string",
@@ -776,8 +798,21 @@
             "enum": [
               "onboarding",
               "active",
+              "inactive",
               null
-            ]
+            ],
+            "description": "Defaults to `active`. `inactive` is stored as `terminated`: the person cannot log in and gets no welcome email."
+          },
+          "employee_type": {
+            "type": "string",
+            "nullable": true,
+            "enum": [
+              "full-time",
+              "part-time",
+              "intern",
+              null
+            ],
+            "description": "Defaults to `full-time`, or `intern` when role is `intern`. Sending `intern` without a role sets the role to `intern`."
           },
           "dob": {
             "type": "string",
@@ -884,7 +919,10 @@
           "employee_id": {
             "type": "string",
             "nullable": true,
-            "example": "GIT-0007"
+            "example": "GITGI-007"
+          },
+          "employee_type": {
+            "$ref": "#/components/schemas/EmployeeType"
           },
           "name": {
             "type": "string",
@@ -1080,6 +1118,7 @@
         "required": [
           "id",
           "employee_id",
+          "employee_type",
           "name",
           "email",
           "secondary_email",
@@ -1285,10 +1324,38 @@
             "format": "email"
           },
           "status": {
-            "$ref": "#/components/schemas/EmployeeStatus"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EmployeeStatus"
+              },
+              {
+                "type": "string",
+                "enum": [
+                  "inactive"
+                ]
+              }
+            ],
+            "description": "`inactive` is stored as `terminated`."
           },
           "role": {
-            "$ref": "#/components/schemas/EmployeeRole"
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/EmployeeRole"
+              },
+              {
+                "description": "Defaults to `employee`, or `intern` when employee_type is `intern`."
+              }
+            ]
+          },
+          "employee_type": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/EmployeeType"
+              },
+              {
+                "nullable": true
+              }
+            ]
           },
           "secondary_email": {
             "type": "string",
@@ -1311,8 +1378,7 @@
         "required": [
           "name",
           "email",
-          "status",
-          "role"
+          "status"
         ],
         "description": "`manager_id`, `designation_id`, and `department_id` must not be present on any row."
       },
@@ -1365,6 +1431,24 @@
               "intern",
               null
             ]
+          },
+          "employee_type": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/EmployeeType"
+              },
+              {
+                "description": "To make someone an intern (or stop being one), send the matching `role` too."
+              }
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "inactive"
+            ],
+            "description": "Admin only, and not for yourself. `inactive` is stored and returned as `terminated`; `active` brings the person back."
           },
           "dob": {
             "type": "string",
@@ -4527,7 +4611,7 @@
           "employee_id": {
             "type": "string",
             "nullable": true,
-            "maxLength": 8
+            "maxLength": 20
           }
         },
         "description": "Every field is optional; send only what changed."
@@ -7416,6 +7500,126 @@
           "totalPages"
         ]
       },
+      "DailyAttendanceResponse": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/DailyAttendanceRow"
+            }
+          },
+          "pagination": {
+            "$ref": "#/components/schemas/AttendancePagination"
+          }
+        },
+        "required": [
+          "data",
+          "pagination"
+        ]
+      },
+      "DailyAttendanceRow": {
+        "type": "object",
+        "properties": {
+          "employee_id": {
+            "type": "integer",
+            "description": "Numeric employee id.",
+            "example": 7
+          },
+          "employee_code": {
+            "type": "string",
+            "nullable": true,
+            "description": "Company employee ID.",
+            "example": "GITGI-007"
+          },
+          "name": {
+            "type": "string",
+            "example": "Sita Sharma"
+          },
+          "department": {
+            "type": "string",
+            "nullable": true,
+            "example": "Engineering"
+          },
+          "date": {
+            "type": "string",
+            "example": "2026-12-01"
+          },
+          "clock_in": {
+            "type": "string",
+            "nullable": true,
+            "format": "date-time",
+            "description": "The day's first clock-in."
+          },
+          "clock_out": {
+            "type": "string",
+            "nullable": true,
+            "format": "date-time",
+            "description": "The day's last clock-out; null while still clocked in."
+          },
+          "break_count": {
+            "type": "integer",
+            "example": 2
+          },
+          "break_minutes": {
+            "type": "integer",
+            "example": 60
+          },
+          "active_minutes": {
+            "type": "integer",
+            "example": 480
+          },
+          "overtime_minutes": {
+            "type": "integer",
+            "description": "Approved overtime for the day; already part of active_minutes.",
+            "example": 60
+          },
+          "total_minutes": {
+            "type": "integer",
+            "description": "active_minutes + break_minutes.",
+            "example": 540
+          },
+          "is_late": {
+            "type": "boolean"
+          },
+          "status": {
+            "$ref": "#/components/schemas/DailyAttendanceStatus"
+          },
+          "note": {
+            "type": "string",
+            "nullable": true,
+            "description": "Why there is no clock-in, when known.",
+            "example": "Holiday (Dashain)"
+          }
+        },
+        "required": [
+          "employee_id",
+          "employee_code",
+          "name",
+          "department",
+          "date",
+          "clock_in",
+          "clock_out",
+          "break_count",
+          "break_minutes",
+          "active_minutes",
+          "overtime_minutes",
+          "total_minutes",
+          "is_late",
+          "status",
+          "note"
+        ]
+      },
+      "DailyAttendanceStatus": {
+        "type": "string",
+        "enum": [
+          "active",
+          "inactive",
+          "on_leave",
+          "absent"
+        ],
+        "description": "active = clocked in that day; on_leave = approved leave; absent = a past working day with no clock-in and no leave; inactive = weekly day off, public holiday, or no clock-in yet today."
+      },
       "ClockStats": {
         "type": "object",
         "properties": {
@@ -7431,12 +7635,18 @@
           "break_minutes": {
             "type": "integer",
             "example": 240
+          },
+          "overtime_minutes": {
+            "type": "integer",
+            "description": "Approved overtime with a work date in the range (planned overtime counts once reconciled). Already part of active_minutes, not on top of it.",
+            "example": 240
           }
         },
         "required": [
           "total_minutes",
           "active_minutes",
-          "break_minutes"
+          "break_minutes",
+          "overtime_minutes"
         ]
       },
       "ClockChart": {
@@ -11880,10 +12090,49 @@
           "Employees"
         ],
         "summary": "List employees",
-        "description": "Any authenticated user. Returns everyone except terminated employees (onboarding employees are included), sorted by name.",
+        "description": "Any authenticated user. By default returns everyone except terminated employees (onboarding employees are included), sorted by name. Use `status` to get inactive (terminated) employees too. Send `page` and/or `pageSize` (max 100) to get `{ data, meta }` instead of a plain array.",
         "security": [
           {
             "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "active",
+                "inactive",
+                "all"
+              ],
+              "default": "active",
+              "description": "`active` = everyone except terminated employees. `inactive` = terminated employees only. `inactive` and `all` are for admin and lead."
+            },
+            "required": false,
+            "description": "`active` = everyone except terminated employees. `inactive` = terminated employees only. `inactive` and `all` are for admin and lead.",
+            "name": "status",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "required": false,
+            "name": "page",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "description": "Defaults to 20 when only `page` is sent."
+            },
+            "required": false,
+            "description": "Defaults to 20 when only `page` is sent.",
+            "name": "pageSize",
+            "in": "query"
           }
         ],
         "responses": {
@@ -11900,8 +12149,28 @@
               }
             }
           },
+          "400": {
+            "description": "Unknown status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Missing or invalid Bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`inactive` or `all` requested by an employee or intern",
             "content": {
               "application/json": {
                 "schema": {
@@ -11917,7 +12186,7 @@
           "Employees"
         ],
         "summary": "Create an employee",
-        "description": "Admin or lead. Seeds this year's leave balances and sends a welcome email if MAIL_HOST is configured.",
+        "description": "Admin or lead. Assigns the employee ID (GITGI-001 style), seeds this year's leave balances and sends a welcome email if MAIL_HOST is configured.",
         "security": [
           {
             "bearerAuth": []
@@ -11973,7 +12242,7 @@
             }
           },
           "400": {
-            "description": "Invalid body (e.g. bad manager_id)",
+            "description": "Invalid body (e.g. bad manager_id, or employee_type and role disagree about intern)",
             "content": {
               "application/json": {
                 "schema": {
@@ -12187,7 +12456,7 @@
           "Employees"
         ],
         "summary": "Create employees in bulk",
-        "description": "Any authenticated user (no role check). All rows are validated first and inserted in one transaction, so one bad row rejects the whole batch. Seeds leave balances for each and sends one BCC welcome email.",
+        "description": "Admin or lead. All rows are validated first and inserted in one transaction, so one bad row rejects the whole batch. Assigns employee IDs, seeds leave balances for each and sends one BCC welcome email.",
         "security": [
           {
             "bearerAuth": []
@@ -12225,6 +12494,16 @@
           },
           "401": {
             "description": "Missing or invalid Bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Caller's role is not allowed (requires: admin, lead)",
             "content": {
               "application/json": {
                 "schema": {
@@ -12296,7 +12575,7 @@
           "Employees"
         ],
         "summary": "Update an employee",
-        "description": "If designation or department changes, emails the employee an employee_updates notification if that preference is enabled (see /api/notifications/preferences). Admin or lead for most fields — partial update, department and designation are set by name (created if new). The `role` field is stricter: it's admin-only even though the rest of this endpoint is open to leads, and a caller can never change their own role — not even an admin — to prevent accidental self-lockout.",
+        "description": "If designation or department changes, emails the employee an employee_updates notification if that preference is enabled (see /api/notifications/preferences). Admin or lead for most fields — partial update, department and designation are set by name (created if new). The `role` field is stricter: it's admin-only even though the rest of this endpoint is open to leads, and a caller can never change their own role — not even an admin — to prevent accidental self-lockout. `status` follows the same two rules, and can't be used on someone who is still onboarding (approve or reject them).",
         "security": [
           {
             "bearerAuth": []
@@ -12341,7 +12620,7 @@
             }
           },
           "400": {
-            "description": "Nothing to update, own-manager, reporting cycle, or an attempt to change your own role",
+            "description": "Nothing to update, own-manager, reporting cycle, an attempt to change your own role or status, a status change on an onboarding employee, or employee_type and role disagree about intern",
             "content": {
               "application/json": {
                 "schema": {
@@ -12361,7 +12640,7 @@
             }
           },
           "403": {
-            "description": "Forbidden — caller isn't admin/lead, or a lead attempted to change the role field (admin-only)",
+            "description": "Forbidden — caller isn't admin/lead, or a lead attempted to change role or status (admin-only)",
             "content": {
               "application/json": {
                 "schema": {
@@ -24753,13 +25032,13 @@
         }
       }
     },
-    "/api/clock/stats": {
+    "/api/clock/attendance/daily": {
       "get": {
         "tags": [
           "Clock"
         ],
-        "summary": "Total, active and break time over a date range",
-        "description": "Sums clocked time over every shift whose clock_date falls in [from, to], rounded to whole minutes. Admin and lead get the total across every employee; employee and intern get only their own time. Active time follows the attendance-list policy: a closed desktop shift counts its verified (screenshot-backed) seconds, any other shift is wall-clock time minus pauses (an open shift counts up to now).",
+        "summary": "Everyone's attendance, one row per day",
+        "description": "Admin or lead. One row per employee per day, with filters. Admins only appear on days they clocked in. Days off are included, with a status and a note saying why; future days and days before the person joined are left out. Several shifts on one day are combined. The range can be at most 366 days.",
         "security": [
           {
             "bearerAuth": []
@@ -24788,6 +25067,294 @@
             "required": true,
             "description": "Inclusive end date, YYYY-MM-DD. Must be on or after `from`.",
             "name": "to",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "$ref": "#/components/schemas/DailyAttendanceStatus"
+            },
+            "required": false,
+            "description": "active = clocked in that day; on_leave = approved leave; absent = a past working day with no clock-in and no leave; inactive = weekly day off, public holiday, or no clock-in yet today.",
+            "name": "status",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "asc",
+                "desc"
+              ],
+              "default": "desc",
+              "description": "By date."
+            },
+            "required": false,
+            "description": "By date.",
+            "name": "sortDir",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1
+            },
+            "required": false,
+            "name": "page",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 31
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "Numeric employee id."
+            },
+            "required": false,
+            "description": "Numeric employee id.",
+            "name": "employeeId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "required": false,
+            "name": "departmentId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 100,
+              "description": "Part of a name or company employee ID (GITGI-007)."
+            },
+            "required": false,
+            "description": "Part of a name or company employee ID (GITGI-007).",
+            "name": "search",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Attendance days",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DailyAttendanceResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Missing or invalid from/to or filter, or a range over 366 days",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid Bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Caller's role is not allowed (requires: admin, lead)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/clock/attendance/daily/me": {
+      "get": {
+        "tags": [
+          "Clock"
+        ],
+        "summary": "The caller's own attendance, one row per day",
+        "description": "Any authenticated user. Days off are included, with a status and a note saying why; future days and days before the person joined are left out. Several shifts on one day are combined. The range can be at most 366 days.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+              "description": "Inclusive start date, YYYY-MM-DD.",
+              "example": "2026-12-01"
+            },
+            "required": true,
+            "description": "Inclusive start date, YYYY-MM-DD.",
+            "name": "from",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+              "description": "Inclusive end date, YYYY-MM-DD. Must be on or after `from`.",
+              "example": "2026-12-07"
+            },
+            "required": true,
+            "description": "Inclusive end date, YYYY-MM-DD. Must be on or after `from`.",
+            "name": "to",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "$ref": "#/components/schemas/DailyAttendanceStatus"
+            },
+            "required": false,
+            "description": "active = clocked in that day; on_leave = approved leave; absent = a past working day with no clock-in and no leave; inactive = weekly day off, public holiday, or no clock-in yet today.",
+            "name": "status",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "asc",
+                "desc"
+              ],
+              "default": "desc",
+              "description": "By date."
+            },
+            "required": false,
+            "description": "By date.",
+            "name": "sortDir",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1
+            },
+            "required": false,
+            "name": "page",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 31
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Attendance days",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DailyAttendanceResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Missing or invalid from/to or filter, or a range over 366 days",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid Bearer token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/clock/stats": {
+      "get": {
+        "tags": [
+          "Clock"
+        ],
+        "summary": "Total, active, break and overtime over a date range",
+        "description": "Sums clocked time over every shift whose clock_date falls in [from, to], rounded to whole minutes. Admin and lead get the total across every employee, or only their own with `scope=me`; employee and intern get only their own time. Active time follows the attendance-list policy: a closed desktop shift counts its verified (screenshot-backed) seconds, any other shift is wall-clock time minus pauses (an open shift counts up to now).",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+              "description": "Inclusive start date, YYYY-MM-DD.",
+              "example": "2026-12-01"
+            },
+            "required": true,
+            "description": "Inclusive start date, YYYY-MM-DD.",
+            "name": "from",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+              "description": "Inclusive end date, YYYY-MM-DD. Must be on or after `from`.",
+              "example": "2026-12-07"
+            },
+            "required": true,
+            "description": "Inclusive end date, YYYY-MM-DD. Must be on or after `from`.",
+            "name": "to",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "me"
+              ],
+              "description": "Send `me` to get only your own time. Matters for admin and lead, who otherwise get everyone."
+            },
+            "required": false,
+            "description": "Send `me` to get only your own time. Matters for admin and lead, who otherwise get everyone.",
+            "name": "scope",
             "in": "query"
           }
         ],
@@ -24831,7 +25398,7 @@
           "Clock"
         ],
         "summary": "Active and break time per day over a date range",
-        "description": "One entry per clock_date that has at least one shift, sorted ascending; days with no shifts are omitted. Split shifts on the same day (and, for admin/lead, every employee's shifts) are summed into that day. Admin and lead get the total across every employee; employee and intern get only their own time. Active time follows the attendance-list policy: a closed desktop shift counts its verified (screenshot-backed) seconds, any other shift is wall-clock time minus pauses (an open shift counts up to now).",
+        "description": "One entry per clock_date that has at least one shift, sorted ascending; days with no shifts are omitted. Split shifts on the same day (and, for admin/lead, every employee's shifts) are summed into that day. Admin and lead get the total across every employee, or only their own with `scope=me`; employee and intern get only their own time. Active time follows the attendance-list policy: a closed desktop shift counts its verified (screenshot-backed) seconds, any other shift is wall-clock time minus pauses (an open shift counts up to now).",
         "security": [
           {
             "bearerAuth": []
@@ -24860,6 +25427,19 @@
             "required": true,
             "description": "Inclusive end date, YYYY-MM-DD. Must be on or after `from`.",
             "name": "to",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "me"
+              ],
+              "description": "Send `me` to get only your own time. Matters for admin and lead, who otherwise get everyone."
+            },
+            "required": false,
+            "description": "Send `me` to get only your own time. Matters for admin and lead, who otherwise get everyone.",
+            "name": "scope",
             "in": "query"
           }
         ],

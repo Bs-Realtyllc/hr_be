@@ -3,6 +3,7 @@ import { createApiDoc } from '../openapi/create-api-doc';
 import {
   createBodySchema,
   updateBodySchema,
+  employeeListQuerySchema,
   bulkCreateBodySchema,
   bulkCreateResponseSchema,
   employeeResponseSchema,
@@ -18,10 +19,15 @@ createApiDoc({
   path: '/api/employees',
   tags: ['Employees'],
   summary: 'List employees',
-  description: 'Any authenticated user. Returns everyone except terminated employees (onboarding employees are included), sorted by name.',
+  description: 'Any authenticated user. By default returns everyone except terminated employees (onboarding employees are included), sorted by name. Use `status` to get inactive (terminated) employees too. Send `page` and/or `pageSize` (max 100) to get `{ data, meta }` instead of a plain array.',
+  query: employeeListQuerySchema.extend({
+    page: z.number().int().min(1).optional(),
+    pageSize: z.number().int().min(1).max(100).optional().openapi({ description: 'Defaults to 20 when only `page` is sent.' }),
+  }),
   response: z.array(employeeResponseSchema),
   successDescription: 'Employees',
   auth: true,
+  errors: { 400: 'Unknown status', 403: '`inactive` or `all` requested by an employee or intern' },
 });
 
 createApiDoc({
@@ -29,7 +35,7 @@ createApiDoc({
   path: '/api/employees',
   tags: ['Employees'],
   summary: 'Create an employee',
-  description: "Admin or lead. Seeds this year's leave balances and sends a welcome email if MAIL_HOST is configured.",
+  description: "Admin or lead. Assigns the employee ID (GITGI-001 style), seeds this year's leave balances and sends a welcome email if MAIL_HOST is configured.",
   body: createBodySchema,
   response: z.object({
     id: z.object({ id: z.number().int(), name: z.string(), email: z.string().email(), role: z.string() }),
@@ -38,7 +44,7 @@ createApiDoc({
   successDescription: 'Created (note: `id` currently holds the whole created employee, not a bare id)',
   auth: true,
   roles: ['admin', 'lead'],
-  errors: { 400: 'Invalid body (e.g. bad manager_id)' },
+  errors: { 400: 'Invalid body (e.g. bad manager_id, or employee_type and role disagree about intern)' },
 });
 
 createApiDoc({
@@ -94,12 +100,13 @@ createApiDoc({
   tags: ['Employees'],
   summary: 'Create employees in bulk',
   description:
-    'Any authenticated user (no role check). All rows are validated first and inserted in one transaction, so one bad row rejects the whole batch. Seeds leave balances for each and sends one BCC welcome email.',
+    'Admin or lead. All rows are validated first and inserted in one transaction, so one bad row rejects the whole batch. Assigns employee IDs, seeds leave balances for each and sends one BCC welcome email.',
   body: bulkCreateBodySchema,
   response: bulkCreateResponseSchema,
   successStatus: 201,
   successDescription: 'Created',
   auth: true,
+  roles: ['admin', 'lead'],
   errors: { 400: 'Empty list, row validation errors (one per line in the message), or a row includes manager_id / designation_id / department_id' },
 });
 
@@ -122,7 +129,7 @@ createApiDoc({
   tags: ['Employees'],
   summary: 'Update an employee',
   description:
-    "If designation or department changes, emails the employee an employee_updates notification if that preference is enabled (see /api/notifications/preferences). Admin or lead for most fields — partial update, department and designation are set by name (created if new). The `role` field is stricter: it's admin-only even though the rest of this endpoint is open to leads, and a caller can never change their own role — not even an admin — to prevent accidental self-lockout.",
+    "If designation or department changes, emails the employee an employee_updates notification if that preference is enabled (see /api/notifications/preferences). Admin or lead for most fields — partial update, department and designation are set by name (created if new). The `role` field is stricter: it's admin-only even though the rest of this endpoint is open to leads, and a caller can never change their own role — not even an admin — to prevent accidental self-lockout. `status` follows the same two rules, and can't be used on someone who is still onboarding (approve or reject them).",
   params: idParam,
   body: updateBodySchema,
   response: z.object({ success: z.boolean() }),
@@ -130,8 +137,8 @@ createApiDoc({
   auth: true,
   roles: ['admin', 'lead'],
   errors: {
-    400: 'Nothing to update, own-manager, reporting cycle, or an attempt to change your own role',
-    403: "Forbidden — caller isn't admin/lead, or a lead attempted to change the role field (admin-only)",
+    400: 'Nothing to update, own-manager, reporting cycle, an attempt to change your own role or status, a status change on an onboarding employee, or employee_type and role disagree about intern',
+    403: "Forbidden — caller isn't admin/lead, or a lead attempted to change role or status (admin-only)",
   },
 });
 

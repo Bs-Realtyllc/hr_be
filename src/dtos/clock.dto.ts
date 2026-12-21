@@ -1,5 +1,6 @@
 import '../openapi/zod-extend';
 import { z } from 'zod';
+import AppError from '../pkg/AppError';
 
 export const clockStatusSchema = z
   .enum(['idle', 'running', 'paused', 'done'])
@@ -172,11 +173,19 @@ export const clockRangeQuerySchema = z
   })
   .openapi('ClockRangeQuery');
 
+export const clockScopedRangeQuerySchema = clockRangeQuerySchema.extend({
+  scope: z.literal('me').optional().openapi({ description: 'Send `me` to get only your own time. Matters for admin and lead, who otherwise get everyone.' }),
+});
+
 export const clockStatsResponseSchema = z
   .object({
     total_minutes: z.number().int().openapi({ description: 'active_minutes + break_minutes.', example: 2520 }),
     active_minutes: z.number().int().openapi({ example: 2280 }),
     break_minutes: z.number().int().openapi({ example: 240 }),
+    overtime_minutes: z.number().int().openapi({
+      description: 'Approved overtime with a work date in the range (planned overtime counts once reconciled). Already part of active_minutes, not on top of it.',
+      example: 240,
+    }),
   })
   .openapi('ClockStats');
 
@@ -189,3 +198,68 @@ export const clockChartPointSchema = z
   .openapi('ClockChartPoint');
 
 export const clockChartResponseSchema = z.array(clockChartPointSchema).openapi('ClockChart');
+
+export const DAILY_ATTENDANCE_STATUSES = ['active', 'inactive', 'on_leave', 'absent'] as const;
+export const dailyAttendanceStatusSchema = z.enum(DAILY_ATTENDANCE_STATUSES).openapi('DailyAttendanceStatus', {
+  description:
+    'active = clocked in that day; on_leave = approved leave; absent = a past working day with no clock-in and no leave; inactive = weekly day off, public holiday, or no clock-in yet today.',
+});
+export type DailyAttendanceStatus = z.infer<typeof dailyAttendanceStatusSchema>;
+
+export const myDailyAttendanceQuerySchema = clockRangeQuerySchema.extend({
+  status: dailyAttendanceStatusSchema.optional(),
+  sortDir: z.enum(['asc', 'desc']).default('desc').openapi({ description: 'By date.' }),
+  page: z.coerce.number().int().min(1).default(1),
+  limit: z.coerce.number().int().min(1).max(100).default(31),
+});
+
+export const dailyAttendanceQuerySchema = myDailyAttendanceQuerySchema.extend({
+  employeeId: z.coerce.number().int().min(1).optional().openapi({ description: 'Numeric employee id.' }),
+  departmentId: z.coerce.number().int().min(1).optional(),
+  search: z.string().trim().max(100).optional().openapi({ description: 'Part of a name or company employee ID (GITGI-007).' }),
+});
+export type DailyAttendanceQuery = z.infer<typeof dailyAttendanceQuerySchema>;
+
+// Filter dropdowns send "" for "no filter".
+function withoutBlanks(query: unknown): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(query ?? {}).filter(([, value]) => value !== ''));
+}
+
+export function toDailyAttendanceQuery(query: unknown): DailyAttendanceQuery {
+  return validateDaily(dailyAttendanceQuerySchema, query);
+}
+
+export function toMyDailyAttendanceQuery(query: unknown): DailyAttendanceQuery {
+  return validateDaily(myDailyAttendanceQuerySchema, query);
+}
+
+function validateDaily(schema: z.ZodTypeAny, query: unknown): DailyAttendanceQuery {
+  const result = schema.safeParse(withoutBlanks(query));
+  if (result.success) return result.data as DailyAttendanceQuery;
+  const issue = result.error.issues[0];
+  throw new AppError(`${issue.path.join('.')}: ${issue.message}`, 400);
+}
+
+export const dailyAttendanceRowSchema = z
+  .object({
+    employee_id: z.number().int().openapi({ description: 'Numeric employee id.', example: 7 }),
+    employee_code: z.string().nullable().openapi({ description: 'Company employee ID.', example: 'GITGI-007' }),
+    name: z.string().openapi({ example: 'Sita Sharma' }),
+    department: z.string().nullable().openapi({ example: 'Engineering' }),
+    date: z.string().openapi({ example: '2026-12-01' }),
+    clock_in: z.string().datetime().nullable().openapi({ description: "The day's first clock-in." }),
+    clock_out: z.string().datetime().nullable().openapi({ description: "The day's last clock-out; null while still clocked in." }),
+    break_count: z.number().int().openapi({ example: 2 }),
+    break_minutes: z.number().int().openapi({ example: 60 }),
+    active_minutes: z.number().int().openapi({ example: 480 }),
+    overtime_minutes: z.number().int().openapi({ description: 'Approved overtime for the day; already part of active_minutes.', example: 60 }),
+    total_minutes: z.number().int().openapi({ description: 'active_minutes + break_minutes.', example: 540 }),
+    is_late: z.boolean(),
+    status: dailyAttendanceStatusSchema,
+    note: z.string().nullable().openapi({ description: 'Why there is no clock-in, when known.', example: 'Holiday (Dashain)' }),
+  })
+  .openapi('DailyAttendanceRow');
+
+export const dailyAttendanceResponseSchema = z
+  .object({ data: z.array(dailyAttendanceRowSchema), pagination: attendancePaginationSchema })
+  .openapi('DailyAttendanceResponse');

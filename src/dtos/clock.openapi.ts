@@ -13,7 +13,10 @@ import {
   clockTodayResponseSchema,
   attendanceResponseSchema,
   attendanceQuerySchema,
-  clockRangeQuerySchema,
+  clockScopedRangeQuerySchema,
+  dailyAttendanceQuerySchema,
+  myDailyAttendanceQuerySchema,
+  dailyAttendanceResponseSchema,
   clockStatsResponseSchema,
   clockChartResponseSchema,
 } from './clock.dto';
@@ -145,8 +148,39 @@ createApiDoc({
   auth: true,
 });
 
+const dailyRules =
+  'Days off are included, with a status and a note saying why; future days and days before the person joined are left out. Several shifts on one day are combined. The range can be at most 366 days.';
+const dailyErrors = { 400: 'Missing or invalid from/to or filter, or a range over 366 days' };
+
+createApiDoc({
+  method: 'get',
+  path: '/api/clock/attendance/daily',
+  tags: ['Clock'],
+  summary: "Everyone's attendance, one row per day",
+  description: `Admin or lead. One row per employee per day, with filters. Admins only appear on days they clocked in. ${dailyRules}`,
+  query: dailyAttendanceQuerySchema,
+  response: dailyAttendanceResponseSchema,
+  successDescription: 'Attendance days',
+  auth: true,
+  roles: ['admin', 'lead'],
+  errors: dailyErrors,
+});
+
+createApiDoc({
+  method: 'get',
+  path: '/api/clock/attendance/daily/me',
+  tags: ['Clock'],
+  summary: "The caller's own attendance, one row per day",
+  description: `Any authenticated user. ${dailyRules}`,
+  query: myDailyAttendanceQuerySchema,
+  response: dailyAttendanceResponseSchema,
+  successDescription: 'Attendance days',
+  auth: true,
+  errors: dailyErrors,
+});
+
 const clockRangeScope =
-  'Admin and lead get the total across every employee; employee and intern get only their own time. Active time follows the attendance-list policy: a closed desktop shift counts its verified (screenshot-backed) seconds, any other shift is wall-clock time minus pauses (an open shift counts up to now).';
+  'Admin and lead get the total across every employee, or only their own with `scope=me`; employee and intern get only their own time. Active time follows the attendance-list policy: a closed desktop shift counts its verified (screenshot-backed) seconds, any other shift is wall-clock time minus pauses (an open shift counts up to now).';
 const clockRangeErrors = {
   400: 'from or to missing, not a valid YYYY-MM-DD date, or from is after to',
 };
@@ -155,9 +189,9 @@ createApiDoc({
   method: 'get',
   path: '/api/clock/stats',
   tags: ['Clock'],
-  summary: 'Total, active and break time over a date range',
+  summary: 'Total, active, break and overtime over a date range',
   description: `Sums clocked time over every shift whose clock_date falls in [from, to], rounded to whole minutes. ${clockRangeScope}`,
-  query: clockRangeQuerySchema,
+  query: clockScopedRangeQuerySchema,
   response: clockStatsResponseSchema,
   successDescription: 'Time totals',
   auth: true,
@@ -170,7 +204,7 @@ createApiDoc({
   tags: ['Clock'],
   summary: 'Active and break time per day over a date range',
   description: `One entry per clock_date that has at least one shift, sorted ascending; days with no shifts are omitted. Split shifts on the same day (and, for admin/lead, every employee's shifts) are summed into that day. ${clockRangeScope}`,
-  query: clockRangeQuerySchema,
+  query: clockScopedRangeQuerySchema,
   response: clockChartResponseSchema,
   successDescription: 'Per-day time',
   auth: true,

@@ -16,6 +16,7 @@ import type {
   EmployeeUpdateInput,
 } from "../dtos/employee.dto";
 import AppError from "../pkg/AppError";
+import { employeeCode } from "../pkg/employeeCode";
 import { carryInto, yearAllotment, yearEndLeftover } from '../pkg/leaveBalance';
 import * as leaveTypeRepo from "./leaveType.repository";
 
@@ -38,6 +39,16 @@ const docIdFront = alias(employeeDocuments, "doc_id_front");
 const docIdBack = alias(employeeDocuments, "doc_id_back");
 
 const ACTIVE_ROSTER = sql`${employees.status} NOT IN ('terminated')`; //filter only terminated employee not onboarding
+
+export type EmployeeListStatus = "active" | "inactive" | "all";
+
+// 'active' is everyone who isn't terminated; 'inactive' is terminated only.
+function rosterFilter(status: EmployeeListStatus) {
+  if (status === "all") return undefined;
+  return status === "inactive" ? eq(employees.status, "terminated") : ACTIVE_ROSTER;
+}
+
+const EMPLOYEE_TYPE = sql<"full-time" | "part-time" | "intern">`CASE WHEN ${employees.role} = 'intern' THEN 'intern' ELSE ${employees.employeeType} END`;
 
 const BASE_COLUMNS = {
   id: employees.id,
@@ -67,6 +78,7 @@ const BASE_COLUMNS = {
   id_front: docIdFront.filename,
   id_back: docIdBack.filename,
   employee_id: employees.employeeId,
+  employee_type: EMPLOYEE_TYPE,
 };
 
 function withDocJoins<T extends { leftJoin: any }>(query: T): T {
@@ -110,8 +122,13 @@ function baseQueryWithManager() {
 }
 
 export async function findAllActive() {
-  return baseQueryWithManager().where(ACTIVE_ROSTER).orderBy(employees.name);
+  return findAllByStatus("active");
 }
+
+export async function findAllByStatus(status: EmployeeListStatus) {
+  return baseQueryWithManager().where(rosterFilter(status)).orderBy(employees.name);
+}
+
 export async function findAllActiveNames() {
   const rows = await db
     .select({ id: employees.id, name: employees.name, role: employees.role })
@@ -160,11 +177,13 @@ export async function findAllOnboarding() {
     .orderBy(employees.name);
 }
 
-export async function findAllActivePaginated(pagination: PaginationParams) {
+export async function findAllByStatusPaginated(status: EmployeeListStatus, pagination: PaginationParams) {
   const { limit, offset } = toOffset(pagination);
+  const where = rosterFilter(status);
   const [rows, [countRow]] = await Promise.all([
-    baseQueryWithManager().where(ACTIVE_ROSTER).orderBy(employees.name).limit(limit).offset(offset),
-    db.select({ count: sql`COUNT(*)` }).from(employees).where(ACTIVE_ROSTER),
+    // id breaks ties between equal names, so no one is repeated or skipped across pages.
+    baseQueryWithManager().where(where).orderBy(employees.name, employees.id).limit(limit).offset(offset),
+    db.select({ count: sql`COUNT(*)` }).from(employees).where(where),
   ]);
   return paginatedResult(rows, Number((countRow as any).count), pagination);
 }
@@ -406,6 +425,13 @@ async function upsertOnboardingProfile(
   `);
 }
 
+/** Gives new employees their company ID. Call in the transaction that inserted them. */
+export async function assignEmployeeCodes(ids: number[], tx: Tx): Promise<void> {
+  for (const id of ids) {
+    await tx.update(employees).set({ employeeId: employeeCode(id) }).where(eq(employees.id, id));
+  }
+}
+
 export async function create(
   data: EmployeeCreateInput,
   actorId: number | null = null,
@@ -432,8 +458,10 @@ export async function create(
       githubUrl: data.github_url ?? null,
       internshipDays: data.internship_days ?? null,
       internshipStatus: data.internship_status ?? null,
+      employeeType: data.employee_type,
     });
     const employeeId = insertedId(result);
+    await assignEmployeeCodes([employeeId], tx);
 
     const [selectedData] = await tx
       .select({
@@ -518,7 +546,9 @@ const EMPLOYEES_TABLE_FIELDS: Record<string, keyof typeof employees.$inferInsert
   account_type : "accountType",
   bank_name: "bankName",
   bank_branch_name: "bankBranchName",
-  employee_id: 'employeeId'
+  employee_id: 'employeeId',
+  employee_type: "employeeType",
+  status: "status",
 };
 
 export async function update(
@@ -722,6 +752,7 @@ const PROFILE_COLUMNS = {
 const EXPORT_COLUMNS = {
   id: employees.id,
   employee_id: employees.employeeId,
+  employee_type: EMPLOYEE_TYPE,
   name: employees.name,
   email: employees.email,
   secondary_email: employees.secondaryEmail,
@@ -951,10 +982,12 @@ const VALID_STATUSES = [
   "on_leave",
   "probation",
   "terminated",
+  "inactive",
 ] as const;
+const VALID_EMPLOYEE_TYPES = ["full-time", "part-time", "intern"] as const;
 
 // One bulk-import row, as sent by the frontend (snake_case).
-interface BulkEmployeeInput {
+export interface BulkEmployeeInput {
   name: string;
   email: string;
   gender?: "male" | "female" | "other" | "prefer_not_to_say" | null;
@@ -973,9 +1006,11 @@ interface BulkEmployeeInput {
   timezone?: string | null;
   work_hours?: string | null;
   role?: "admin" | "lead" | "employee" | "intern";
+  employee_type?: "full-time" | "part-time" | "intern" | null;
   salary?: string | null;
   pay_frequency?: "monthly" | "biweekly" | "weekly" | null;
-  status?: "onboarding" | "active" | "on_leave" | "probation" | "offboarding" | "terminated";
+  /** 'inactive' is stored as 'terminated'. */
+  status?: "onboarding" | "active" | "on_leave" | "probation" | "offboarding" | "terminated" | "inactive";
 }
 
 function validateBulkEmployee(data: BulkEmployeeInput, index: number) {
@@ -1005,6 +1040,16 @@ function validateBulkEmployee(data: BulkEmployeeInput, index: number) {
     errors.push(
       `Row ${index}: 'status' must be one of ${VALID_STATUSES.join(", ")} — got '${data.status}'`,
     );
+  }
+
+  if (data.employee_type != null) {
+    if (!VALID_EMPLOYEE_TYPES.includes(data.employee_type as any)) {
+      errors.push(
+        `Row ${index}: 'employee_type' must be one of ${VALID_EMPLOYEE_TYPES.join(", ")} — got '${data.employee_type}'`,
+      );
+    } else if (data.role != null && (data.employee_type === "intern") !== (data.role === "intern")) {
+      errors.push(`Row ${index}: 'employee_type' and 'role' must both be intern, or neither`);
+    }
   }
 
   if (data.manager_id != null && Number(data.manager_id) < 1) {
@@ -1105,10 +1150,11 @@ export async function createBulk(
           panNo: data.panNo,
           timezone: data.timezone,
           workHours: data.work_hours,
-          role: data.role,
+          role: data.role ?? (data.employee_type === "intern" ? "intern" : undefined),
+          employeeType: (data.employee_type === "part-time" ? "part-time" : "full-time") as "part-time" | "full-time",
           salary: data.salary,
           payFrequency: data.pay_frequency,
-          status: data.status,
+          status: data.status === "inactive" ? "terminated" : data.status,
         })),
       );
 
@@ -1117,6 +1163,7 @@ export async function createBulk(
     // from concurrent inserts during this transaction — safe here since we're inside tx).
     const firstId = insertedId(result);
     const insertedIds = dataList.map((_, i) => firstId + i);
+    await assignEmployeeCodes(insertedIds, tx);
 
     const selectedData = await tx
       .select({

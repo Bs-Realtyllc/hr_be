@@ -5,9 +5,10 @@ import asyncHandler from '../middleware/asyncHandler';
 import AppError from '../pkg/AppError';
 import { requestedPagination } from '../lib/pagination';
 
-export const list = asyncHandler(async (req: Request, res: Response) => {
+export const list = asyncHandler(async (req: any, res: Response) => {
   const pagination = requestedPagination(req.query as any);
-  const result = await employeeService.list(pagination);
+  const status = employeeDto.toListStatus(req.query);
+  const result = await employeeService.list(status, req.user?.role ?? null, pagination);
   if (result && 'meta' in result) {
     res.json({ data: employeeDto.toResponseList((result as any).data), meta: (result as any).meta });
   } else {

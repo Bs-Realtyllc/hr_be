@@ -19,6 +19,17 @@ export const employeeStatusSchema = z
   .enum(['onboarding', 'active', 'on_leave', 'probation', 'offboarding', 'terminated'])
   .openapi('EmployeeStatus');
 
+export const EMPLOYEE_TYPES = ['full-time', 'part-time', 'intern'] as const;
+export const employeeTypeSchema = z.enum(EMPLOYEE_TYPES).openapi('EmployeeType', {
+  description: "`intern` always goes with role `intern`; everyone else is `full-time` or `part-time`.",
+});
+
+export const employeeListQuerySchema = z.object({
+  status: z.enum(['active', 'inactive', 'all']).default('active').openapi({
+    description: '`active` = everyone except terminated employees. `inactive` = terminated employees only. `inactive` and `all` are for admin and lead.',
+  }),
+});
+
 const emailField = z.string().trim().email('must be a valid email address');
 const dateField = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'must be a date in YYYY-MM-DD format');
 const urlField = z.string().trim().url('must be a valid URL');
@@ -33,7 +44,7 @@ const employeeFields = {
   manager_id: z.coerce.number().int().positive().nullable(),
   start_date: dateField.nullable(),
   role: z.enum(ROLES),
-  status: z.enum(['onboarding', 'active']),
+  status: z.enum(['onboarding', 'active', 'inactive']),
   gender: z.enum(GENDERS).nullable(),
   dob: dateField.nullable(),
   address: z.string().trim().nullable(),
@@ -74,7 +85,12 @@ export const createBodySchema = z
     manager_id: optionalNullable(employeeFields.manager_id),
     start_date: optionalNullable(employeeFields.start_date),
     role: optionalNullable(employeeFields.role).openapi({ description: 'Defaults to `employee`.' }),
-    status: optionalNullable(employeeFields.status),
+    status: optionalNullable(employeeFields.status).openapi({
+      description: 'Defaults to `active`. `inactive` is stored as `terminated`: the person cannot log in and gets no welcome email.',
+    }),
+    employee_type: optionalNullable(employeeTypeSchema).openapi({
+      description: 'Defaults to `full-time`, or `intern` when role is `intern`. Sending `intern` without a role sets the role to `intern`.',
+    }),
     dob: optionalNullable(employeeFields.dob),
     address: optionalNullable(employeeFields.address),
     panNo: optionalNullable(employeeFields.panNo),
@@ -100,6 +116,12 @@ export const updateBodySchema = z
     }),
     start_date: optionalNullable(employeeFields.start_date),
     role: optionalNullable(employeeFields.role),
+    employee_type: employeeTypeSchema.optional().openapi({
+      description: 'To make someone an intern (or stop being one), send the matching `role` too.',
+    }),
+    status: z.enum(['active', 'inactive']).optional().openapi({
+      description: 'Admin only, and not for yourself. `inactive` is stored and returned as `terminated`; `active` brings the person back.',
+    }),
     dob: optionalNullable(employeeFields.dob),
     address: optionalNullable(employeeFields.address),
     panNo: optionalNullable(employeeFields.panNo),
@@ -136,7 +158,9 @@ export const employeeResponseSchema = z
     role: employeeRoleSchema.nullable(),
     salary: z.string().nullable().openapi({ description: 'Current salary (decimal string). null if none is set.' }),
     pay_frequency: z.enum(['monthly', 'biweekly', 'weekly']).nullable(),
-    status: z.string().nullable(),
+    status: z.string().nullable().openapi({ description: 'Inactive employees have `terminated`.', example: 'active' }),
+    employee_id: z.string().nullable().openapi({ description: 'Company employee ID.', example: 'GITGI-007' }),
+    employee_type: employeeTypeSchema,
     gender: z.enum(GENDERS).nullable(),
     education_level: z.string().nullable(),
     institution_name: z.string().nullable(),
@@ -159,8 +183,9 @@ export const employeeBulkRowSchema = z
   .object({
     name: z.string(),
     email: z.string().email(),
-    status: employeeStatusSchema,
-    role: employeeRoleSchema,
+    status: z.union([employeeStatusSchema, z.literal('inactive')]).openapi({ description: '`inactive` is stored as `terminated`.' }),
+    role: employeeRoleSchema.optional().openapi({ description: 'Defaults to `employee`, or `intern` when employee_type is `intern`.' }),
+    employee_type: employeeTypeSchema.nullable().optional(),
     secondary_email: z.string().email().nullable().optional(),
     start_date: z.string().nullable().optional(),
     gender: z.string().nullable().optional(),
@@ -215,7 +240,8 @@ const previousExperienceEntrySchema = z
 export const employeeExportRowSchema = z
   .object({
     id: z.number().int().openapi({ example: 7 }),
-    employee_id: z.string().nullable().openapi({ example: 'GIT-0007' }),
+    employee_id: z.string().nullable().openapi({ example: 'GITGI-007' }),
+    employee_type: employeeTypeSchema,
     name: z.string().openapi({ example: 'Sita Sharma' }),
     email: z.string().email(),
     secondary_email: z.string().email().nullable(),
@@ -321,7 +347,8 @@ export interface EmployeeCreateInput extends OnboardingProfileFields {
   manager_id: number | null;
   start_date: string | null;
   role: (typeof ROLES)[number];
-  status: 'onboarding' | 'active';
+  status: 'onboarding' | 'active' | 'terminated';
+  employee_type: 'full-time' | 'part-time';
   dob: string | null;
   address: string | null;
   panNo: string | null;
@@ -340,6 +367,8 @@ export interface EmployeeUpdateInput extends Partial<OnboardingProfileFields> {
   manager_id?: number | null;
   start_date?: string | null;
   role?: (typeof ROLES)[number];
+  employee_type?: (typeof EMPLOYEE_TYPES)[number];
+  status?: 'active' | 'terminated';
   dob?: string | null;
   address?: string | null;
   panNo?: string | null;
@@ -369,7 +398,23 @@ export interface EmployeeResponse extends OnboardingProfileFields {
   salary: string | null;
   pay_frequency: 'monthly' | 'biweekly' | 'weekly' | null;
   status: string | null;
-  employee_id: string;
+  employee_id: string | null;
+  employee_type: (typeof EMPLOYEE_TYPES)[number];
+}
+
+/** Interns are identified by role, so a type of 'intern' and a role of 'intern' must come together. */
+export function assertTypeMatchesRole(employeeType: (typeof EMPLOYEE_TYPES)[number], role: string | null): void {
+  if ((employeeType === 'intern') === (role === 'intern')) return;
+  throw new AppError(
+    employeeType === 'intern'
+      ? 'employee_type intern needs role intern'
+      : `An intern cannot be ${employeeType} — change role as well`,
+    400,
+  );
+}
+
+export function toListStatus(query: unknown): z.infer<typeof employeeListQuerySchema>['status'] {
+  return bindAndValidate(employeeListQuerySchema, query, 'status must be active, inactive or all').status;
 }
 
 export function toCreateInput(body: unknown): EmployeeCreateInput {
@@ -378,7 +423,8 @@ export function toCreateInput(body: unknown): EmployeeCreateInput {
     throw new AppError('name and email are required', 400);
   }
   const parsed = bindAndValidate(createBodySchema, body);
-  const role = parsed.role || 'employee';
+  const role = parsed.role || (parsed.employee_type === 'intern' ? 'intern' : 'employee');
+  if (parsed.employee_type) assertTypeMatchesRole(parsed.employee_type, role);
   const isIntern = role === 'intern';
 
   return {
@@ -391,7 +437,8 @@ export function toCreateInput(body: unknown): EmployeeCreateInput {
     manager_id: parsed.manager_id || null,
     start_date: parsed.start_date || null,
     role,
-    status: parsed.status || 'active',
+    status: parsed.status === 'inactive' ? 'terminated' : parsed.status || 'active',
+    employee_type: parsed.employee_type === 'part-time' ? 'part-time' : 'full-time',
     internship_days: isIntern ? parsed.internship_days ?? DEFAULT_INTERNSHIP_DAYS : null,
     internship_status: isIntern ? 'active' : null,
     dob: parsed.dob || null,
@@ -417,6 +464,7 @@ export function toUpdateInput(body: unknown): EmployeeUpdateInput {
   UPDATE_FIELD_NAMES.forEach((f) => {
     if (b[f] !== undefined) (updates as any)[f] = parsed[f];
   });
+  if (parsed.status === 'inactive') updates.status = 'terminated';
   return updates;
 }
 

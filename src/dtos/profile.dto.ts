@@ -51,7 +51,7 @@ const fieldSchemas = {
   account_type: text(50),
   bank_name: text(50),
   bank_branch_name: text(50),
-  employee_id: z.string().trim().max(8, 'Employee ID can be of maximum 8 characters'),
+  employee_id: z.string().trim().max(20, 'Employee ID can be of maximum 20 characters'),
 } as const;
 
 type ProfileField = keyof typeof fieldSchemas;

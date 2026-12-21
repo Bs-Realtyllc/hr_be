@@ -10,6 +10,7 @@ import type {
   EmployeeCreateInput,
   EmployeeUpdateInput,
 } from "../dtos/employee.dto";
+import { assertTypeMatchesRole } from "../dtos/employee.dto";
 import AppError from "../pkg/AppError";
 import {
   buildApprovalEmailSubject,
@@ -17,7 +18,6 @@ import {
   buildRejectionEmailSubject,
   buildRejectionEmailHtml,
 } from "./onboardingEmailTemplate";
-import { NewEmployee } from "../../drizzle/schema";
 
 //send email after sucessfull entry
 export async function sendApproveMail(name: string, to: string, role: string) {
@@ -90,9 +90,16 @@ export async function sendApproveMailBulk(emails: string[]) {
   });
 }
 
-export async function list(pagination?: PaginationParams) {
-  if (pagination) return employeeRepo.findAllActivePaginated(pagination);
-  return employeeRepo.findAllActive();
+export async function list(
+  status: employeeRepo.EmployeeListStatus,
+  actorRole: string | null,
+  pagination?: PaginationParams,
+) {
+  if (status !== "active" && actorRole !== "admin" && actorRole !== "lead") {
+    throw new AppError("Only an admin or lead can see inactive employees", 403);
+  }
+  if (pagination) return employeeRepo.findAllByStatusPaginated(status, pagination);
+  return employeeRepo.findAllByStatus(status);
 }
 
 export async function listForExport() {
@@ -130,6 +137,8 @@ export async function create(
   // console.log(result)
   const year = new Date().getFullYear();
   await employeeRepo.seedLeaveBalances(result.id, year);
+
+  if (data.status === "terminated") return result; // added as inactive: can't log in, so no welcome mail
 
   if (process.env.MAIL_HOST) {
     try {
@@ -178,6 +187,26 @@ export async function update(
   }
 
   const before = await employeeRepo.findById(id);
+
+  if ("status" in updates) {
+    if (actorRole !== "admin") {
+      throw new AppError("Only an admin can change an employee's status", 403);
+    }
+    if (actorId != null && String(actorId) === String(id)) {
+      throw new AppError("You cannot change your own status", 400);
+    }
+    // Approving is what creates the applicant's password, so status can't skip it.
+    if (before?.status === "onboarding") {
+      throw new AppError("This employee is still onboarding — approve or reject them instead", 400);
+    }
+  }
+
+  if (updates.employee_type) {
+    assertTypeMatchesRole(updates.employee_type, updates.role ?? before?.role ?? null);
+    // Being an intern is stored as the role, not as a type.
+    if (updates.employee_type === "intern") delete updates.employee_type;
+  }
+
   await employeeRepo.update(id, updates, actorId);
 
   if (before) {
@@ -427,16 +456,22 @@ export async function payrollSummary(id: string) {
   };
 }
 
-export async function createBulk(data: NewEmployee[], actorId: number | null) {
+export async function createBulk(data: employeeRepo.BulkEmployeeInput[], actorId: number | null) {
   if (data.length < 1) throw new AppError("No rows to add employee", 400);
   const result = await employeeRepo.createBulk(data, actorId);
-  const emails = result.map((r) => r.email);
+  // People added as inactive can't log in, so they get no welcome mail.
+  const inactive = new Set(
+    data.filter((d) => d.status === "inactive" || d.status === "terminated").map((d) => d.email),
+  );
+  const emails = result.map((r) => r.email).filter((email) => !inactive.has(email));
 
   // console.log(result)
   const year = new Date().getFullYear();
   for (let r of result) {
     await employeeRepo.seedLeaveBalances(r.id, year);
   }
+
+  if (!emails.length) return result;
 
   if (process.env.MAIL_HOST) {
     try {

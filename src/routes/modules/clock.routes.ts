@@ -1,6 +1,6 @@
 import express from 'express';
 const router = express.Router();
-import { clockIn, getClock, clockOut, pause, resume, getActiveNow, getAttendance, getMyAttendance, startIdlePrompt, confirmIdlePrompt, getClockStats, getClockChart } from '../../controllers/clock.controller';
+import { clockIn, getClock, clockOut, pause, resume, getActiveNow, getAttendance, getMyAttendance, startIdlePrompt, confirmIdlePrompt, getClockStats, getClockChart, getDailyAttendance, getMyDailyAttendance } from '../../controllers/clock.controller';
 import { authenticate, requireRole } from '../../middleware/auth';
 
 router.post('/in',authenticate, clockIn);
@@ -26,8 +26,13 @@ router.get('/attendance', authenticate, requireRole('admin', 'lead'), getAttenda
 // Any employee can see their own history.
 router.get('/attendance/me', authenticate, getMyAttendance);
 
+// Day by day (one row per employee per day, days off included) for the
+// Attendance page. The two routes above stay one row per shift.
+router.get('/attendance/daily', authenticate, requireRole('admin', 'lead'), getDailyAttendance);
+router.get('/attendance/daily/me', authenticate, getMyDailyAttendance);
+
 // Time totals / per-day chart over ?from=&to= (YYYY-MM-DD). Admin/lead get
-// every employee's time, employee/intern only their own — scoped in the service.
+// every employee's time, employee/intern only their own — scoped in the service. ?scope=me limits admin/lead too.
 router.get('/stats', authenticate, getClockStats);
 router.get('/chart', authenticate, getClockChart);
 

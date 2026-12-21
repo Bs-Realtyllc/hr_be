@@ -341,6 +341,7 @@ export async function findOvertimeRequests(from: string, to: string, employeeIds
   return db
     .select({
       employeeId: overtimeRequests.employeeId,
+      workDate: overtimeRequests.workDate,
       requestType: overtimeRequests.requestType,
       status: overtimeRequests.status,
       hours: overtimeRequests.hours,
