@@ -6323,7 +6323,7 @@
           "Employees"
         ],
         "summary": "List employees",
-        "description": "Any authenticated user. Returns everyone except terminated employees (onboarding employees are included), sorted by name. Always paginated. Use `status` to get inactive (terminated) employees too.",
+        "description": "Any authenticated user. Returns everyone except terminated employees (onboarding employees are included), sorted by name. Always paginated. Use `status` to get inactive (terminated) employees too. Admins, leads and the employee themselves get the full record; everyone else gets only the public fields (id, name, email, profile_picture, designation, designation_id, department, department_id, manager_id, manager_name, start_date, role, status, employee_id, employee_type, github_url, discord_username). PAN, date of birth, gender, phone, personal email, addresses and ID card images are left out.",
         "security": [
           {
             "bearerAuth": []
@@ -6699,7 +6699,7 @@
           "Employees"
         ],
         "summary": "Get an employee",
-        "description": "Any authenticated user.",
+        "description": "Any authenticated user. Admins, leads and the employee themselves get the full record; everyone else gets only the public fields (id, name, email, profile_picture, designation, designation_id, department, department_id, manager_id, manager_name, start_date, role, status, employee_id, employee_type, github_url, discord_username). PAN, date of birth, gender, phone, personal email, addresses and ID card images are left out.",
         "security": [
           {
             "bearerAuth": []

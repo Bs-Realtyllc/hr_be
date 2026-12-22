@@ -226,6 +226,7 @@ export interface EmployeeResponse extends OnboardingProfileFields {
   email: string;
   secondary_email: string | null;
   discord_username: string | null;
+  github_url: string | null;
   dob: string | null;
   address: string | null;
   panNo: string | null;
@@ -320,4 +321,65 @@ export function toResponse(employee: EmployeeRow | null): EmployeeResponse | nul
 
 export function toResponseList(employees: EmployeeRow[]): EmployeeResponse[] {
   return employees.map((e) => toResponse(e) as EmployeeResponse);
+}
+
+/**
+ * What any signed-in colleague may see about someone else: enough for the team
+ * directory, pickers and the inbox profile card. PAN, date of birth, gender,
+ * addresses, phone, personal email, ID card scans and pay stay private.
+ */
+export const PUBLIC_EMPLOYEE_FIELDS = [
+  'id',
+  'name',
+  'email',
+  'profile_picture',
+  'designation',
+  'designation_id',
+  'department',
+  'department_id',
+  'manager_id',
+  'manager_name',
+  'start_date',
+  'role',
+  'status',
+  'employee_id',
+  'employee_type',
+  'github_url',
+  'discord_username',
+] as const satisfies readonly (keyof EmployeeResponse)[];
+
+export type EmployeePublicResponse = Pick<EmployeeResponse, (typeof PUBLIC_EMPLOYEE_FIELDS)[number]>;
+
+export interface EmployeeViewer {
+  id: number | string;
+  role?: string | null;
+}
+
+/** Admins and leads see everyone's full record; everyone else only their own. */
+export function canSeeFullRecord(viewer: EmployeeViewer | null | undefined, employeeId: number): boolean {
+  if (!viewer) return false;
+  if (viewer.role === 'admin' || viewer.role === 'lead') return true;
+  return Number(viewer.id) === Number(employeeId);
+}
+
+export function toPublicResponse(employee: EmployeeRow | EmployeeResponse): EmployeePublicResponse {
+  const out: Record<string, unknown> = {};
+  for (const field of PUBLIC_EMPLOYEE_FIELDS) out[field] = employee[field] ?? null;
+  return out as EmployeePublicResponse;
+}
+
+/** The record as this viewer may see it: full for admin, lead or self, public fields otherwise. */
+export function toResponseFor(
+  viewer: EmployeeViewer | null | undefined,
+  employee: EmployeeRow | null,
+): EmployeeResponse | EmployeePublicResponse | null {
+  if (!employee) return null;
+  return canSeeFullRecord(viewer, employee.id) ? toResponse(employee) : toPublicResponse(employee);
+}
+
+export function toResponseListFor(
+  viewer: EmployeeViewer | null | undefined,
+  employees: EmployeeRow[],
+): (EmployeeResponse | EmployeePublicResponse)[] {
+  return employees.map((e) => toResponseFor(viewer, e) as EmployeeResponse | EmployeePublicResponse);
 }
