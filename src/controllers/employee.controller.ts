@@ -76,8 +76,7 @@ export const getStaffNames = asyncHandler(async (req: Request, res: Response) =>
 });
 
 export const createBulk = asyncHandler(async (req: any, res: Response) => {
-  // const input = employeeDto.toCreateInput(req.body);
-  const data = await employeeService.createBulk(req.body?.employeesToAdd, req.user?.id ?? null, req.user?.role ?? null);
-  // console.log(req.user.id, req.body)
+  const rows = employeeDto.toBulkCreateInput(req.body);
+  const data = await employeeService.createBulk(rows, req.user?.id ?? null);
   res.status(201).json({ data });
 });

@@ -549,31 +549,19 @@ const options = {
 
         EmployeeBulkRow: {
           type: "object",
-          required: ["name", "email", "status"],
+          additionalProperties: false,
+          required: ["name", "email", "start_date", "department", "designation", "employee_type", "status"],
           description:
-            "`manager_id`, `designation_id`, and `department_id` must not be present on any row.",
+            "One row = the single Add Employee form. Any other column is rejected. Role comes from employee_type (intern → intern, otherwise employee).",
           properties: {
             name: { type: "string" },
-            email: { type: "string", format: "email" },
-            status: {
-              type: "string",
-              enum: ["onboarding", "active", "on_leave", "probation", "terminated", "inactive"],
-              description: "`inactive` is stored as `terminated`.",
-            },
-            employee_type: {
-              type: "string",
-              enum: ["full-time", "part-time", "intern"],
-              description: "Must agree with role about `intern`.",
-            },
-            role: { $ref: "#/components/schemas/EmployeeRole" },
-            secondary_email: {
-              type: "string",
-              format: "email",
-              nullable: true,
-            },
-            start_date: { type: "string", format: "date", nullable: true },
-            gender: { type: "string", nullable: true },
-            github_url: { type: "string", nullable: true },
+            email: { type: "string", format: "email", description: "Work email; becomes the login. Must not already exist." },
+            start_date: { type: "string", format: "date" },
+            department: { type: "string", description: "Name of an existing active department (case-insensitive)." },
+            designation: { type: "string", description: "Title of an existing active job title (case-insensitive)." },
+            employee_type: { type: "string", enum: ["full-time", "part-time", "intern"] },
+            status: { type: "string", enum: ["onboarding", "active", "inactive"], description: "`inactive` is stored as `terminated`." },
+            manager_email: { type: "string", format: "email", nullable: true, description: "Work email of a current employee; blank for none." },
           },
         },
 
@@ -3972,7 +3960,7 @@ const options = {
           tags: ["Employees"],
           summary: "Create employees in bulk",
           description:
-            "Admin or lead; only an admin may include rows with `role: admin` (403 naming the spreadsheet rows otherwise). All rows are validated first and inserted in one transaction, so one bad row rejects the whole batch. Assigns employee IDs, seeds leave balances for each and sends one BCC welcome email.",
+            "Admin or lead. At most 500 rows, each matching the single Add Employee form. Every row is checked first: fields, existing department and job title, manager email, and that every email is new. The 400 lists every problem by spreadsheet row (row 1 is the header). Rows are inserted in one transaction, so one bad row rejects the whole batch. Assigns employee IDs, seeds leave balances and sends one BCC welcome email.",
           security: [{ bearerAuth: [] }],
           requestBody: {
             required: true,
@@ -4004,7 +3992,7 @@ const options = {
                 },
               },
             },
-            403: ERR("Forbidden (admin or lead only; admin rows need an admin)"),
+            403: ERR("Forbidden (admin or lead only)"),
             401: {
               description: "Unauthenticated",
               content: {

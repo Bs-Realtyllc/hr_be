@@ -75,6 +75,84 @@ const createBodySchema = z.object({
   ...ONBOARDING_FIELDS,
 });
 
+// ── Bulk add: one spreadsheet row = the single "Add Employee" form ──
+// Same fields and the same required ones as the form. Role comes from the
+// employment type (intern → intern, else employee), as in the form, so a
+// bulk file can't create admins or leads. Department and job title must name
+// existing ones; the manager is given by their work email.
+export const BULK_MAX_ROWS = 500;
+const BULK_STATUSES = ['onboarding', 'active', 'inactive'] as const;
+
+const realDate = dateField.refine((value) => {
+  const [y, m, d] = value.split('-').map(Number);
+  const date = new Date(Date.UTC(y, m - 1, d));
+  return date.getUTCFullYear() === y && date.getUTCMonth() === m - 1 && date.getUTCDate() === d;
+}, 'must be a real date in YYYY-MM-DD format');
+
+const blankToUndefined = (value: unknown) =>
+  typeof value === 'string' && value.trim() === '' ? undefined : value;
+
+const bulkRowSchema = z
+  .object({
+    name: z.string().trim().min(1, 'is required'),
+    email: emailField.transform((email) => email.toLowerCase()),
+    start_date: realDate,
+    department: z.string().trim().min(1, 'is required'),
+    designation: z.string().trim().min(1, 'is required'),
+    employee_type: employeeTypeSchema,
+    status: z.enum(BULK_STATUSES),
+    manager_email: z.preprocess(
+      blankToUndefined,
+      emailField.transform((email) => email.toLowerCase()).optional(),
+    ),
+  })
+  .strict();
+
+export type BulkEmployeeRow = z.infer<typeof bulkRowSchema>;
+
+/** "email must be a valid email address", "start_date is required", "address is not a column you can import". */
+function describeBulkIssues(row: unknown, error: z.ZodError): string {
+  const record = (row ?? {}) as Record<string, unknown>;
+  return error.issues
+    .map((issue) => {
+      if (issue.code === 'unrecognized_keys') {
+        return issue.keys.map((key) => `${key} is not a column you can import`).join('; ');
+      }
+      const field = String(issue.path[0] ?? 'row');
+      const value = record[field];
+      if (value === undefined || value === null || (typeof value === 'string' && value.trim() === '')) {
+        return `${field} is required`;
+      }
+      if (issue.code === 'invalid_value' && 'values' in issue) {
+        return `${field} must be one of ${(issue.values as unknown[]).join(', ')}`;
+      }
+      return `${field} ${issue.message}`;
+    })
+    .join('; ');
+}
+
+/**
+ * Validates every row of POST /employees/bulkAdd. Errors name spreadsheet
+ * rows (row 1 is the header), all at once, so HR can fix the file in one go.
+ */
+export function toBulkCreateInput(body: unknown): BulkEmployeeRow[] {
+  const rows = (body as { employeesToAdd?: unknown } | null)?.employeesToAdd;
+  if (!Array.isArray(rows) || rows.length === 0) throw new AppError('No rows to add employee', 400);
+  if (rows.length > BULK_MAX_ROWS) {
+    throw new AppError(`At most ${BULK_MAX_ROWS} employees can be added at once`, 400);
+  }
+
+  const problems: string[] = [];
+  const parsed: BulkEmployeeRow[] = [];
+  rows.forEach((row, index) => {
+    const result = bulkRowSchema.safeParse(row);
+    if (result.success) parsed.push(result.data);
+    else problems.push(`Row ${index + 2}: ${describeBulkIssues(row, result.error)}`);
+  });
+  if (problems.length) throw new AppError(`Validation failed:\n${problems.join('\n')}`, 400);
+  return parsed;
+}
+
 const updateBodySchema = z.object({
   name: optionalNullable(employeeFields.name),
   secondary_email: optionalNullable(employeeFields.secondary_email),
