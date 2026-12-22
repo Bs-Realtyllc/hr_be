@@ -9,6 +9,7 @@
 -- only updates. Admin fills name/email/website after first login.
 INSERT IGNORE INTO `company_settings` (`id`, `name`, `email`, `website`, `late_grace_minutes`, `weekly_off_days`, `overtime_cap_hours`, `attendance_threshold_pct`) VALUES
   (1, NULL, NULL, NULL, 15, '6', 40, 85);
+--> statement-breakpoint
 
 -- leave_types: the six built-in types the app ships with.
 -- Admins can adjust days/accrual through the UI.
@@ -19,6 +20,7 @@ INSERT IGNORE INTO `leave_types` (`key`, `name`, `accrual`, `days`, `carry_over`
   ('paternity',   'Paternity',   'per_leave', 30.0, 'none', NULL, 1, 'male',   1, 4),
   ('casual',      'Casual',      'none',      0.0,  'none', NULL, 1, 'all',    0, 5),
   ('annual',      'Annual',      'none',      0.0,  'none', NULL, 1, 'all',    0, 6);
+--> statement-breakpoint
 
 -- sign_in_domains: email domains allowed to sign in.
 INSERT IGNORE INTO `sign_in_domains` (`domain`) VALUES

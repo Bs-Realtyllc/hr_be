@@ -1,6 +1,7 @@
 import bcrypt from 'bcryptjs';
 import mysql from 'mysql2/promise';
 import 'dotenv/config';
+import { employeeCode } from '../pkg/employeeCode';
 
 const [name, email, password] = process.argv.slice(2);
 
@@ -26,11 +27,12 @@ if (!name || !email || !password) {
   }
 
   const password_hash = await bcrypt.hash(password, 10);
-  await conn.query(`INSERT INTO employees (name, email, role, password_hash, status) VALUES (?, ?, 'admin', ?, 'active')`, [
+  const [created]: any = await conn.query(`INSERT INTO employees (name, email, role, password_hash, status) VALUES (?, ?, 'admin', ?, 'active')`, [
     name,
     email,
     password_hash,
   ]);
+  await conn.query('UPDATE employees SET employee_id = ? WHERE id = ?', [employeeCode(created.insertId), created.insertId]);
 
   console.log(`Admin account created: ${email}`);
   console.log('You can now log in with this email and the password you provided.');
