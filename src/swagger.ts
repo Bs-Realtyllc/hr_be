@@ -3818,7 +3818,7 @@ const options = {
           tags: ["Employees"],
           summary: "Create an employee",
           description:
-            "Admin or lead. Assigns the employee ID (GITGI-001 style), seeds this year's leave balances and sends a welcome email if MAIL_HOST is configured.",
+            "Admin or lead; only an admin may set `role: admin` (403 otherwise). Assigns the employee ID (GITGI-001 style), seeds this year's leave balances and sends a welcome email if MAIL_HOST is configured.",
           security: [{ bearerAuth: [] }],
           requestBody: {
             required: true,
@@ -3856,7 +3856,7 @@ const options = {
               },
             },
             403: {
-              description: "Forbidden",
+              description: "Forbidden (admin or lead only; role admin needs an admin)",
               content: {
                 "application/json": {
                   schema: { $ref: "#/components/schemas/Error" },
@@ -3972,7 +3972,7 @@ const options = {
           tags: ["Employees"],
           summary: "Create employees in bulk",
           description:
-            "Admin or lead. All rows are validated first and inserted in one transaction, so one bad row rejects the whole batch. Assigns employee IDs, seeds leave balances for each and sends one BCC welcome email.",
+            "Admin or lead; only an admin may include rows with `role: admin` (403 naming the spreadsheet rows otherwise). All rows are validated first and inserted in one transaction, so one bad row rejects the whole batch. Assigns employee IDs, seeds leave balances for each and sends one BCC welcome email.",
           security: [{ bearerAuth: [] }],
           requestBody: {
             required: true,
@@ -4004,7 +4004,7 @@ const options = {
                 },
               },
             },
-            403: ERR("Forbidden (admin or lead only)"),
+            403: ERR("Forbidden (admin or lead only; admin rows need an admin)"),
             401: {
               description: "Unauthenticated",
               content: {

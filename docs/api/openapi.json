@@ -6441,7 +6441,7 @@
           "Employees"
         ],
         "summary": "Create an employee",
-        "description": "Admin or lead. Assigns the employee ID (GITGI-001 style), seeds this year's leave balances and sends a welcome email if MAIL_HOST is configured.",
+        "description": "Admin or lead; only an admin may set `role: admin` (403 otherwise). Assigns the employee ID (GITGI-001 style), seeds this year's leave balances and sends a welcome email if MAIL_HOST is configured.",
         "security": [
           {
             "bearerAuth": []
@@ -6489,7 +6489,7 @@
             }
           },
           "403": {
-            "description": "Forbidden",
+            "description": "Forbidden (admin or lead only; role admin needs an admin)",
             "content": {
               "application/json": {
                 "schema": {
@@ -6634,7 +6634,7 @@
           "Employees"
         ],
         "summary": "Create employees in bulk",
-        "description": "Admin or lead. All rows are validated first and inserted in one transaction, so one bad row rejects the whole batch. Assigns employee IDs, seeds leave balances for each and sends one BCC welcome email.",
+        "description": "Admin or lead; only an admin may include rows with `role: admin` (403 naming the spreadsheet rows otherwise). All rows are validated first and inserted in one transaction, so one bad row rejects the whole batch. Assigns employee IDs, seeds leave balances for each and sends one BCC welcome email.",
         "security": [
           {
             "bearerAuth": []
@@ -6682,7 +6682,7 @@
             }
           },
           "403": {
-            "description": "Forbidden (admin or lead only)",
+            "description": "Forbidden (admin or lead only; admin rows need an admin)",
             "content": {
               "application/json": {
                 "schema": {

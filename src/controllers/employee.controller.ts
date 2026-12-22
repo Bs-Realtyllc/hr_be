@@ -34,7 +34,7 @@ export const get = asyncHandler(async (req: Request, res: Response) => {
 
 export const create = asyncHandler(async (req: any, res: Response) => {
   const input = employeeDto.toCreateInput(req.body);
-  const id = await employeeService.create(input, req.user?.id ?? null);
+  const id = await employeeService.create(input, req.user?.id ?? null, req.user?.role ?? null);
   res.status(201).json({ id });
 });
 
@@ -77,7 +77,7 @@ export const getStaffNames = asyncHandler(async (req: Request, res: Response) =>
 
 export const createBulk = asyncHandler(async (req: any, res: Response) => {
   // const input = employeeDto.toCreateInput(req.body);
-  const data = await employeeService.createBulk(req.body.employeesToAdd, req.user?.id ?? null);
+  const data = await employeeService.createBulk(req.body?.employeesToAdd, req.user?.id ?? null, req.user?.role ?? null);
   // console.log(req.user.id, req.body)
   res.status(201).json({ data });
 });

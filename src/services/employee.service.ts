@@ -124,10 +124,23 @@ export async function get(id: string) {
   return employeeRepo.findById(id);
 }
 
+/**
+ * Only an admin can make someone an admin. Leads may add employees, but an
+ * admin account added by a lead would let them sign in as an admin through
+ * "Forgot password" on an email they control.
+ */
+export function assertCanAddWithRole(role: string | null | undefined, actorRole: string | null): void {
+  if (role === "admin" && actorRole !== "admin") {
+    throw new AppError("Only an admin can add an employee with the admin role", 403);
+  }
+}
+
 export async function create(
   data: EmployeeCreateInput,
   actorId: number | null,
+  actorRole: string | null = null,
 ) {
+  assertCanAddWithRole(data.role, actorRole);
   const result = await employeeRepo.create(data, actorId);
 
   // console.log(result)
@@ -447,8 +460,22 @@ export async function payrollSummary(id: string) {
   };
 }
 
-export async function createBulk(data: employeeRepo.BulkEmployeeInput[], actorId: number | null) {
-  if (data.length < 1) throw new AppError("No rows to add employee", 400);
+export async function createBulk(
+  data: employeeRepo.BulkEmployeeInput[],
+  actorId: number | null,
+  actorRole: string | null = null,
+) {
+  if (!Array.isArray(data) || data.length < 1) throw new AppError("No rows to add employee", 400);
+  if (actorRole !== "admin") {
+    // Row numbers match the spreadsheet: row 1 is the header.
+    const adminRows = data.flatMap((row, i) => (row?.role === "admin" ? [i + 2] : []));
+    if (adminRows.length) {
+      throw new AppError(
+        `Only an admin can add an employee with the admin role (row ${adminRows.join(", ")})`,
+        403,
+      );
+    }
+  }
   const result = await employeeRepo.createBulk(data, actorId);
   // People added as inactive can't log in, so they get no welcome mail.
   const inactive = new Set(
