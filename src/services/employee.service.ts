@@ -21,7 +21,7 @@ import {
   buildRejectionEmailHtml,
 } from "./onboardingEmailTemplate";
 
-//send email after sucessfull entry
+//send email after successful entry
 export async function sendApproveMail(name: string, to: string, role: string) {
   const transporter = nodemailer.createTransport({
     host: process.env.MAIL_HOST,
@@ -36,7 +36,7 @@ export async function sendApproveMail(name: string, to: string, role: string) {
   await transporter.sendMail({
     from: process.env.MAIL_FROM || process.env.MAIL_USER,
     to,
-    subject: "HR Platform — Onboarding sucessfull",
+    subject: "HR Platform — Onboarding successful",
     html: `
       <p>Hi ${name},</p>
       <p>You have been added to gitgi.com for the role ${role}!</p>
@@ -46,7 +46,7 @@ export async function sendApproveMail(name: string, to: string, role: string) {
     `,
   });
 }
-//send email after sucessfull entry in bulk
+//send email after successful entry in bulk
 export async function sendApproveMailBulk(emails: string[]) {
   const transporter = nodemailer.createTransport({
     host: process.env.MAIL_HOST,
@@ -61,7 +61,7 @@ export async function sendApproveMailBulk(emails: string[]) {
   await transporter.sendMail({
     from: process.env.MAIL_FROM || process.env.MAIL_USER,
     bcc: emails,
-    subject: "HR Platform — Onboarding sucessfull",
+    subject: "HR Platform — Onboarding successful",
     html: `
       <p>Hi,</p>
 
