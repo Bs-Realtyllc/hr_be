@@ -2,13 +2,17 @@ import { Response } from 'express';
 import * as standupService from '../services/standup.service';
 import * as standupDto from '../dtos/standup.dto';
 import asyncHandler from '../middleware/asyncHandler';
-import { parsePaginationParams } from '../lib/pagination';
+import { parsePaginationParamsOptional } from '../lib/pagination';
 
 export const list = asyncHandler(async (req: any, res: Response) => {
   const { date, start_date, end_date, employee_id } = req.query;
-  const pagination = parsePaginationParams(req.query);
+  const pagination = parsePaginationParamsOptional(req.query);
   const result = await standupService.list(req.user, employee_id, date, start_date, end_date, pagination);
-  res.json({ data: standupDto.toResponseList(result.data), meta: result.meta });
+  if (pagination) {
+    res.json({ data: standupDto.toResponseList(result.data), meta: result.meta });
+  } else {
+    res.json(standupDto.toResponseList(result as any));
+  }
 });
 
 export const today = asyncHandler(async (req: any, res: Response) => {

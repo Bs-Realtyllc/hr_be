@@ -3,10 +3,10 @@ import * as employeeService from '../services/employee.service';
 import * as employeeDto from '../dtos/employee.dto';
 import asyncHandler from '../middleware/asyncHandler';
 import AppError from '../pkg/AppError';
-import { parsePaginationParams } from '../lib/pagination';
+import { parsePaginationParamsOptional } from '../lib/pagination';
 
 export const list = asyncHandler(async (req: any, res: Response) => {
-  const pagination = parsePaginationParams(req.query as any);
+  const pagination = parsePaginationParamsOptional(req.query as any);
   const status = employeeDto.toListStatus(req.query);
   const result = await employeeService.list(status, req.user?.role ?? null, pagination);
   if (result && 'meta' in result) {
@@ -17,7 +17,7 @@ export const list = asyncHandler(async (req: any, res: Response) => {
 });
 
 export const listOnboarding = asyncHandler(async (req: Request, res: Response) => {
-  const pagination = parsePaginationParams(req.query as any);
+  const pagination = parsePaginationParamsOptional(req.query as any);
   const result = await employeeService.listOnboarding(pagination);
   if (result && 'meta' in result) {
     res.json({ data: employeeDto.toResponseList((result as any).data), meta: (result as any).meta });

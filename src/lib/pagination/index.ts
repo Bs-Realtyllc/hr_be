@@ -20,6 +20,19 @@ export function parsePaginationParams(query: Record<string, unknown>): Paginatio
   return { page, pageSize };
 }
 
+/**
+ * Returns pagination params only when the caller explicitly requests a page
+ * (i.e. `?page=N` is in the query). Returns null otherwise, signalling that
+ * the endpoint should return all records without wrapping in `{ data, meta }`.
+ *
+ * Use this on list endpoints that the frontend currently fetches as plain
+ * arrays. Add `?page=1` to a request when you want the paginated shape.
+ */
+export function parsePaginationParamsOptional(query: Record<string, unknown>): PaginationParams | null {
+  if (query.page === undefined) return null;
+  return parsePaginationParams(query);
+}
+
 // ── Drizzle helpers ───────────────────────────────────────────────────────────
 
 /**
