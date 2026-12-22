@@ -96,9 +96,8 @@ interface AuthUser {
 }
 
 export async function list(user: AuthUser, employeeIdFilter?: string, status?: string, pagination?: PaginationParams) {
-  const pag = pagination ?? { page: 1, pageSize: 20 };
   if (user.role === 'admin') {
-    return leaveRepo.findWithNames({ employeeId: employeeIdFilter, status }, pag);
+    return leaveRepo.findWithNames({ employeeId: employeeIdFilter, status }, pagination);
   }
 
   if (user.role === 'lead') {
@@ -107,10 +106,10 @@ export async function list(user: AuthUser, employeeIdFilter?: string, status?: s
     if (employeeIdFilter && !allowedIds.includes(Number(employeeIdFilter))) {
       throw new AppError('Cannot view leave requests outside your team', 403);
     }
-    return leaveRepo.findWithNames({ employeeIds: employeeIdFilter ? [Number(employeeIdFilter)] : allowedIds, status }, pag);
+    return leaveRepo.findWithNames({ employeeIds: employeeIdFilter ? [Number(employeeIdFilter)] : allowedIds, status }, pagination);
   }
 
-  return leaveRepo.findWithNames({ employeeId: user.id, status }, pag);
+  return leaveRepo.findWithNames({ employeeId: user.id, status }, pagination);
 }
 
 export async function balances(employeeId: string, actorId:string) {

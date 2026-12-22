@@ -52,7 +52,7 @@ export async function findWithNames(
     employeeIds?: (number | string)[];
     status?: string;
   },
-  pagination: PaginationParams,
+  pagination?: PaginationParams,
 ) {
   const conditions = [];
   if (employeeId) conditions.push(eq(leaveRequests.employeeId, Number(employeeId)));
@@ -60,24 +60,28 @@ export async function findWithNames(
   if (status) conditions.push(eq(leaveRequests.status, status as any));
 
   const where = conditions.length ? and(...conditions) : undefined;
-  const { limit, offset } = toOffset(pagination);
 
+  const query = db
+    .select({
+      ...leaveRequestsColumns,
+      employee_name: requester.name,
+      designation: requesterDesignation.title,
+      reviewer_name: reviewer.name,
+    })
+    .from(leaveRequests)
+    .innerJoin(requester, eq(leaveRequests.employeeId, requester.id))
+    .leftJoin(requesterDesignation, eq(requester.designationId, requesterDesignation.id))
+    .leftJoin(reviewer, eq(leaveRequests.reviewedBy, reviewer.id))
+    .where(where)
+    .orderBy(desc(leaveRequests.createdAt));
+
+  if (!pagination) {
+    return query;
+  }
+
+  const { limit, offset } = toOffset(pagination);
   const [rows, [countRow]] = await Promise.all([
-    db
-      .select({
-        ...leaveRequestsColumns,
-        employee_name: requester.name,
-        designation: requesterDesignation.title,
-        reviewer_name: reviewer.name,
-      })
-      .from(leaveRequests)
-      .innerJoin(requester, eq(leaveRequests.employeeId, requester.id))
-      .leftJoin(requesterDesignation, eq(requester.designationId, requesterDesignation.id))
-      .leftJoin(reviewer, eq(leaveRequests.reviewedBy, reviewer.id))
-      .where(where)
-      .orderBy(desc(leaveRequests.createdAt))
-      .limit(limit)
-      .offset(offset),
+    query.limit(limit).offset(offset),
     db.select({ count: sql`COUNT(*)` }).from(leaveRequests).where(where),
   ]);
   return paginatedResult(rows, Number((countRow as any).count), pagination);

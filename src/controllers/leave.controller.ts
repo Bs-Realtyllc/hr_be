@@ -9,10 +9,10 @@ export const list = asyncHandler(async (req: any, res: Response) => {
   const { employee_id, status } = req.query;
   const pagination = parsePaginationParamsOptional(req.query);
   const result = await leaveService.list(req.user, employee_id, status, pagination);
-  if (pagination) {
-    res.json({ data: leaveDto.toResponseList(result.data), meta: result.meta });
+  if (Array.isArray(result)) {
+    res.json(leaveDto.toResponseList(result));
   } else {
-    res.json(leaveDto.toResponseList(result as any));
+    res.json({ data: leaveDto.toResponseList(result.data), meta: result.meta });
   }
 });
 
