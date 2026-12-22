@@ -69,6 +69,7 @@ CREATE TABLE IF NOT EXISTS `leave_balance_adjustments` (
 --> statement-breakpoint
 
 DROP INDEX IF EXISTS `idx_lba_employee_type` ON `leave_balance_adjustments`;
+--> statement-breakpoint
 CREATE INDEX `idx_lba_employee_type` ON `leave_balance_adjustments` (`employee_id`, `leave_type`);
 --> statement-breakpoint
 
