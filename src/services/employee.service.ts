@@ -2,6 +2,8 @@ import crypto from "crypto";
 import bcrypt from "bcryptjs";
 import nodemailer from "nodemailer";
 import * as employeeRepo from "../repositories/employee.repository";
+import * as departmentRepo from "../repositories/department.repository";
+import * as designationRepo from "../repositories/designation.repository";
 import * as payrollAdjustmentRepo from "../repositories/payrollAdjustment.repository";
 import * as notificationPreferenceService from "./notificationPreference.service";
 import { sendPlatformMail } from "../pkg/mailer";
@@ -10,7 +12,7 @@ import type {
   EmployeeCreateInput,
   EmployeeUpdateInput,
 } from "../dtos/employee.dto";
-import { assertTypeMatchesRole } from "../dtos/employee.dto";
+import { assertTypeMatchesRole, type BulkEmployeeRow } from "../dtos/employee.dto";
 import AppError from "../pkg/AppError";
 import {
   buildApprovalEmailSubject,
@@ -19,7 +21,7 @@ import {
   buildRejectionEmailHtml,
 } from "./onboardingEmailTemplate";
 
-//send email after sucessfull entry
+//send email after successful entry
 export async function sendApproveMail(name: string, to: string, role: string) {
   const transporter = nodemailer.createTransport({
     host: process.env.MAIL_HOST,
@@ -34,7 +36,7 @@ export async function sendApproveMail(name: string, to: string, role: string) {
   await transporter.sendMail({
     from: process.env.MAIL_FROM || process.env.MAIL_USER,
     to,
-    subject: "HR Platform — Onboarding sucessfull",
+    subject: "HR Platform — Onboarding successful",
     html: `
       <p>Hi ${name},</p>
       <p>You have been added to gitgi.com for the role ${role}!</p>
@@ -44,7 +46,7 @@ export async function sendApproveMail(name: string, to: string, role: string) {
     `,
   });
 }
-//send email after sucessfull entry in bulk
+//send email after successful entry in bulk
 export async function sendApproveMailBulk(emails: string[]) {
   const transporter = nodemailer.createTransport({
     host: process.env.MAIL_HOST,
@@ -59,7 +61,7 @@ export async function sendApproveMailBulk(emails: string[]) {
   await transporter.sendMail({
     from: process.env.MAIL_FROM || process.env.MAIL_USER,
     bcc: emails,
-    subject: "HR Platform — Onboarding sucessfull",
+    subject: "HR Platform — Onboarding successful",
     html: `
       <p>Hi,</p>
 
@@ -124,10 +126,23 @@ export async function get(id: string) {
   return employeeRepo.findById(id);
 }
 
+/**
+ * Only an admin can make someone an admin. Leads may add employees, but an
+ * admin account added by a lead would let them sign in as an admin through
+ * "Forgot password" on an email they control.
+ */
+export function assertCanAddWithRole(role: string | null | undefined, actorRole: string | null): void {
+  if (role === "admin" && actorRole !== "admin") {
+    throw new AppError("Only an admin can add an employee with the admin role", 403);
+  }
+}
+
 export async function create(
   data: EmployeeCreateInput,
   actorId: number | null,
+  actorRole: string | null = null,
 ) {
+  assertCanAddWithRole(data.role, actorRole);
   const result = await employeeRepo.create(data, actorId);
 
   // console.log(result)
@@ -447,14 +462,80 @@ export async function payrollSummary(id: string) {
   };
 }
 
-export async function createBulk(data: employeeRepo.BulkEmployeeInput[], actorId: number | null) {
-  if (data.length < 1) throw new AppError("No rows to add employee", 400);
-  const result = await employeeRepo.createBulk(data, actorId);
+const lower = (text: string) => text.trim().toLowerCase();
+
+/**
+ * Checks a validated bulk file against the database, the way the single form
+ * does with its dropdowns: department and job title must exist, the manager
+ * must be a current employee, and every email must be new. All problems come
+ * back at once, by spreadsheet row (row 1 is the header).
+ */
+async function resolveBulkRows(rows: BulkEmployeeRow[]): Promise<employeeRepo.NewBulkEmployee[]> {
+  const [departments, designations, existingEmails, managers] = await Promise.all([
+    departmentRepo.findAllActive(),
+    designationRepo.findAllActive(),
+    employeeRepo.findExistingEmails(rows.map((row) => row.email)),
+    employeeRepo.findActiveIdsByEmails(
+      [...new Set(rows.map((row) => row.manager_email).filter((email): email is string => !!email))],
+    ),
+  ]);
+  const departmentIds = new Map(departments.map((d) => [lower(d.name), d.id]));
+  const designationIds = new Map(designations.map((d) => [lower(d.name), d.id]));
+  const managerIds = new Map(managers.map((m) => [lower(m.email), m.id]));
+  const taken = new Set(existingEmails.map(lower));
+  const firstRowOf = new Map<string, number>();
+
+  const problems: string[] = [];
+  const resolved = rows.map((row, i) => {
+    const sheetRow = i + 2;
+    const rowProblems: string[] = [];
+
+    const seenOn = firstRowOf.get(row.email);
+    if (seenOn) rowProblems.push(`${row.email} is already used on row ${seenOn}`);
+    else firstRowOf.set(row.email, sheetRow);
+    if (taken.has(row.email)) rowProblems.push(`${row.email} already has an account`);
+
+    const departmentId = departmentIds.get(lower(row.department));
+    if (!departmentId) rowProblems.push(`department "${row.department}" does not exist`);
+    const designationId = designationIds.get(lower(row.designation));
+    if (!designationId) rowProblems.push(`job title "${row.designation}" does not exist`);
+
+    const managerId = row.manager_email ? managerIds.get(row.manager_email) : null;
+    if (row.manager_email && !managerId) {
+      rowProblems.push(`manager ${row.manager_email} is not a current employee`);
+    }
+
+    if (rowProblems.length) problems.push(`Row ${sheetRow}: ${rowProblems.join("; ")}`);
+    return {
+      name: row.name,
+      email: row.email,
+      startDate: row.start_date,
+      departmentId: departmentId ?? 0,
+      designationId: designationId ?? 0,
+      managerId: managerId ?? null,
+      role: row.employee_type === "intern" ? ("intern" as const) : ("employee" as const),
+      employeeType: row.employee_type === "part-time" ? ("part-time" as const) : ("full-time" as const),
+      status: row.status === "inactive" ? ("terminated" as const) : row.status,
+    };
+  });
+
+  if (problems.length) {
+    const list = (names: { name: string }[]) => names.map((n) => n.name).join(", ");
+    const hints = [
+      problems.some((p) => p.includes("department \"")) && `Departments: ${list(departments)}.`,
+      problems.some((p) => p.includes("job title \"")) && `Job titles: ${list(designations)}.`,
+    ].filter(Boolean);
+    throw new AppError(["Validation failed:", ...problems, ...hints].join("\n"), 400);
+  }
+  return resolved;
+}
+
+export async function createBulk(rows: BulkEmployeeRow[], actorId: number | null) {
+  const newEmployees = await resolveBulkRows(rows);
+  const result = await employeeRepo.createBulk(newEmployees, actorId);
   // People added as inactive can't log in, so they get no welcome mail.
-  const inactive = new Set(
-    data.filter((d) => d.status === "inactive" || d.status === "terminated").map((d) => d.email),
-  );
-  const emails = result.map((r) => r.email).filter((email) => !inactive.has(email));
+  const inactive = new Set(rows.filter((row) => row.status === "inactive").map((row) => row.email));
+  const emails = result.map((r) => r.email).filter((email) => !inactive.has(lower(email)));
 
   // console.log(result)
   const year = new Date().getFullYear();

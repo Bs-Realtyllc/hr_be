@@ -7,7 +7,7 @@ import * as notificationPreferenceService from "./notificationPreference.service
 import nodemailer from "nodemailer";
 import { OnboardFilenames } from "../repositories/onboard.repository";
 
-//send email after sucessfull approve
+//send email after successful approve
 export async function sendApproveMail(name: string, to: string, role: string) {
   const transporter = nodemailer.createTransport({
     host: process.env.MAIL_HOST,
@@ -22,7 +22,7 @@ export async function sendApproveMail(name: string, to: string, role: string) {
   await transporter.sendMail({
     from: process.env.MAIL_FROM || process.env.MAIL_USER,
     to,
-    subject: "HR Platform — Onboarding sucessfull",
+    subject: "HR Platform — Onboarding successful",
     html: `
       <p>Hi ${name},</p>
       <p>Your onboarding profile for role ${role} has been accepted!</p>

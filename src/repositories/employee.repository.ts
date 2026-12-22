@@ -223,6 +223,16 @@ export async function findById(id: number | string) {
   return rows[0] || null;
 }
 
+/** Which of these emails already belong to an employee (any status). */
+export async function findExistingEmails(emails: string[]): Promise<string[]> {
+  if (emails.length === 0) return [];
+  const rows = await db
+    .select({ email: employees.email })
+    .from(employees)
+    .where(inArray(employees.email, emails));
+  return rows.map((row) => row.email);
+}
+
 export async function findByEmail(email: string) {
   const rows = await baseQuery().where(eq(employees.email, email)).limit(1);
   return rows[0] || null;
@@ -874,185 +884,31 @@ export async function upsertDocuments(
   });
 }
 
-const VALID_ROLES = ["admin", "lead", "employee", "intern"] as const;
-const VALID_STATUSES = [
-  "onboarding",
-  "active",
-  "on_leave",
-  "probation",
-  "terminated",
-  "inactive",
-] as const;
-const VALID_EMPLOYEE_TYPES = ["full-time", "part-time", "intern"] as const;
-
-// One bulk-import row, as sent by the frontend (snake_case).
-export interface BulkEmployeeInput {
+/** A bulk-import row after validation and lookups: ready to insert as-is. */
+export interface NewBulkEmployee {
   name: string;
   email: string;
-  gender?: "male" | "female" | "other" | "prefer_not_to_say" | null;
-  secondary_email?: string | null;
-  phone?: string | null;
-  emergency_contact?: string | null;
-  designation?: string | null;
-  department?: string | null;
-  manager_id?: number | null;
-  start_date?: string | null;
-  dob?: string | null;
-  github_url?: string | null;
-  address?: string | null;
-  discord_username?: string | null;
-  panNo?: string | null;
-  timezone?: string | null;
-  work_hours?: string | null;
-  role?: "admin" | "lead" | "employee" | "intern";
-  employee_type?: "full-time" | "part-time" | "intern" | null;
-  salary?: string | null;
-  pay_frequency?: "monthly" | "biweekly" | "weekly" | null;
-  /** 'inactive' is stored as 'terminated'. */
-  status?: "onboarding" | "active" | "on_leave" | "probation" | "offboarding" | "terminated" | "inactive";
+  startDate: string;
+  departmentId: number;
+  designationId: number;
+  managerId: number | null;
+  role: "employee" | "intern";
+  employeeType: "full-time" | "part-time";
+  status: "onboarding" | "active" | "terminated";
 }
 
-function validateBulkEmployee(data: BulkEmployeeInput, index: number) {
-  const errors: string[] = [];
-
-  if (!data.name || typeof data.name !== "string" || !data.name.trim()) {
-    errors.push(`Row ${index}: 'name' is required`);
-  }
-
-  if (!data.email || typeof data.email !== "string" || !data.email.trim()) {
-    errors.push(`Row ${index}: 'email' is required`);
-  }
-
-  if (
-    data.role !== undefined &&
-    data.role !== null &&
-    !VALID_ROLES.includes(data.role as any)
-  ) {
-    errors.push(
-      `Row ${index}: 'role' must be one of ${VALID_ROLES.join(", ")} — got '${data.role}'`,
-    );
-  }
-
-  if (data.status === undefined || data.status === null) {
-    errors.push(`Row ${index}: 'status' is required`);
-  } else if (!VALID_STATUSES.includes(data.status as any)) {
-    errors.push(
-      `Row ${index}: 'status' must be one of ${VALID_STATUSES.join(", ")} — got '${data.status}'`,
-    );
-  }
-
-  if (data.employee_type != null) {
-    if (!VALID_EMPLOYEE_TYPES.includes(data.employee_type as any)) {
-      errors.push(
-        `Row ${index}: 'employee_type' must be one of ${VALID_EMPLOYEE_TYPES.join(", ")} — got '${data.employee_type}'`,
-      );
-    } else if (data.role != null && (data.employee_type === "intern") !== (data.role === "intern")) {
-      errors.push(`Row ${index}: 'employee_type' and 'role' must both be intern, or neither`);
-    }
-  }
-
-  if (data.manager_id != null && Number(data.manager_id) < 1) {
-    errors.push(`Row ${index}: 'manager_id' must be a positive number`);
-  }
-
-  return errors;
-}
-
-export async function createBulk(
-  dataList: BulkEmployeeInput[],
-  actorId: number | null = null,
-) {
-  if (!Array.isArray(dataList) || dataList.length === 0) {
-    throwStatus("No employee data provided", 400);
-  }
-
-  // ── Validate every row up front, before touching the DB ──
-  const allErrors: string[] = [];
-  dataList.forEach((data, index) => {
-    allErrors.push(...validateBulkEmployee(data, index));
-  });
-
-  if (allErrors.length > 0) {
-    throwStatus(`Validation failed:\n${allErrors.join("\n")}`, 400);
-  }
-
+/** Inserts every row in one transaction and gives each an employee code. */
+export async function createBulk(rows: NewBulkEmployee[], actorId: number | null = null) {
   return db.transaction(async (tx) => {
-    //for now - don not accept any data if any one row has designation or department
-    const keysToCheck = ["manager_id", "designation_id", "department_id"];
+    const result = await tx.insert(employees).values(rows);
 
-    const someHaveDD = dataList.some((item) =>
-      keysToCheck.some((key) => key in item),
-    );
-    if (someHaveDD)
-      throw new AppError(
-        "Cannot add department_id or designation_id or or manager_id data during bulk onboarding",
-        400,
-      );
-    // const resolvedRows = await Promise.all(
-    //   dataList.map(async (data) => {
-    //     // if(data.department)
-    //     const departmentId = await findOrCreateDepartmentId(
-    //       data.department,
-    //       tx,
-    //     );
-    //     const designationId = await findOrCreateDesignationId(
-    //       data.designation,
-    //       tx,
-    //     );
-
-    //     return {
-    //       name: data.name,
-    //       email: data.email,
-    //       secondary_email: data.secondary_email ?? null,
-    //       manager_id: data.manager_id ?? null,
-    //       start_date: data.start_date ?? null,
-    //       designation_id: designationId,
-    //       department_id: departmentId,
-    //       status: data.status,
-    //       role: data.role || "employee",
-    //       gender: data.gender ?? null,
-    //       github_url: data.github_url ?? null,
-    //     };
-    //   }),
-    // );
-
-    // ── Single bulk insert ──
-    const result = await tx
-      .insert(employees)
-      .values(
-        dataList.map((data) => ({
-          name: data.name,
-          gender: data.gender,
-          email: data.email,
-          secondaryEmail: data.secondary_email,
-          phone: data.phone,
-          emergencyContact: data.emergency_contact,
-          designation: data.designation,
-          department: data.department,
-          startDate: data.start_date,
-          dob: data.dob,
-          githubUrl: data.github_url,
-          address: data.address,
-          discordUsername: data.discord_username,
-          panNo: data.panNo,
-          timezone: data.timezone,
-          workHours: data.work_hours,
-          role: data.role ?? (data.employee_type === "intern" ? "intern" : undefined),
-          employeeType: (data.employee_type === "part-time" ? "part-time" : "full-time") as "part-time" | "full-time",
-          salary: data.salary,
-          payFrequency: data.pay_frequency,
-          status: data.status === "inactive" ? "terminated" : data.status,
-        })),
-      );
-
-    // MySQL's insertId on a multi-row insert gives you the FIRST inserted row's id;
-    // subsequent ids are sequential from there (true only if AUTO_INCREMENT has no gaps
-    // from concurrent inserts during this transaction — safe here since we're inside tx).
+    // MySQL gives the first id of a multi-row insert; the rest follow on,
+    // since nothing else can insert into this table inside the transaction.
     const firstId = insertedId(result);
-    const insertedIds = dataList.map((_, i) => firstId + i);
+    const insertedIds = rows.map((_, i) => firstId + i);
     await assignEmployeeCodes(insertedIds, tx);
 
-    const selectedData = await tx
+    const created = await tx
       .select({
         id: employees.id,
         name: employees.name,
@@ -1062,12 +918,20 @@ export async function createBulk(
       .from(employees)
       .where(inArray(employees.id, insertedIds));
 
-    if (selectedData.length !== dataList.length) {
+    if (created.length !== rows.length) {
       throw new AppError("Failed to retrieve all created employees", 500);
     }
-    // const selectedDataId = selectedData.map((s) => s.id);
-    return selectedData;
+    return created;
   });
+}
+
+/** Id of each not-terminated employee with one of these emails (for "Reporting Manager"). */
+export async function findActiveIdsByEmails(emails: string[]): Promise<{ id: number; email: string }[]> {
+  if (emails.length === 0) return [];
+  return db
+    .select({ id: employees.id, email: employees.email })
+    .from(employees)
+    .where(and(inArray(employees.email, emails), ACTIVE_ROSTER));
 }
 
 export async function findEmailsByIds(ids: (number | string)[]) {
