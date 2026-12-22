@@ -10,9 +10,9 @@ export const list = asyncHandler(async (req: any, res: Response) => {
   const status = employeeDto.toListStatus(req.query);
   const result = await employeeService.list(status, req.user?.role ?? null, pagination);
   if (result && 'meta' in result) {
-    res.json({ data: employeeDto.toResponseList((result as any).data), meta: (result as any).meta });
+    res.json({ data: employeeDto.toResponseListFor(req.user, (result as any).data), meta: (result as any).meta });
   } else {
-    res.json(employeeDto.toResponseList(result as any));
+    res.json(employeeDto.toResponseListFor(req.user, result as any));
   }
 });
 
@@ -26,10 +26,10 @@ export const listOnboarding = asyncHandler(async (req: Request, res: Response) =
   }
 });
 
-export const get = asyncHandler(async (req: Request, res: Response) => {
+export const get = asyncHandler(async (req: any, res: Response) => {
   const employee = await employeeService.get(req.params.id);
   if (!employee) throw new AppError('Not found', 404);
-  res.json(employeeDto.toResponse(employee));
+  res.json(employeeDto.toResponseFor(req.user, employee));
 });
 
 export const create = asyncHandler(async (req: any, res: Response) => {
