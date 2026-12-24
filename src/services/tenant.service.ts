@@ -1,18 +1,10 @@
+import type { Tenant } from '../../drizzle/master/schema';
+import { MULTI_TENANT } from '../config/tenancy';
+import type { TenantConnection } from '../config/tenantDb';
 import AppError from '../pkg/AppError';
+import { runAsTenant } from '../pkg/requestContext';
 import { decryptTenantSecret, encryptTenantSecret } from '../pkg/tenantSecret';
 import * as tenantRepo from '../repositories/tenant.repository';
-
-/** One company and how to reach its own database. */
-export interface TenantConnection {
-  id: number;
-  slug: string;
-  name: string;
-  host: string;
-  port: number;
-  database: string;
-  user: string;
-  password: string;
-}
 
 export interface RegisterTenantInput {
   slug: string;
@@ -35,6 +27,17 @@ const RESERVED_SLUGS = new Set([
 ]);
 
 export const isValidSlug = (slug: string) => SLUG_RE.test(slug) && !RESERVED_SLUGS.has(slug);
+
+const toConnection = (row: Tenant): TenantConnection => ({
+  id: row.id,
+  slug: row.slug,
+  name: row.name,
+  host: row.dbHost,
+  port: row.dbPort,
+  database: row.dbName,
+  user: row.dbUser,
+  password: decryptTenantSecret(row.dbPassword),
+});
 
 /** Looks up an active company by subdomain. Throws 404 when there is none. */
 export async function resolve(slug: string): Promise<TenantConnection> {
@@ -59,18 +62,29 @@ export async function resolve(slug: string): Promise<TenantConnection> {
     throw new AppError('Company not found', 404);
   }
 
-  const tenant: TenantConnection = {
-    id: row.id,
-    slug: row.slug,
-    name: row.name,
-    host: row.dbHost,
-    port: row.dbPort,
-    database: row.dbName,
-    user: row.dbUser,
-    password: decryptTenantSecret(row.dbPassword),
-  };
+  const tenant = toConnection(row);
   cache.set(slug, { tenant, expiresAt: Date.now() + CACHE_TTL_MS });
   return tenant;
+}
+
+/**
+ * Runs a job once per active company, or just once when MULTI_TENANT is off. Every company
+ * gets its turn even if another one fails; the failures are thrown together at the end.
+ */
+export async function forEachTenant(job: () => Promise<unknown>): Promise<void> {
+  if (!MULTI_TENANT) {
+    await job();
+    return;
+  }
+  const failures: string[] = [];
+  for (const row of await tenantRepo.findAllActive()) {
+    try {
+      await runAsTenant(toConnection(row), job);
+    } catch (err: any) {
+      failures.push(`${row.slug}: ${err.cause?.message ?? err.message}`);
+    }
+  }
+  if (failures.length) throw new Error(failures.join('; '));
 }
 
 /** Adds a company whose database already exists. Never creates or changes that database. */
@@ -80,6 +94,10 @@ export async function register(input: RegisterTenantInput): Promise<number> {
   }
   if (await tenantRepo.findBySlug(input.slug)) {
     throw new AppError(`A company with the slug "${input.slug}" already exists`, 409);
+  }
+  // TODO(multi-tenant): remove once logins, live chat and files are separated per company.
+  if ((await tenantRepo.findAllActive()).length) {
+    throw new AppError('Only one company is supported until logins, chat and files are separated', 409);
   }
   return tenantRepo.create({
     slug: input.slug,

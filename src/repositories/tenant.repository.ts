@@ -7,6 +7,10 @@ export async function findBySlug(slug: string): Promise<Tenant | null> {
   return rows[0] ?? null;
 }
 
+export async function findAllActive(): Promise<Tenant[]> {
+  return masterDb.select().from(tenants).where(eq(tenants.isActive, true)).orderBy(tenants.id);
+}
+
 export async function create(data: NewTenant): Promise<number> {
   const [result] = await masterDb.insert(tenants).values(data);
   return result.insertId;

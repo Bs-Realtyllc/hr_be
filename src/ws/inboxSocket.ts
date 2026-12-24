@@ -4,6 +4,10 @@ import jwt from 'jsonwebtoken';
 import * as repo from '../repositories/inbox.repository';
 import * as inboxService from '../services/inbox.service';
 import { hydrateAudioUrl, getDmMessageById } from '../repositories/inbox.mongo.repository';
+import { MULTI_TENANT } from '../config/tenancy';
+import { TENANT_HEADER } from '../middleware/tenant';
+import { runAsTenant } from '../pkg/requestContext';
+import * as tenantService from '../services/tenant.service';
 
 interface AuthPayload { id: number; name: string; role: string; }
 
@@ -59,8 +63,24 @@ export function attachInboxSocket(httpServer: HttpServer) {
     }
   });
 
+  /* ── Company ─────────────────────────────────────────────── */
+  io.use(async (socket, next) => {
+    if (!MULTI_TENANT) return next();
+    try {
+      const tenant = await tenantService.resolve(String(socket.handshake.headers[TENANT_HEADER] ?? ''));
+      socket.data.tenant = tenant;
+      /* Every event this socket sends is handled in its own company's database */
+      socket.use((_event, nextEvent) => runAsTenant(tenant, nextEvent));
+      next();
+    } catch {
+      next(new Error('Company not found'));
+    }
+  });
+
   /* ── Connection ──────────────────────────────────────────── */
-  io.on('connection', async (socket: Socket) => {
+  io.on('connection', (socket: Socket) => runAsTenant(socket.data.tenant, () => onConnection(socket)));
+
+  async function onConnection(socket: Socket) {
     const user: AuthPayload = (socket as any).user;
     socket.data.userId = user.id;
 
@@ -286,7 +306,7 @@ export function attachInboxSocket(httpServer: HttpServer) {
     });
 
     /* ── Disconnect ──────────────────────────────────────────── */
-    socket.on('disconnect', async () => {
+    socket.on('disconnect', () => runAsTenant(socket.data.tenant, async () => {
       /* Clear heartbeat timer */
       if (heartbeatTimers.has(socket.id)) {
         clearTimeout(heartbeatTimers.get(socket.id)!);
@@ -329,8 +349,8 @@ export function attachInboxSocket(httpServer: HttpServer) {
           io.to(`channel:${channelId}`).emit('typing:update', { channelId, users: Array.from(users) });
         }
       });
-    });
-  });
+    }));
+  }
 
   return io;
 }

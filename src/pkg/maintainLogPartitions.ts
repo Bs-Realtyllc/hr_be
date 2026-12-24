@@ -32,6 +32,10 @@
 import "dotenv/config";
 import cron from "node-cron";
 import mysql, { type RowDataPacket } from "mysql2/promise";
+import { masterPool } from "../config/masterDb";
+import { MULTI_TENANT } from "../config/tenancy";
+import { currentTenant } from "../config/tenantDb";
+import { forEachTenant } from "../services/tenant.service";
 
 const TABLES = ["access_log", "operation_log"] as const;
 const RETAIN_MONTHS = 3; // full months kept before the current month
@@ -126,6 +130,35 @@ const log = (msg: string) => console.log(`[${new Date().toISOString()}] ${TAG} $
 const logError = (msg: string, err?: unknown) =>
   console.error(`[${new Date().toISOString()}] ${TAG} ${msg}`, err instanceof Error ? err.message : err ?? "");
 
+function connectionConfig(): mysql.ConnectionOptions {
+  if (MULTI_TENANT) {
+    const { host, port, user, password, database } = currentTenant();
+    return { host, port, user, password, database };
+  }
+  return {
+    host: process.env.DB_HOST || "localhost",
+    port: Number(process.env.DB_PORT) || 3306,
+    user: process.env.DB_USER || "root",
+    password: process.env.DB_PASSWORD || "",
+    database: process.env.DB_NAME || "hr_platform",
+    socketPath: process.env.DB_SOCKET_PATH,
+  };
+}
+
+/** maintainLogPartitions() for every company's database. Never throws either. */
+export async function maintainAllLogPartitions(options: MaintainOptions = {}): Promise<boolean> {
+  let ok = true;
+  try {
+    await forEachTenant(async () => {
+      if (!(await maintainLogPartitions(options))) ok = false;
+    });
+  } catch (err) {
+    ok = false;
+    logError("FAILED", err);
+  }
+  return ok;
+}
+
 /**
  * Brings both log tables' partitions up to date. Never throws: returns false if anything
  * failed (each table is handled independently).
@@ -137,17 +170,11 @@ export async function maintainLogPartitions({ dryRun = false, today = new Date()
 
   try {
     // Own connection (not the app pool) so session settings don't leak and the CLI exits cleanly.
-    conn = await mysql.createConnection({
-      host: process.env.DB_HOST || "localhost",
-      port: Number(process.env.DB_PORT) || 3306,
-      user: process.env.DB_USER || "root",
-      password: process.env.DB_PASSWORD || "",
-      database: process.env.DB_NAME || "hr_platform",
-      socketPath: process.env.DB_SOCKET_PATH,
-    });
+    conn = await mysql.createConnection(connectionConfig());
 
-    // Only one run at a time across processes/containers (startup, cron, migrate, CLI).
-    const [lockRows] = await conn.query<RowDataPacket[]>("SELECT GET_LOCK(?, 0) AS got", [LOCK_NAME]);
+    // Only one run at a time per database, across processes/containers (startup, cron, migrate, CLI).
+    // Locks are server-wide, so the name includes the database; hashed to fit the 64-character limit.
+    const [lockRows] = await conn.query<RowDataPacket[]>("SELECT GET_LOCK(SHA1(CONCAT(?, DATABASE())), 0) AS got", [LOCK_NAME]);
     if (Number(lockRows[0]?.got) !== 1) {
       log("another run holds the lock, skipping");
       return true;
@@ -204,8 +231,8 @@ export async function maintainLogPartitions({ dryRun = false, today = new Date()
 
 /** In-process schedule: once at startup, then daily at 03:30 UTC. */
 export function start() {
-  void maintainLogPartitions();
-  cron.schedule("30 3 * * *", () => void maintainLogPartitions(), { timezone: "UTC", noOverlap: true });
+  void maintainAllLogPartitions();
+  cron.schedule("30 3 * * *", () => void maintainAllLogPartitions(), { timezone: "UTC", noOverlap: true });
   console.log("✔ Log partition maintenance scheduled  →  startup + daily 03:30 UTC");
 }
 
@@ -222,8 +249,9 @@ function parseArgs(argv: string[]): MaintainOptions {
 
 if (require.main === module) {
   (async () => {
-    const ok = await maintainLogPartitions(parseArgs(process.argv.slice(2)));
+    const ok = await maintainAllLogPartitions(parseArgs(process.argv.slice(2)));
     process.exitCode = ok ? 0 : 1;
+    if (MULTI_TENANT) await masterPool.end();
   })().catch((err) => {
     logError("FAILED", err);
     process.exitCode = 1;

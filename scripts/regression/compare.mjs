@@ -7,6 +7,9 @@
  *   npm run regression -- --all              list every difference, not just the first 40
  *   npm run regression -- --head-env=KEY=VAL  extra env for the current version (repeatable)
  *
+ * The current files run twice: normally, and with MULTI_TENANT on. The second time there is also
+ * a decoy company, and the check fails if anything at all is written to its database.
+ *
  * Needs Docker. Both versions run from temporary copies with made-up settings: .env, your
  * databases, uploads/ and mail are never used. Exit code 0 = same behaviour.
  */
@@ -85,9 +88,9 @@ function copySource(side) {
   return dir;
 }
 
-function start(cwd, env, script) {
+function start(cwd, env, script, scriptArgs = []) {
   const log = [];
-  const p = spawn(process.execPath, ['--import', 'tsx', script], { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
+  const p = spawn(process.execPath, ['--import', 'tsx', script, ...scriptArgs], { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
   p.stdout.on('data', (d) => log.push(String(d)));
   p.stderr.on('data', (d) => log.push(String(d)));
   children.push(p);
@@ -98,7 +101,7 @@ function start(cwd, env, script) {
 
 const SECRET_KEYS = /^(token|temptoken|secret|otpauth|qr|backup_?codes)/i;
 function clean(x, key = '') {
-  if (Array.isArray(x)) return x.map((i) => clean(i, key));
+  if (Array.isArray(x)) return settle(x.map((i) => clean(i, key)));
   if (x && typeof x === 'object') return Object.fromEntries(Object.entries(x).map(([k, v]) => [k, clean(v, k)]));
   if (typeof x !== 'string') return x;
   if (SECRET_KEYS.test(key)) return '<secret>';
@@ -112,6 +115,13 @@ function clean(x, key = '') {
     .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, '<uuid>')
     .replace(/\b[0-9a-f]{24}\b/g, '<mongo-id>')
     .replace(/\d{13}(-\d+)?/g, '<stamp>');
+}
+
+/** Rows created moments apart may share a created_at second, which leaves their order to chance. */
+function settle(rows) {
+  const isNew = (r) => r?.created_at === '<now>' && typeof r.id === 'number';
+  const sorted = rows.filter(isNew).sort((a, b) => a.id - b.id);
+  return rows.map((r) => (isNew(r) ? sorted.shift() : r));
 }
 
 const ELAPSED = /second|duration|elapsed|minutes|hours/i;
@@ -130,13 +140,14 @@ const short = (x) => (x === undefined ? '(missing)' : JSON.stringify(x).slice(0,
 
 /* ── driving one version ──────────────────────────────────── */
 
-function client(port) {
+function client(port, tenant = 'gitgi') {
   const tokens = {};
   let ip = 0;
   async function call(role, method, url, body) {
     // The login limiter counts per IP, so every call gets its own.
     ip += 1;
     const headers = { 'x-forwarded-for': `10.9.${ip >> 8}.${ip & 255}`, 'user-agent': 'regression' };
+    if (tenant) headers['x-tenant-slug'] = tenant;
     if (tokens[role]) headers.authorization = `Bearer ${tokens[role]}`;
     let payload;
     if (body?.__file) {
@@ -161,7 +172,7 @@ function client(port) {
 async function sockets(port, tokens, call) {
   const seen = {};
   const connect = (name, token) => new Promise((resolve) => {
-    const s = io(`http://127.0.0.1:${port}`, { path: '/ws/inbox', transports: ['websocket'], auth: { token }, reconnection: false, forceNew: true });
+    const s = io(`http://127.0.0.1:${port}`, { path: '/ws/inbox', transports: ['websocket'], auth: { token }, extraHeaders: { 'x-tenant-slug': 'gitgi' }, reconnection: false, forceNew: true });
     seen[name] = [];
     s.onAny((event, data) => { if (event.startsWith('dm:')) seen[name].push([event, clean(data)]); });
     s.on('connect', () => resolve(s));
@@ -173,6 +184,30 @@ async function sockets(port, tokens, call) {
   await sleep(700);
   open.forEach((s) => s.close());
   return seen;
+}
+
+/** With MULTI_TENANT on: the right company or none, and nothing written to anyone else. */
+async function checkIsolation(port, connect) {
+  const problems = [];
+  const login = { email: USERS.admin, password: PASSWORD };
+  for (const [tenant, expected] of [['decoy', 401], ['unknown', 404], [null, 400]]) {
+    const { status } = await client(port, tenant).call('nobody', 'POST', '/auth/login', login);
+    if (status !== expected) problems.push(`login for company "${tenant}": got ${status}, expected ${expected}`);
+  }
+  await sleep(1500); // request logs are written once a second
+  const count = async (c, table) => (await c.query('SELECT COUNT(*) n FROM ??', [table]))[0][0].n;
+  const [c, own] = await Promise.all([connect('hr_decoy'), connect('hr_on')]);
+  const [tables] = await c.query("SELECT table_name AS t FROM information_schema.tables WHERE table_schema = 'hr_decoy'");
+  // Filled by the migrations themselves, or by the decoy login above.
+  const expected = { __drizzle_migrations: null, company_settings: 1, leave_types: 6, sign_in_domains: 4, work_policy: 1, login_history: 1, access_log: 1, operation_log: 1 };
+  for (const { t } of tables) {
+    const n = await count(c, t);
+    if (expected[t] !== null && n !== (expected[t] ?? 0)) problems.push(`decoy company has ${n} rows in ${t}, expected ${expected[t] ?? 0}`);
+  }
+  if (tables.length < 60) problems.push('the decoy database was not migrated');
+  if ((await count(own, 'access_log')) < 500) problems.push('request logs are missing from the real company');
+  await Promise.all([c.end(), own.end()]);
+  return problems;
 }
 
 async function drive(port, routes) {
@@ -240,7 +275,8 @@ async function main() {
   const sha = execFileSync('git', ['-C', REPO, 'rev-parse', '--short', BASE]).toString().trim();
   say(`Comparing current files with ${BASE} (${sha})`);
 
-  const dirs = { base: copySource('base'), head: copySource('head') };
+  const dirs = { base: copySource('base'), off: copySource('head') };
+  dirs.on = dirs.off;
   const [sqlPort, mongoPort, minioPort] = await Promise.all([
     container('mysql', 'mysql:8', 3306, ['MYSQL_ROOT_PASSWORD=test'], ['--innodb-buffer-pool-size=64M', '--performance-schema=OFF', '--skip-log-bin']),
     container('mongo', 'mongo:7', 27017, [], ['--wiredTigerCacheSizeGB', '0.25']),
@@ -262,36 +298,53 @@ async function main() {
     MONGODB_URI: `mongodb://127.0.0.1:${mongoPort}/hr_${side}`,
     MINIO_ENDPOINT: '127.0.0.1', MINIO_PORT: String(minioPort), MINIO_ACCESS_KEY: 'regression', MINIO_SECRET_KEY: 'regression',
     MINIO_AUDIO_BUCKET: `${side}-audio`, MINIO_TRACKER_BUCKET: `${side}-tracker`, MINIO_ISSUE_ATTACHMENTS_BUCKET: `${side}-issues`,
-    ...(side === 'head' ? HEAD_ENV : {}),
+    ...(side === 'base' ? {} : HEAD_ENV),
   });
 
   const hash = bcrypt.hashSync(PASSWORD, 4);
-  const sides = await Promise.all(['base', 'head'].map(async (side) => {
+  // The database name is wrong on purpose: with MULTI_TENANT on it must never be used.
+  const tenantEnv = { MULTI_TENANT: 'true', DB_NAME: 'must_not_be_used', MASTER_DB_NAME: 'hr_master', TENANT_SECRET_KEY: 'cd'.repeat(32) };
+  const script = async (what, ...a) => {
+    const s = start(...a);
+    if (await s.exit) throw new Error(`${what} failed:\n${s.log.join('')}`);
+  };
+
+  const sides = await Promise.all(['base', 'off', 'on'].map(async (side) => {
     const port = await freePort();
     // Both databases use the current migrations: older ones cannot build an empty database.
-    const mig = start(dirs.head, env(side, port), 'src/db/migrate.ts');
-    if (await mig.exit) throw new Error(`Migrating the ${side} database failed:\n${mig.log.join('')}`);
+    await script(`Migrating the ${side} database`, dirs.off, env(side, port), 'src/db/migrate.ts');
     const c = await connect(`hr_${side}`);
     for (const q of seedSql(hash)) await c.query(q);
+    let appEnv = env(side, port);
+    if (side === 'on') {
+      const setup = { ...appEnv, ...tenantEnv, DB_NAME: 'hr_on' };
+      await script('Creating the master database', dirs.on, setup, 'src/db/migrate-master.ts');
+      await script('Registering the company', dirs.on, setup, 'src/db/register-tenant.ts', ['gitgi', 'GITGI']);
+      await c.query('CREATE DATABASE hr_decoy');
+      await c.query(`INSERT INTO hr_master.tenants (slug, name, db_host, db_port, db_name, db_user, db_password)
+        SELECT 'decoy', 'Decoy', db_host, db_port, 'hr_decoy', db_user, db_password FROM hr_master.tenants`);
+      appEnv = { ...appEnv, ...tenantEnv };
+    }
     await c.end();
-    const app = start(dirs[side], env(side, port), 'index.ts');
+    const app = start(dirs[side], appEnv, 'index.ts');
     await until(`The ${side} app`, async () => {
       if (app.p.exitCode !== null) throw new Error(app.log.join('').slice(-1500));
       if (!(await fetch(`http://127.0.0.1:${port}/api/health`)).ok) throw new Error('not healthy');
     }, 40_000);
     return { port, app };
   }));
-  say('Both versions running');
+  say('All versions running');
 
   const routes = findGetRoutes(dirs.base);
-  const [base, head] = await Promise.all(sides.map((s) => drive(s.port, routes)));
+  const [base, ...heads] = await Promise.all(sides.map((s) => drive(s.port, routes)));
+  const leaks = await checkIsolation(sides[2].port, connect);
   say(`Compared ${base.length} answers (${routes.length} read routes × 4 users, ${STEPS.length} write actions, live chat)`);
 
   const ok = (r) => (r.expect === '2xx' ? r.status >= 200 && r.status < 300 : r.expect === undefined || r.status === r.expect);
   const broken = base.filter((r) => !ok(r));
   const live = base.find((r) => r.live).live;
   if (!live.lead.length || live.other.length || live['bad token'][0]?.[0] !== 'refused') broken.push({ name: 'live messages', status: JSON.stringify(live), expect: 'only the lead gets the DM' });
-  const changed = base.flatMap((b, i) => {
+  const compare = (head) => base.flatMap((b, i) => {
     const h = head[i];
     const d = b.status !== h.status ? `status ${b.status} → ${h.status} ${Array.isArray(h.body) ? `(${h.body.length} items) ` : ''}${short(h.body)}` : diff(b.body, h.body);
     return d ? [`${b.name}\n      ${d}`] : [];
@@ -300,13 +353,19 @@ async function main() {
 
   if (errors.length) console.log(`\nAlready failing in ${BASE} (not caused by your changes):\n  ${errors.join('\n  ')}`);
   if (broken.length) console.log(`\n⚠ These actions did not work even in ${BASE}, so they test nothing — fix scripts/regression/scenario.mjs:\n  ${broken.map((r) => `${r.name}: got ${r.status}, expected ${r.expect} ${short(r.body)}`).join('\n  ')}`);
-  if (changed.length) {
-    console.log(`\n✘ ${changed.length} answers changed:\n  ${changed.slice(0, LIMIT).join('\n  ')}${changed.length > LIMIT ? `\n  … and ${changed.length - LIMIT} more (--all shows every one)` : ''}`);
-    const log = sides[1].app.log.join('').split('\n').filter((l) => /error/i.test(l)).slice(0, 10);
-    if (log.length) console.log(`\nErrors logged by the current version:\n  ${log.join('\n  ')}`);
-  } else console.log('\n✔ No answers changed.');
+  let failed = leaks.length > 0;
+  heads.forEach((head, i) => {
+    const mode = `MULTI_TENANT ${i ? 'on' : 'off'}`;
+    const changed = compare(head);
+    if (!changed.length) return console.log(`\n✔ ${mode}: no answers changed.`);
+    failed = true;
+    console.log(`\n✘ ${mode}: ${changed.length} answers changed:\n  ${changed.slice(0, LIMIT).join('\n  ')}${changed.length > LIMIT ? `\n  … and ${changed.length - LIMIT} more (--all shows every one)` : ''}`);
+  });
+  const log = sides.slice(1).flatMap((s, i) => s.app.log.join('').split('\n').filter((l) => /No company selected|must_not_be_used|Failed to flush|Job failed|another run holds the lock/.test(l)).map((l) => `${i ? 'on' : 'off'}: ${l}`));
+  if (log.length) { failed = true; console.log(`\n✘ Errors in the app's log:\n  ${[...new Set(log)].slice(0, 10).join('\n  ')}`); }
+  console.log(leaks.length ? `\n✘ Company isolation:\n  ${leaks.join('\n  ')}` : '✔ Nothing reached the decoy company, and unknown companies are refused.');
   say('Done');
-  return changed.length ? 1 : broken.length ? 2 : 0;
+  return failed ? 1 : broken.length ? 2 : 0;
 }
 
 let code = 3;
