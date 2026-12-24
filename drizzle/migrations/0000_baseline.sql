@@ -1,3 +1,5 @@
+-- Full schema, generated from drizzle/schema.ts. Left out because later migrations create them:
+--   leave_balance_adjustments, work_policy (0002) and employees.employee_type (0003).
 CREATE TABLE `access_log` (
 	`id` bigint AUTO_INCREMENT NOT NULL,
 	`trace_id` varchar(36) NOT NULL,
@@ -9,10 +11,38 @@ CREATE TABLE `access_log` (
 	`response_duration_ms` int,
 	`user_agent` varchar(500),
 	`request_timestamp` timestamp,
-	`created_at` timestamp NOT NULL DEFAULT (now()),
-	CONSTRAINT `access_log_id` PRIMARY KEY(`id`)
-);
---> statement-breakpoint
+	`created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	CONSTRAINT `access_log_id` PRIMARY KEY(`id`,`created_at`)
+);--> statement-breakpoint
+CREATE TABLE `calendar_events` (
+	`id` int AUTO_INCREMENT NOT NULL,
+	`title` varchar(255) NOT NULL,
+	`description` text,
+	`start_datetime` datetime NOT NULL,
+	`end_datetime` datetime NOT NULL,
+	`event_type` enum('in-person','online') NOT NULL,
+	`location` varchar(255),
+	`meet_link` varchar(500),
+	`attendees` json,
+	`time_zone` varchar(64),
+	`created_by` int,
+	`updated_by` int,
+	`created_at` timestamp DEFAULT (now()),
+	`updated_at` timestamp DEFAULT (now()) ON UPDATE CURRENT_TIMESTAMP,
+	CONSTRAINT `calendar_events_id` PRIMARY KEY(`id`)
+);--> statement-breakpoint
+CREATE TABLE `company_settings` (
+	`id` int AUTO_INCREMENT NOT NULL,
+	`name` varchar(150),
+	`email` varchar(150),
+	`website` varchar(255),
+	`work_start` time,
+	`work_end` time,
+	`late_grace_minutes` int DEFAULT 15,
+	`updated_at` timestamp DEFAULT (now()) ON UPDATE CURRENT_TIMESTAMP,
+	`updated_by` int,
+	CONSTRAINT `company_settings_id` PRIMARY KEY(`id`)
+);--> statement-breakpoint
 CREATE TABLE `culture_events` (
 	`id` int AUTO_INCREMENT NOT NULL,
 	`title` varchar(200) NOT NULL,
@@ -26,8 +56,7 @@ CREATE TABLE `culture_events` (
 	`created_by` int,
 	`updated_by` int,
 	CONSTRAINT `culture_events_id` PRIMARY KEY(`id`)
-);
---> statement-breakpoint
+);--> statement-breakpoint
 CREATE TABLE `departments` (
 	`id` int AUTO_INCREMENT NOT NULL,
 	`name` varchar(100) NOT NULL,
@@ -35,8 +64,7 @@ CREATE TABLE `departments` (
 	`created_at` timestamp DEFAULT (now()),
 	CONSTRAINT `departments_id` PRIMARY KEY(`id`),
 	CONSTRAINT `name` UNIQUE(`name`)
-);
---> statement-breakpoint
+);--> statement-breakpoint
 CREATE TABLE `designations` (
 	`id` int AUTO_INCREMENT NOT NULL,
 	`title` varchar(100) NOT NULL,
@@ -45,8 +73,22 @@ CREATE TABLE `designations` (
 	`created_at` timestamp DEFAULT (now()),
 	CONSTRAINT `designations_id` PRIMARY KEY(`id`),
 	CONSTRAINT `title` UNIQUE(`title`)
-);
---> statement-breakpoint
+);--> statement-breakpoint
+CREATE TABLE `documents` (
+	`id` int AUTO_INCREMENT NOT NULL,
+	`type` enum('file','folder') NOT NULL DEFAULT 'file',
+	`title` varchar(200) NOT NULL,
+	`file_path` varchar(255),
+	`uploaded_by` int,
+	`is_active` boolean DEFAULT true,
+	`category` varchar(30),
+	`size_bytes` bigint,
+	`is_pinned` boolean DEFAULT false,
+	`parent_id` int,
+	`created_at` timestamp DEFAULT (now()),
+	`updated_at` timestamp NOT NULL DEFAULT (now()) ON UPDATE CURRENT_TIMESTAMP,
+	CONSTRAINT `documents_id` PRIMARY KEY(`id`)
+);--> statement-breakpoint
 CREATE TABLE `email_settings` (
 	`id` int AUTO_INCREMENT NOT NULL,
 	`employee_id` int NOT NULL,
@@ -64,19 +106,18 @@ CREATE TABLE `email_settings` (
 	`updated_by` int,
 	CONSTRAINT `email_settings_id` PRIMARY KEY(`id`),
 	CONSTRAINT `employee_id` UNIQUE(`employee_id`)
-);
---> statement-breakpoint
+);--> statement-breakpoint
 CREATE TABLE `employee_clock_pauses` (
 	`id` int AUTO_INCREMENT NOT NULL,
 	`clock_id` int NOT NULL,
 	`pause` timestamp DEFAULT (now()),
 	`resume` timestamp,
 	`reason` varchar(255),
+	`source` enum('manual','idle_auto') NOT NULL DEFAULT 'manual',
 	`created_at` timestamp DEFAULT (now()),
 	`updated_at` timestamp DEFAULT (now()) ON UPDATE CURRENT_TIMESTAMP,
 	CONSTRAINT `employee_clock_pauses_id` PRIMARY KEY(`id`)
-);
---> statement-breakpoint
+);--> statement-breakpoint
 CREATE TABLE `employee_compensation_history` (
 	`id` int AUTO_INCREMENT NOT NULL,
 	`employee_id` int NOT NULL,
@@ -88,8 +129,7 @@ CREATE TABLE `employee_compensation_history` (
 	`changed_by` int,
 	`created_at` timestamp DEFAULT (now()),
 	CONSTRAINT `employee_compensation_history_id` PRIMARY KEY(`id`)
-);
---> statement-breakpoint
+);--> statement-breakpoint
 CREATE TABLE `employee_daily_clock` (
 	`id` int AUTO_INCREMENT NOT NULL,
 	`employee_id` int NOT NULL,
@@ -98,12 +138,18 @@ CREATE TABLE `employee_daily_clock` (
 	`clock_date` date DEFAULT (curdate()),
 	`clock_in_lat` decimal(9,6),
 	`clock_in_lng` decimal(9,6),
+	`clock_out_lat` decimal(9,6),
+	`clock_out_lng` decimal(9,6),
+	`open_flag` tinyint GENERATED ALWAYS AS ((case when `clock_out` is null then 1 else null end)) STORED,
+	`clock_out_estimated` boolean NOT NULL DEFAULT false,
+	`source` enum('web','desktop') NOT NULL DEFAULT 'web',
+	`idle_prompt_started_at` timestamp,
+	`idle_prompt_response_seconds` int,
 	`created_at` timestamp DEFAULT (now()),
 	`updated_at` timestamp DEFAULT (now()) ON UPDATE CURRENT_TIMESTAMP,
 	CONSTRAINT `employee_daily_clock_id` PRIMARY KEY(`id`),
-	CONSTRAINT `unique_employee_day` UNIQUE(`employee_id`,`clock_date`)
-);
---> statement-breakpoint
+	CONSTRAINT `one_open_shift_per_employee` UNIQUE(`employee_id`,`open_flag`)
+);--> statement-breakpoint
 CREATE TABLE `employee_documents` (
 	`id` int AUTO_INCREMENT NOT NULL,
 	`emp_id` int NOT NULL,
@@ -111,8 +157,7 @@ CREATE TABLE `employee_documents` (
 	`name` varchar(100) NOT NULL,
 	`filename` varchar(255) NOT NULL,
 	CONSTRAINT `employee_documents_id` PRIMARY KEY(`id`)
-);
---> statement-breakpoint
+);--> statement-breakpoint
 CREATE TABLE `employee_offboarding` (
 	`id` int AUTO_INCREMENT NOT NULL,
 	`emp_id` int NOT NULL,
@@ -130,8 +175,7 @@ CREATE TABLE `employee_offboarding` (
 	`created_by` int,
 	`updated_by` int,
 	CONSTRAINT `employee_offboarding_id` PRIMARY KEY(`id`)
-);
---> statement-breakpoint
+);--> statement-breakpoint
 CREATE TABLE `employee_offboarding_tasks` (
 	`id` int AUTO_INCREMENT NOT NULL,
 	`offboarding_id` int NOT NULL,
@@ -146,45 +190,44 @@ CREATE TABLE `employee_offboarding_tasks` (
 	`created_by` int,
 	`updated_by` int,
 	CONSTRAINT `employee_offboarding_tasks_id` PRIMARY KEY(`id`)
-);
---> statement-breakpoint
+);--> statement-breakpoint
 CREATE TABLE `employee_onboarding_profile` (
 	`id` int AUTO_INCREMENT NOT NULL,
 	`name` varchar(100) NOT NULL,
-	`gender` enum('male','female','other','prefer_not_to_say'),
 	`dob` date,
+	`gender` enum('male','female','other','prefer_not_to_say'),
+	`nationality` varchar(40),
 	`email` varchar(150) NOT NULL,
 	`phone` varchar(20),
 	`current_address` varchar(60),
 	`permanent_address` varchar(60),
-	`emergency_contact` varchar(150),
-	`education_level` varchar(50),
-	`institution_name` varchar(50),
-	`field_of_study` varchar(50),
-	`graduation_date` date,
-	`previous_experience` text,
-	`is_active` boolean DEFAULT true,
-	`areas_of_interest` text,
 	`linkedin_url` varchar(255),
 	`github_url` varchar(255),
 	`portfolio_url` varchar(255),
-	`role` enum('intern','employee','admin') NOT NULL,
-	`additional_info` text,
-	`tech_stack` json,
-	`nda_path` varchar(255),
-	`citizenship_front_path` varchar(255),
-	`citizenship_back_path` varchar(255),
-	`pan_path` varchar(255),
-	`passout_certificate_path` varchar(255),
+	`education_info` json,
+	`previous_experience_info` json,
+	`emergency_contact_name` varchar(150),
+	`emergency_contact_relation` varchar(30),
+	`emergency_contact_phone` varchar(20),
+	`emergency_contact_email` varchar(150),
+	`emergency_contact_address` varchar(60),
 	`photo_path` varchar(255),
-	`designation` varchar(100),
+	`id_front_path` varchar(255),
+	`id_back_path` varchar(255),
+	`pan_front_path` varchar(255),
+	`pan_back_path` varchar(255),
+	`additional_document_path` varchar(255),
+	`contract_path` varchar(255),
+	`other_document_paths` json,
+	`confirmed` boolean DEFAULT false,
+	`is_active` boolean DEFAULT true,
+	`role` enum('intern','employee','admin') NOT NULL,
 	`source` varchar(20) NOT NULL DEFAULT 'manual',
 	`source_application_id` varchar(100),
 	CONSTRAINT `employee_onboarding_profile_id` PRIMARY KEY(`id`),
 	CONSTRAINT `email` UNIQUE(`email`),
 	CONSTRAINT `uq_onboarding_source_application` UNIQUE(`source_application_id`)
-);
---> statement-breakpoint
+);--> statement-breakpoint
 CREATE TABLE `employee_tax_profiles` (
 	`id` int AUTO_INCREMENT NOT NULL,
 	`panNo` varchar(50) NOT NULL,
@@ -195,8 +238,7 @@ CREATE TABLE `employee_tax_profiles` (
 	`tax_perc` decimal(5,2),
 	CONSTRAINT `employee_tax_profiles_id` PRIMARY KEY(`id`),
 	CONSTRAINT `uq_employee_tax_profiles_pan_month_year` UNIQUE(`panNo`,`month`,`year`)
-);
---> statement-breakpoint
+);--> statement-breakpoint
 CREATE TABLE `employees` (
 	`id` int AUTO_INCREMENT NOT NULL,
 	`name` varchar(100) NOT NULL,
@@ -204,7 +246,6 @@ CREATE TABLE `employees` (
 	`email` varchar(150) NOT NULL,
 	`secondary_email` varchar(150),
 	`phone` varchar(20),
-	`emergency_contact` varchar(150),
 	`profile_picture` varchar(255),
 	`designation` varchar(100),
 	`designation_id` int,
@@ -214,7 +255,6 @@ CREATE TABLE `employees` (
 	`start_date` date,
 	`dob` date,
 	`github_url` varchar(255),
-	`address` text,
 	`discord_username` varchar(100),
 	`panNo` varchar(50),
 	`timezone` varchar(50) DEFAULT 'UTC',
@@ -229,12 +269,32 @@ CREATE TABLE `employees` (
 	`two_factor_enabled` boolean NOT NULL DEFAULT false,
 	`two_factor_secret` varchar(255),
 	`two_factor_backup_codes` json,
+	`two_factor_prompt_dismissed_at` timestamp,
+	`welcome_seen_at` timestamp,
+	`employee_id` varchar(20),
+	`nationality` varchar(40),
+	`current_address` varchar(60),
+	`permanent_address` varchar(60),
+	`emergency_contact_name` varchar(150),
+	`emergency_contact_relation` varchar(30),
+	`emergency_contact_phone` varchar(20),
+	`emergency_contact_email` varchar(150),
+	`emergency_contact_address` varchar(60),
+	`work_location` enum('remote','onsite','hybrid') DEFAULT 'onsite',
+	`account_holder_name` varchar(100),
+	`account_number` varchar(50),
+	`bank_name` varchar(50),
+	`bank_branch_name` varchar(50),
+	`account_type` varchar(50),
+	`linkedin_url` varchar(255),
+	`portfolio_url` varchar(255),
+	`education_info` json,
+	`previous_experience_info` json,
 	CONSTRAINT `employees_id` PRIMARY KEY(`id`),
 	CONSTRAINT `email` UNIQUE(`email`),
 	CONSTRAINT `discord_username` UNIQUE(`discord_username`),
 	CONSTRAINT `panNo` UNIQUE(`panNo`)
-);
---> statement-breakpoint
+);--> statement-breakpoint
 CREATE TABLE `feedback_notes` (
 	`id` int AUTO_INCREMENT NOT NULL,
 	`from_employee_id` int NOT NULL,
@@ -245,16 +305,16 @@ CREATE TABLE `feedback_notes` (
 	`project_id` int,
 	`created_at` timestamp DEFAULT (now()),
 	CONSTRAINT `feedback_notes_id` PRIMARY KEY(`id`)
-);
---> statement-breakpoint
+);--> statement-breakpoint
 CREATE TABLE `forms_layout` (
 	`id` int AUTO_INCREMENT NOT NULL,
 	`name` varchar(255) NOT NULL,
 	`data` json NOT NULL,
+	`updated_at` timestamp NOT NULL DEFAULT (now()) ON UPDATE CURRENT_TIMESTAMP,
+	`updated_by` int,
 	CONSTRAINT `forms_layout_id` PRIMARY KEY(`id`),
 	CONSTRAINT `name` UNIQUE(`name`)
-);
---> statement-breakpoint
+);--> statement-breakpoint
 CREATE TABLE `goals` (
 	`id` int AUTO_INCREMENT NOT NULL,
 	`employee_id` int NOT NULL,
@@ -273,8 +333,7 @@ CREATE TABLE `goals` (
 	`created_at` timestamp DEFAULT (now()),
 	`updated_at` timestamp DEFAULT (now()) ON UPDATE CURRENT_TIMESTAMP,
 	CONSTRAINT `goals_id` PRIMARY KEY(`id`)
-);
---> statement-breakpoint
+);--> statement-breakpoint
 CREATE TABLE `google_settings` (
 	`id` int AUTO_INCREMENT NOT NULL,
 	`refresh_token` text,
@@ -285,8 +344,7 @@ CREATE TABLE `google_settings` (
 	`channel_expiry` datetime,
 	`updated_at` timestamp DEFAULT (now()) ON UPDATE CURRENT_TIMESTAMP,
 	CONSTRAINT `google_settings_id` PRIMARY KEY(`id`)
-);
---> statement-breakpoint
+);--> statement-breakpoint
 CREATE TABLE `holidays` (
 	`id` int AUTO_INCREMENT NOT NULL,
 	`name` varchar(150) NOT NULL,
@@ -299,8 +357,7 @@ CREATE TABLE `holidays` (
 	`updated_by` int,
 	CONSTRAINT `holidays_id` PRIMARY KEY(`id`),
 	CONSTRAINT `holiday_date` UNIQUE(`holiday_date`)
-);
---> statement-breakpoint
+);--> statement-breakpoint
 CREATE TABLE `inbox_categories` (
 	`id` int AUTO_INCREMENT NOT NULL,
 	`name` varchar(100) NOT NULL,
@@ -308,8 +365,7 @@ CREATE TABLE `inbox_categories` (
 	`created_by` int,
 	`created_at` timestamp NOT NULL DEFAULT (now()),
 	CONSTRAINT `inbox_categories_id` PRIMARY KEY(`id`)
-);
---> statement-breakpoint
+);--> statement-breakpoint
 CREATE TABLE `inbox_channel_members` (
 	`id` int AUTO_INCREMENT NOT NULL,
 	`channel_id` int NOT NULL,
@@ -319,8 +375,7 @@ CREATE TABLE `inbox_channel_members` (
 	`last_read_at` timestamp,
 	CONSTRAINT `inbox_channel_members_id` PRIMARY KEY(`id`),
 	CONSTRAINT `uq_ch_member` UNIQUE(`channel_id`,`employee_id`)
-);
---> statement-breakpoint
+);--> statement-breakpoint
 CREATE TABLE `inbox_channels` (
 	`id` int AUTO_INCREMENT NOT NULL,
 	`name` varchar(100) NOT NULL,
@@ -337,8 +392,7 @@ CREATE TABLE `inbox_channels` (
 	`category_id` int,
 	`is_private` tinyint NOT NULL DEFAULT 0,
 	CONSTRAINT `inbox_channels_id` PRIMARY KEY(`id`)
-);
---> statement-breakpoint
+);--> statement-breakpoint
 CREATE TABLE `inbox_dm_messages` (
 	`id` int AUTO_INCREMENT NOT NULL,
 	`from_employee_id` int NOT NULL,
@@ -350,8 +404,7 @@ CREATE TABLE `inbox_dm_messages` (
 	`updated_at` datetime NOT NULL DEFAULT (CURRENT_TIMESTAMP),
 	`deleted_at` datetime,
 	CONSTRAINT `inbox_dm_messages_id` PRIMARY KEY(`id`)
-);
---> statement-breakpoint
+);--> statement-breakpoint
 CREATE TABLE `inbox_message_reactions` (
 	`id` int AUTO_INCREMENT NOT NULL,
 	`message_id` int NOT NULL,
@@ -360,8 +413,7 @@ CREATE TABLE `inbox_message_reactions` (
 	`created_at` datetime NOT NULL DEFAULT (CURRENT_TIMESTAMP),
 	CONSTRAINT `inbox_message_reactions_id` PRIMARY KEY(`id`),
 	CONSTRAINT `uq_reaction` UNIQUE(`message_id`,`employee_id`,`emoji`)
-);
---> statement-breakpoint
+);--> statement-breakpoint
 CREATE TABLE `inbox_messages` (
 	`id` int AUTO_INCREMENT NOT NULL,
 	`channel_id` int NOT NULL,
@@ -376,8 +428,7 @@ CREATE TABLE `inbox_messages` (
 	`reply_to_content` varchar(500),
 	`reply_to_author` varchar(100),
 	CONSTRAINT `inbox_messages_id` PRIMARY KEY(`id`)
-);
---> statement-breakpoint
+);--> statement-breakpoint
 CREATE TABLE `inbox_notification_prefs` (
 	`id` int AUTO_INCREMENT NOT NULL,
 	`channel_id` int NOT NULL,
@@ -386,15 +437,13 @@ CREATE TABLE `inbox_notification_prefs` (
 	`muted_until` timestamp,
 	CONSTRAINT `inbox_notification_prefs_id` PRIMARY KEY(`id`),
 	CONSTRAINT `uq_notif_pref` UNIQUE(`channel_id`,`employee_id`)
-);
---> statement-breakpoint
+);--> statement-breakpoint
 CREATE TABLE `inbox_presence` (
 	`employee_id` int NOT NULL,
 	`status` enum('online','away','dnd','offline') NOT NULL DEFAULT 'offline',
 	`last_seen` datetime NOT NULL DEFAULT (CURRENT_TIMESTAMP),
 	CONSTRAINT `inbox_presence_employee_id` PRIMARY KEY(`employee_id`)
-);
---> statement-breakpoint
+);--> statement-breakpoint
 CREATE TABLE `inbox_saved_messages` (
 	`id` int AUTO_INCREMENT NOT NULL,
 	`employee_id` int NOT NULL,
@@ -402,8 +451,7 @@ CREATE TABLE `inbox_saved_messages` (
 	`saved_at` timestamp NOT NULL DEFAULT (now()),
 	CONSTRAINT `inbox_saved_messages_id` PRIMARY KEY(`id`),
 	CONSTRAINT `uq_employee_message` UNIQUE(`employee_id`,`message_id`)
-);
---> statement-breakpoint
+);--> statement-breakpoint
 CREATE TABLE `inbox_voice_presence` (
 	`id` int AUTO_INCREMENT NOT NULL,
 	`channel_id` int NOT NULL,
@@ -411,23 +459,102 @@ CREATE TABLE `inbox_voice_presence` (
 	`joined_at` datetime NOT NULL DEFAULT (CURRENT_TIMESTAMP),
 	CONSTRAINT `inbox_voice_presence_id` PRIMARY KEY(`id`),
 	CONSTRAINT `uq_voice_presence` UNIQUE(`channel_id`,`employee_id`)
-);
---> statement-breakpoint
+);--> statement-breakpoint
+CREATE TABLE `issue_activity` (
+	`id` int AUTO_INCREMENT NOT NULL,
+	`issue_id` int NOT NULL,
+	`actor_id` int,
+	`verb` varchar(20) NOT NULL,
+	`field` varchar(50),
+	`old_value` text,
+	`new_value` text,
+	`created_at` timestamp DEFAULT (now()),
+	CONSTRAINT `issue_activity_id` PRIMARY KEY(`id`)
+);--> statement-breakpoint
+CREATE TABLE `issue_attachments` (
+	`id` int AUTO_INCREMENT NOT NULL,
+	`issue_id` int NOT NULL,
+	`object_key` varchar(255) NOT NULL,
+	`file_name` varchar(255) NOT NULL,
+	`mime_type` varchar(100) NOT NULL,
+	`file_size` int NOT NULL,
+	`uploaded_by` int,
+	`created_at` timestamp DEFAULT (now()),
+	`company_id` int NOT NULL DEFAULT 1,
+	CONSTRAINT `issue_attachments_id` PRIMARY KEY(`id`)
+);--> statement-breakpoint
+CREATE TABLE `issue_comments` (
+	`id` int AUTO_INCREMENT NOT NULL,
+	`issue_id` int NOT NULL,
+	`body` text NOT NULL,
+	`created_by` int,
+	`created_at` timestamp DEFAULT (now()),
+	CONSTRAINT `issue_comments_id` PRIMARY KEY(`id`)
+);--> statement-breakpoint
+CREATE TABLE `issue_label_links` (
+	`issue_id` int NOT NULL,
+	`label_id` int NOT NULL,
+	CONSTRAINT `issue_label_links_pk` PRIMARY KEY(`issue_id`,`label_id`)
+);--> statement-breakpoint
+CREATE TABLE `issue_labels` (
+	`id` int AUTO_INCREMENT NOT NULL,
+	`project_id` int NOT NULL,
+	`name` varchar(50) NOT NULL,
+	`color` varchar(20) NOT NULL DEFAULT '#6b7280',
+	`created_at` timestamp DEFAULT (now()),
+	`company_id` int NOT NULL DEFAULT 1,
+	CONSTRAINT `issue_labels_id` PRIMARY KEY(`id`),
+	CONSTRAINT `unique_project_label_name` UNIQUE(`project_id`,`name`)
+);--> statement-breakpoint
+CREATE TABLE `issue_links` (
+	`id` int AUTO_INCREMENT NOT NULL,
+	`issue_id` int NOT NULL,
+	`linked_issue_id` int NOT NULL,
+	`link_type` enum('blocks','relates_to','duplicates') NOT NULL,
+	`created_by` int,
+	`created_at` timestamp DEFAULT (now()),
+	`company_id` int NOT NULL DEFAULT 1,
+	CONSTRAINT `issue_links_id` PRIMARY KEY(`id`),
+	CONSTRAINT `unique_issue_link` UNIQUE(`issue_id`,`linked_issue_id`,`link_type`)
+);--> statement-breakpoint
+CREATE TABLE `issues` (
+	`id` int AUTO_INCREMENT NOT NULL,
+	`project_id` int NOT NULL,
+	`title` varchar(200) NOT NULL,
+	`description` text,
+	`status` enum('backlog','todo','in_progress','done','cancelled') NOT NULL DEFAULT 'backlog',
+	`priority` enum('urgent','high','medium','low','none') NOT NULL DEFAULT 'none',
+	`assignee_id` int,
+	`module_id` int,
+	`milestone_id` int,
+	`due_date` date,
+	`sort_order` int NOT NULL DEFAULT 0,
+	`created_by` int,
+	`updated_by` int,
+	`created_at` timestamp DEFAULT (now()),
+	`updated_at` timestamp DEFAULT (now()) ON UPDATE CURRENT_TIMESTAMP,
+	`company_id` int NOT NULL DEFAULT 1,
+	`type` enum('epic','story','task','bug','subtask') NOT NULL DEFAULT 'task',
+	`parent_issue_id` int,
+	`sequence_number` int NOT NULL DEFAULT 0,
+	`start_date` date,
+	`completed_at` timestamp,
+	CONSTRAINT `issues_id` PRIMARY KEY(`id`)
+);--> statement-breakpoint
 CREATE TABLE `leave_balances` (
 	`id` int AUTO_INCREMENT NOT NULL,
 	`employee_id` int NOT NULL,
-	`leave_type` enum('sick','bereavement','maternity','paternity') NOT NULL,
-	`total` int DEFAULT 0,
-	`taken` int DEFAULT 0,
+	`leave_type` varchar(50) NOT NULL,
+	`total` decimal(5,1) DEFAULT '0',
+	`taken` decimal(5,1) DEFAULT '0',
 	`year` year NOT NULL,
 	CONSTRAINT `leave_balances_id` PRIMARY KEY(`id`),
 	CONSTRAINT `unique_balance` UNIQUE(`employee_id`,`leave_type`,`year`)
-);
---> statement-breakpoint
+);--> statement-breakpoint
 CREATE TABLE `leave_requests` (
 	`id` int AUTO_INCREMENT NOT NULL,
 	`employee_id` int NOT NULL,
-	`leave_type` enum('sick','bereavement','maternity','paternity','casual','annual') NOT NULL,
+	`leave_type` varchar(50) NOT NULL,
 	`start_date` date NOT NULL,
 	`end_date` date NOT NULL,
 	`reason` text,
@@ -439,8 +566,22 @@ CREATE TABLE `leave_requests` (
 	`created_by` int,
 	`updated_by` int,
 	CONSTRAINT `leave_requests_id` PRIMARY KEY(`id`)
-);
---> statement-breakpoint
+);--> statement-breakpoint
+CREATE TABLE `leave_types` (
+	`key` varchar(50) NOT NULL,
+	`name` varchar(80) NOT NULL,
+	`accrual` enum('monthly','yearly','per_leave','none') NOT NULL DEFAULT 'monthly',
+	`days` decimal(5,1) NOT NULL DEFAULT '0',
+	`carry_over` enum('all','limit','none') NOT NULL DEFAULT 'none',
+	`carry_over_limit` decimal(5,1),
+	`paid` boolean NOT NULL DEFAULT true,
+	`applies_to` enum('all','female','male') NOT NULL DEFAULT 'all',
+	`active` boolean NOT NULL DEFAULT true,
+	`sort_order` int NOT NULL DEFAULT 0,
+	`created_at` timestamp DEFAULT (now()),
+	`updated_at` timestamp DEFAULT (now()) ON UPDATE CURRENT_TIMESTAMP,
+	CONSTRAINT `leave_types_key` PRIMARY KEY(`key`)
+);--> statement-breakpoint
 CREATE TABLE `login_history` (
 	`id` int AUTO_INCREMENT NOT NULL,
 	`employee_id` int,
@@ -451,8 +592,7 @@ CREATE TABLE `login_history` (
 	`failure_reason` varchar(50),
 	`created_at` timestamp NOT NULL DEFAULT (now()),
 	CONSTRAINT `login_history_id` PRIMARY KEY(`id`)
-);
---> statement-breakpoint
+);--> statement-breakpoint
 CREATE TABLE `meetings` (
 	`id` int AUTO_INCREMENT NOT NULL,
 	`title` varchar(255) NOT NULL,
@@ -462,6 +602,7 @@ CREATE TABLE `meetings` (
 	`attendees` json,
 	`google_event_id` varchar(255),
 	`meet_link` varchar(500),
+	`time_zone` varchar(64),
 	`status` enum('scheduled','cancelled') NOT NULL DEFAULT 'scheduled',
 	`created_by` int,
 	`updated_by` int,
@@ -469,8 +610,7 @@ CREATE TABLE `meetings` (
 	`updated_at` timestamp DEFAULT (now()) ON UPDATE CURRENT_TIMESTAMP,
 	CONSTRAINT `meetings_id` PRIMARY KEY(`id`),
 	CONSTRAINT `uq_google_event` UNIQUE(`google_event_id`)
-);
---> statement-breakpoint
+);--> statement-breakpoint
 CREATE TABLE `milestones` (
 	`id` int AUTO_INCREMENT NOT NULL,
 	`project_id` int NOT NULL,
@@ -478,9 +618,31 @@ CREATE TABLE `milestones` (
 	`due_date` date NOT NULL,
 	`status` enum('pending','in_progress','completed') DEFAULT 'pending',
 	`created_at` timestamp DEFAULT (now()),
+	`company_id` int NOT NULL DEFAULT 1,
 	CONSTRAINT `milestones_id` PRIMARY KEY(`id`)
-);
---> statement-breakpoint
+);--> statement-breakpoint
+CREATE TABLE `module_members` (
+	`id` int AUTO_INCREMENT NOT NULL,
+	`module_id` int NOT NULL,
+	`employee_id` int NOT NULL,
+	`assigned_at` timestamp DEFAULT (now()),
+	`company_id` int NOT NULL DEFAULT 1,
+	CONSTRAINT `module_members_id` PRIMARY KEY(`id`),
+	CONSTRAINT `unique_module_member` UNIQUE(`module_id`,`employee_id`)
+);--> statement-breakpoint
+CREATE TABLE `modules` (
+	`id` int AUTO_INCREMENT NOT NULL,
+	`project_id` int NOT NULL,
+	`name` varchar(200) NOT NULL,
+	`description` text,
+	`start_date` date,
+	`target_date` date NOT NULL,
+	`status` enum('backlog','planned','in_progress','completed','cancelled') NOT NULL DEFAULT 'backlog',
+	`lead_id` int,
+	`created_at` timestamp DEFAULT (now()),
+	`company_id` int NOT NULL DEFAULT 1,
+	CONSTRAINT `modules_id` PRIMARY KEY(`id`)
+);--> statement-breakpoint
 CREATE TABLE `monthly_reports` (
 	`id` int AUTO_INCREMENT NOT NULL,
 	`employee_id` int NOT NULL,
@@ -493,8 +655,7 @@ CREATE TABLE `monthly_reports` (
 	`notes` text,
 	`submitted_at` timestamp DEFAULT (now()),
 	CONSTRAINT `monthly_reports_id` PRIMARY KEY(`id`)
-);
---> statement-breakpoint
+);--> statement-breakpoint
 CREATE TABLE `notification_preferences` (
 	`id` int AUTO_INCREMENT NOT NULL,
 	`employee_id` int NOT NULL,
@@ -506,8 +667,7 @@ CREATE TABLE `notification_preferences` (
 	`updated_by` int,
 	CONSTRAINT `notification_preferences_id` PRIMARY KEY(`id`),
 	CONSTRAINT `uq_notification_preferences_employee_type` UNIQUE(`employee_id`,`notification_type`)
-);
---> statement-breakpoint
+);--> statement-breakpoint
 CREATE TABLE `operation_log` (
 	`id` bigint AUTO_INCREMENT NOT NULL,
 	`trace_id` varchar(36) NOT NULL,
@@ -515,10 +675,9 @@ CREATE TABLE `operation_log` (
 	`operation` varchar(100) NOT NULL,
 	`status` varchar(20) NOT NULL,
 	`metadata` json,
-	`created_at` timestamp NOT NULL DEFAULT (now()),
-	CONSTRAINT `operation_log_id` PRIMARY KEY(`id`)
-);
---> statement-breakpoint
+	`created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	CONSTRAINT `operation_log_id` PRIMARY KEY(`id`,`created_at`)
+);--> statement-breakpoint
 CREATE TABLE `otp_codes` (
 	`id` int AUTO_INCREMENT NOT NULL,
 	`employee_id` int NOT NULL,
@@ -532,19 +691,30 @@ CREATE TABLE `otp_codes` (
 	`created_by` int,
 	`updated_by` int,
 	CONSTRAINT `otp_codes_id` PRIMARY KEY(`id`)
-);
---> statement-breakpoint
+);--> statement-breakpoint
+CREATE TABLE `overtime_request_sessions` (
+	`id` int AUTO_INCREMENT NOT NULL,
+	`overtime_request_id` int NOT NULL,
+	`clock_id` int NOT NULL,
+	`created_at` timestamp DEFAULT (now()),
+	CONSTRAINT `overtime_request_sessions_id` PRIMARY KEY(`id`)
+);--> statement-breakpoint
 CREATE TABLE `overtime_requests` (
 	`id` int AUTO_INCREMENT NOT NULL,
 	`employee_id` int NOT NULL,
 	`project_id` int,
 	`work_date` date NOT NULL,
+	`request_type` enum('planned','worked') NOT NULL DEFAULT 'worked',
 	`hours` decimal(4,2) NOT NULL,
 	`reason` text NOT NULL,
-	`approved_by_name` varchar(150) NOT NULL,
+	`approved_by_name` varchar(150),
 	`status` enum('pending','approved','rejected') DEFAULT 'pending',
 	`reviewed_by` int,
 	`reviewed_at` timestamp,
+	`approved_despite_mismatch` boolean NOT NULL DEFAULT false,
+	`actual_hours` decimal(4,2),
+	`reconciled_at` timestamp,
+	`reconciled_by` int,
 	`hourly_rate` decimal(12,2),
 	`overtime_rate` decimal(12,2),
 	`amount` decimal(12,2),
@@ -553,8 +723,7 @@ CREATE TABLE `overtime_requests` (
 	`created_by` int,
 	`updated_by` int,
 	CONSTRAINT `overtime_requests_id` PRIMARY KEY(`id`)
-);
---> statement-breakpoint
+);--> statement-breakpoint
 CREATE TABLE `password_reset_tokens` (
 	`id` int AUTO_INCREMENT NOT NULL,
 	`employee_id` int NOT NULL,
@@ -567,8 +736,7 @@ CREATE TABLE `password_reset_tokens` (
 	`updated_by` int,
 	CONSTRAINT `password_reset_tokens_id` PRIMARY KEY(`id`),
 	CONSTRAINT `token` UNIQUE(`token`)
-);
---> statement-breakpoint
+);--> statement-breakpoint
 CREATE TABLE `payroll_adjustments` (
 	`id` int AUTO_INCREMENT NOT NULL,
 	`employee_id` int NOT NULL,
@@ -582,8 +750,7 @@ CREATE TABLE `payroll_adjustments` (
 	`notes` text,
 	`created_at` timestamp DEFAULT (now()),
 	CONSTRAINT `payroll_adjustments_id` PRIMARY KEY(`id`)
-);
---> statement-breakpoint
+);--> statement-breakpoint
 CREATE TABLE `performance_reviews` (
 	`id` int AUTO_INCREMENT NOT NULL,
 	`employee_id` int NOT NULL,
@@ -603,55 +770,26 @@ CREATE TABLE `performance_reviews` (
 	`updated_by` int,
 	CONSTRAINT `performance_reviews_id` PRIMARY KEY(`id`),
 	CONSTRAINT `unique_review_period` UNIQUE(`employee_id`,`review_period`)
-);
---> statement-breakpoint
-CREATE TABLE `policies` (
-	`id` int AUTO_INCREMENT NOT NULL,
-	`type` varchar(50) NOT NULL,
-	`title` varchar(200) NOT NULL,
-	`file_path` varchar(255) NOT NULL,
-	`version` int NOT NULL DEFAULT 1,
-	`uploaded_by` int,
-	`is_active` boolean DEFAULT true,
-	`created_at` timestamp DEFAULT (now()),
-	`category` varchar(30) NOT NULL DEFAULT 'policy',
-	`is_pinned` boolean DEFAULT false,
-	CONSTRAINT `policies_id` PRIMARY KEY(`id`)
-);
---> statement-breakpoint
-CREATE TABLE `policy_acknowledgements` (
-	`id` int AUTO_INCREMENT NOT NULL,
-	`policy_id` int NOT NULL,
-	`employee_id` int NOT NULL,
-	`signed_file_path` varchar(255) NOT NULL,
-	`status` enum('pending','approved','rejected') DEFAULT 'pending',
-	`rejection_reason` text,
-	`submitted_at` timestamp DEFAULT (now()),
-	`reviewed_by` int,
-	`reviewed_at` timestamp,
-	CONSTRAINT `policy_acknowledgements_id` PRIMARY KEY(`id`),
-	CONSTRAINT `unique_policy_employee` UNIQUE(`policy_id`,`employee_id`)
-);
---> statement-breakpoint
+);--> statement-breakpoint
 CREATE TABLE `project_assignments` (
 	`id` int AUTO_INCREMENT NOT NULL,
 	`project_id` int NOT NULL,
 	`employee_id` int NOT NULL,
-	`role` varchar(100) NOT NULL DEFAULT 'developer',
+	`role` varchar(100) NOT NULL DEFAULT 'member',
 	`assigned_at` timestamp DEFAULT (now()),
+	`company_id` int NOT NULL DEFAULT 1,
 	CONSTRAINT `project_assignments_id` PRIMARY KEY(`id`),
 	CONSTRAINT `unique_assignment` UNIQUE(`project_id`,`employee_id`)
-);
---> statement-breakpoint
+);--> statement-breakpoint
 CREATE TABLE `project_services` (
 	`id` int AUTO_INCREMENT NOT NULL,
 	`project_id` int NOT NULL,
 	`service_key` varchar(50) NOT NULL,
 	`assigned_at` timestamp DEFAULT (now()),
+	`company_id` int NOT NULL DEFAULT 1,
 	CONSTRAINT `project_services_id` PRIMARY KEY(`id`),
 	CONSTRAINT `unique_project_service` UNIQUE(`project_id`,`service_key`)
-);
---> statement-breakpoint
+);--> statement-breakpoint
 CREATE TABLE `project_todos` (
 	`id` int AUTO_INCREMENT NOT NULL,
 	`project_id` int NOT NULL,
@@ -665,8 +803,7 @@ CREATE TABLE `project_todos` (
 	`created_at` timestamp DEFAULT (now()),
 	`updated_at` timestamp DEFAULT (now()) ON UPDATE CURRENT_TIMESTAMP,
 	CONSTRAINT `project_todos_id` PRIMARY KEY(`id`)
-);
---> statement-breakpoint
+);--> statement-breakpoint
 CREATE TABLE `projects` (
 	`id` int AUTO_INCREMENT NOT NULL,
 	`name` varchar(150) NOT NULL,
@@ -677,15 +814,19 @@ CREATE TABLE `projects` (
 	`roadmap_key` varchar(50),
 	`roadmap_label` varchar(100),
 	`public_link` varchar(255),
+	`plane_project_id` varchar(36),
 	`start_date` date,
 	`expected_end_date` date,
 	`created_at` timestamp DEFAULT (now()),
 	`updated_at` timestamp DEFAULT (now()) ON UPDATE CURRENT_TIMESTAMP,
 	`created_by` int,
 	`updated_by` int,
-	CONSTRAINT `projects_id` PRIMARY KEY(`id`)
-);
---> statement-breakpoint
+	`company_id` int NOT NULL DEFAULT 1,
+	`code` varchar(10),
+	`issue_counter` int NOT NULL DEFAULT 0,
+	CONSTRAINT `projects_id` PRIMARY KEY(`id`),
+	CONSTRAINT `unique_project_code` UNIQUE(`code`)
+);--> statement-breakpoint
 CREATE TABLE `servers` (
 	`id` int AUTO_INCREMENT NOT NULL,
 	`project_id` int,
@@ -701,8 +842,7 @@ CREATE TABLE `servers` (
 	`created_by` int,
 	`updated_by` int,
 	CONSTRAINT `servers_id` PRIMARY KEY(`id`)
-);
---> statement-breakpoint
+);--> statement-breakpoint
 CREATE TABLE `service_credentials` (
 	`id` int AUTO_INCREMENT NOT NULL,
 	`employee_id` int NOT NULL,
@@ -716,8 +856,13 @@ CREATE TABLE `service_credentials` (
 	`updated_by` int,
 	CONSTRAINT `service_credentials_id` PRIMARY KEY(`id`),
 	CONSTRAINT `unique_employee_service` UNIQUE(`employee_id`,`service_name`)
-);
---> statement-breakpoint
+);--> statement-breakpoint
+CREATE TABLE `sign_in_domains` (
+	`domain` varchar(255) NOT NULL,
+	`created_at` timestamp DEFAULT (now()),
+	`created_by` int,
+	CONSTRAINT `sign_in_domains_domain` PRIMARY KEY(`domain`)
+);--> statement-breakpoint
 CREATE TABLE `standups` (
 	`id` int AUTO_INCREMENT NOT NULL,
 	`employee_id` int NOT NULL,
@@ -734,8 +879,7 @@ CREATE TABLE `standups` (
 	`updated_by` int,
 	CONSTRAINT `standups_id` PRIMARY KEY(`id`),
 	CONSTRAINT `unique_employee_standup_date` UNIQUE(`employee_id`,`standup_date`)
-);
---> statement-breakpoint
+);--> statement-breakpoint
 CREATE TABLE `trusted_devices` (
 	`id` int AUTO_INCREMENT NOT NULL,
 	`employee_id` int NOT NULL,
@@ -747,8 +891,7 @@ CREATE TABLE `trusted_devices` (
 	`last_used_at` timestamp NOT NULL DEFAULT (now()),
 	CONSTRAINT `trusted_devices_id` PRIMARY KEY(`id`),
 	CONSTRAINT `uq_trusted_devices_token_hash` UNIQUE(`token_hash`)
-);
---> statement-breakpoint
+);--> statement-breakpoint
 CREATE TABLE `two_factor_email_tokens` (
 	`id` int AUTO_INCREMENT NOT NULL,
 	`employee_id` int NOT NULL,
@@ -757,8 +900,7 @@ CREATE TABLE `two_factor_email_tokens` (
 	`used_at` timestamp,
 	`created_at` timestamp NOT NULL DEFAULT (now()),
 	CONSTRAINT `two_factor_email_tokens_id` PRIMARY KEY(`id`)
-);
---> statement-breakpoint
+);--> statement-breakpoint
 CREATE TABLE `weekly_reports` (
 	`id` int AUTO_INCREMENT NOT NULL,
 	`employee_id` int NOT NULL,
@@ -770,12 +912,15 @@ CREATE TABLE `weekly_reports` (
 	`notes` text,
 	`submitted_at` timestamp DEFAULT (now()),
 	CONSTRAINT `weekly_reports_id` PRIMARY KEY(`id`)
-);
---> statement-breakpoint
+);--> statement-breakpoint
+ALTER TABLE `calendar_events` ADD CONSTRAINT `calendar_events_created_by_employees_id_fk` FOREIGN KEY (`created_by`) REFERENCES `employees`(`id`) ON DELETE set null ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE `calendar_events` ADD CONSTRAINT `calendar_events_updated_by_employees_id_fk` FOREIGN KEY (`updated_by`) REFERENCES `employees`(`id`) ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE `culture_events` ADD CONSTRAINT `culture_events_employee_id_employees_id_fk` FOREIGN KEY (`employee_id`) REFERENCES `employees`(`id`) ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE `culture_events` ADD CONSTRAINT `culture_events_created_by_employees_id_fk` FOREIGN KEY (`created_by`) REFERENCES `employees`(`id`) ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE `culture_events` ADD CONSTRAINT `culture_events_updated_by_employees_id_fk` FOREIGN KEY (`updated_by`) REFERENCES `employees`(`id`) ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE `designations` ADD CONSTRAINT `designations_department_id_departments_id_fk` FOREIGN KEY (`department_id`) REFERENCES `departments`(`id`) ON DELETE set null ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE `documents` ADD CONSTRAINT `documents_uploaded_by_employees_id_fk` FOREIGN KEY (`uploaded_by`) REFERENCES `employees`(`id`) ON DELETE set null ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE `documents` ADD CONSTRAINT `documents_parent_id_documents_id_fk` FOREIGN KEY (`parent_id`) REFERENCES `documents`(`id`) ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE `email_settings` ADD CONSTRAINT `email_settings_employee_id_employees_id_fk` FOREIGN KEY (`employee_id`) REFERENCES `employees`(`id`) ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE `email_settings` ADD CONSTRAINT `email_settings_created_by_employees_id_fk` FOREIGN KEY (`created_by`) REFERENCES `employees`(`id`) ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE `email_settings` ADD CONSTRAINT `email_settings_updated_by_employees_id_fk` FOREIGN KEY (`updated_by`) REFERENCES `employees`(`id`) ON DELETE set null ON UPDATE no action;--> statement-breakpoint
@@ -795,6 +940,7 @@ ALTER TABLE `employees` ADD CONSTRAINT `employees_ibfk_1` FOREIGN KEY (`manager_
 ALTER TABLE `feedback_notes` ADD CONSTRAINT `feedback_notes_from_employee_id_employees_id_fk` FOREIGN KEY (`from_employee_id`) REFERENCES `employees`(`id`) ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE `feedback_notes` ADD CONSTRAINT `feedback_notes_to_employee_id_employees_id_fk` FOREIGN KEY (`to_employee_id`) REFERENCES `employees`(`id`) ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE `feedback_notes` ADD CONSTRAINT `feedback_notes_project_id_projects_id_fk` FOREIGN KEY (`project_id`) REFERENCES `projects`(`id`) ON DELETE set null ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE `forms_layout` ADD CONSTRAINT `forms_layout_updated_by_employees_id_fk` FOREIGN KEY (`updated_by`) REFERENCES `employees`(`id`) ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE `goals` ADD CONSTRAINT `goals_employee_id_employees_id_fk` FOREIGN KEY (`employee_id`) REFERENCES `employees`(`id`) ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE `goals` ADD CONSTRAINT `goals_created_by_employees_id_fk` FOREIGN KEY (`created_by`) REFERENCES `employees`(`id`) ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE `goals` ADD CONSTRAINT `goals_updated_by_employees_id_fk` FOREIGN KEY (`updated_by`) REFERENCES `employees`(`id`) ON DELETE set null ON UPDATE no action;--> statement-breakpoint
@@ -814,6 +960,25 @@ ALTER TABLE `inbox_notification_prefs` ADD CONSTRAINT `inbox_notification_prefs_
 ALTER TABLE `inbox_presence` ADD CONSTRAINT `inbox_presence_employee_id_employees_id_fk` FOREIGN KEY (`employee_id`) REFERENCES `employees`(`id`) ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE `inbox_voice_presence` ADD CONSTRAINT `inbox_voice_presence_channel_id_inbox_channels_id_fk` FOREIGN KEY (`channel_id`) REFERENCES `inbox_channels`(`id`) ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE `inbox_voice_presence` ADD CONSTRAINT `inbox_voice_presence_employee_id_employees_id_fk` FOREIGN KEY (`employee_id`) REFERENCES `employees`(`id`) ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE `issue_activity` ADD CONSTRAINT `issue_activity_issue_id_issues_id_fk` FOREIGN KEY (`issue_id`) REFERENCES `issues`(`id`) ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE `issue_activity` ADD CONSTRAINT `issue_activity_actor_id_employees_id_fk` FOREIGN KEY (`actor_id`) REFERENCES `employees`(`id`) ON DELETE set null ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE `issue_attachments` ADD CONSTRAINT `issue_attachments_issue_id_issues_id_fk` FOREIGN KEY (`issue_id`) REFERENCES `issues`(`id`) ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE `issue_attachments` ADD CONSTRAINT `issue_attachments_uploaded_by_employees_id_fk` FOREIGN KEY (`uploaded_by`) REFERENCES `employees`(`id`) ON DELETE set null ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE `issue_comments` ADD CONSTRAINT `issue_comments_issue_id_issues_id_fk` FOREIGN KEY (`issue_id`) REFERENCES `issues`(`id`) ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE `issue_comments` ADD CONSTRAINT `issue_comments_created_by_employees_id_fk` FOREIGN KEY (`created_by`) REFERENCES `employees`(`id`) ON DELETE set null ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE `issue_label_links` ADD CONSTRAINT `issue_label_links_issue_id_issues_id_fk` FOREIGN KEY (`issue_id`) REFERENCES `issues`(`id`) ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE `issue_label_links` ADD CONSTRAINT `issue_label_links_label_id_issue_labels_id_fk` FOREIGN KEY (`label_id`) REFERENCES `issue_labels`(`id`) ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE `issue_labels` ADD CONSTRAINT `issue_labels_project_id_projects_id_fk` FOREIGN KEY (`project_id`) REFERENCES `projects`(`id`) ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE `issue_links` ADD CONSTRAINT `issue_links_issue_id_issues_id_fk` FOREIGN KEY (`issue_id`) REFERENCES `issues`(`id`) ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE `issue_links` ADD CONSTRAINT `issue_links_linked_issue_id_issues_id_fk` FOREIGN KEY (`linked_issue_id`) REFERENCES `issues`(`id`) ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE `issue_links` ADD CONSTRAINT `issue_links_created_by_employees_id_fk` FOREIGN KEY (`created_by`) REFERENCES `employees`(`id`) ON DELETE set null ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE `issues` ADD CONSTRAINT `issues_project_id_projects_id_fk` FOREIGN KEY (`project_id`) REFERENCES `projects`(`id`) ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE `issues` ADD CONSTRAINT `issues_assignee_id_employees_id_fk` FOREIGN KEY (`assignee_id`) REFERENCES `employees`(`id`) ON DELETE set null ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE `issues` ADD CONSTRAINT `issues_module_id_modules_id_fk` FOREIGN KEY (`module_id`) REFERENCES `modules`(`id`) ON DELETE set null ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE `issues` ADD CONSTRAINT `issues_milestone_id_milestones_id_fk` FOREIGN KEY (`milestone_id`) REFERENCES `milestones`(`id`) ON DELETE set null ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE `issues` ADD CONSTRAINT `issues_created_by_employees_id_fk` FOREIGN KEY (`created_by`) REFERENCES `employees`(`id`) ON DELETE set null ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE `issues` ADD CONSTRAINT `issues_updated_by_employees_id_fk` FOREIGN KEY (`updated_by`) REFERENCES `employees`(`id`) ON DELETE set null ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE `issues` ADD CONSTRAINT `issues_parent_issue_id_issues_id_fk` FOREIGN KEY (`parent_issue_id`) REFERENCES `issues`(`id`) ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE `leave_balances` ADD CONSTRAINT `leave_balances_employee_id_employees_id_fk` FOREIGN KEY (`employee_id`) REFERENCES `employees`(`id`) ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE `leave_requests` ADD CONSTRAINT `leave_requests_employee_id_employees_id_fk` FOREIGN KEY (`employee_id`) REFERENCES `employees`(`id`) ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE `leave_requests` ADD CONSTRAINT `leave_requests_reviewed_by_employees_id_fk` FOREIGN KEY (`reviewed_by`) REFERENCES `employees`(`id`) ON DELETE set null ON UPDATE no action;--> statement-breakpoint
@@ -823,12 +988,19 @@ ALTER TABLE `login_history` ADD CONSTRAINT `login_history_employee_id_employees_
 ALTER TABLE `meetings` ADD CONSTRAINT `meetings_created_by_employees_id_fk` FOREIGN KEY (`created_by`) REFERENCES `employees`(`id`) ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE `meetings` ADD CONSTRAINT `meetings_updated_by_employees_id_fk` FOREIGN KEY (`updated_by`) REFERENCES `employees`(`id`) ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE `milestones` ADD CONSTRAINT `milestones_project_id_projects_id_fk` FOREIGN KEY (`project_id`) REFERENCES `projects`(`id`) ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE `module_members` ADD CONSTRAINT `module_members_module_id_modules_id_fk` FOREIGN KEY (`module_id`) REFERENCES `modules`(`id`) ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE `module_members` ADD CONSTRAINT `module_members_employee_id_employees_id_fk` FOREIGN KEY (`employee_id`) REFERENCES `employees`(`id`) ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE `modules` ADD CONSTRAINT `modules_project_id_projects_id_fk` FOREIGN KEY (`project_id`) REFERENCES `projects`(`id`) ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE `modules` ADD CONSTRAINT `modules_lead_id_employees_id_fk` FOREIGN KEY (`lead_id`) REFERENCES `employees`(`id`) ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE `monthly_reports` ADD CONSTRAINT `monthly_reports_employee_id_employees_id_fk` FOREIGN KEY (`employee_id`) REFERENCES `employees`(`id`) ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE `notification_preferences` ADD CONSTRAINT `notification_preferences_employee_id_employees_id_fk` FOREIGN KEY (`employee_id`) REFERENCES `employees`(`id`) ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE `otp_codes` ADD CONSTRAINT `otp_codes_employee_id_employees_id_fk` FOREIGN KEY (`employee_id`) REFERENCES `employees`(`id`) ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE `overtime_request_sessions` ADD CONSTRAINT `ot_req_sessions_request_fk` FOREIGN KEY (`overtime_request_id`) REFERENCES `overtime_requests`(`id`) ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE `overtime_request_sessions` ADD CONSTRAINT `ot_req_sessions_clock_fk` FOREIGN KEY (`clock_id`) REFERENCES `employee_daily_clock`(`id`) ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE `overtime_requests` ADD CONSTRAINT `overtime_requests_employee_id_employees_id_fk` FOREIGN KEY (`employee_id`) REFERENCES `employees`(`id`) ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE `overtime_requests` ADD CONSTRAINT `overtime_requests_project_id_projects_id_fk` FOREIGN KEY (`project_id`) REFERENCES `projects`(`id`) ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE `overtime_requests` ADD CONSTRAINT `overtime_requests_reviewed_by_employees_id_fk` FOREIGN KEY (`reviewed_by`) REFERENCES `employees`(`id`) ON DELETE set null ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE `overtime_requests` ADD CONSTRAINT `overtime_requests_reconciled_by_employees_id_fk` FOREIGN KEY (`reconciled_by`) REFERENCES `employees`(`id`) ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE `overtime_requests` ADD CONSTRAINT `overtime_requests_created_by_employees_id_fk` FOREIGN KEY (`created_by`) REFERENCES `employees`(`id`) ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE `overtime_requests` ADD CONSTRAINT `overtime_requests_updated_by_employees_id_fk` FOREIGN KEY (`updated_by`) REFERENCES `employees`(`id`) ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE `password_reset_tokens` ADD CONSTRAINT `password_reset_tokens_employee_id_employees_id_fk` FOREIGN KEY (`employee_id`) REFERENCES `employees`(`id`) ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
@@ -838,10 +1010,6 @@ ALTER TABLE `payroll_adjustments` ADD CONSTRAINT `payroll_adjustments_employee_i
 ALTER TABLE `performance_reviews` ADD CONSTRAINT `performance_reviews_employee_id_employees_id_fk` FOREIGN KEY (`employee_id`) REFERENCES `employees`(`id`) ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE `performance_reviews` ADD CONSTRAINT `performance_reviews_reviewer_id_employees_id_fk` FOREIGN KEY (`reviewer_id`) REFERENCES `employees`(`id`) ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE `performance_reviews` ADD CONSTRAINT `performance_reviews_updated_by_employees_id_fk` FOREIGN KEY (`updated_by`) REFERENCES `employees`(`id`) ON DELETE set null ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE `policies` ADD CONSTRAINT `policies_uploaded_by_employees_id_fk` FOREIGN KEY (`uploaded_by`) REFERENCES `employees`(`id`) ON DELETE set null ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE `policy_acknowledgements` ADD CONSTRAINT `policy_acknowledgements_policy_id_policies_id_fk` FOREIGN KEY (`policy_id`) REFERENCES `policies`(`id`) ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE `policy_acknowledgements` ADD CONSTRAINT `policy_acknowledgements_employee_id_employees_id_fk` FOREIGN KEY (`employee_id`) REFERENCES `employees`(`id`) ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE `policy_acknowledgements` ADD CONSTRAINT `policy_acknowledgements_reviewed_by_employees_id_fk` FOREIGN KEY (`reviewed_by`) REFERENCES `employees`(`id`) ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE `project_assignments` ADD CONSTRAINT `project_assignments_project_id_projects_id_fk` FOREIGN KEY (`project_id`) REFERENCES `projects`(`id`) ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE `project_assignments` ADD CONSTRAINT `project_assignments_employee_id_employees_id_fk` FOREIGN KEY (`employee_id`) REFERENCES `employees`(`id`) ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE `project_services` ADD CONSTRAINT `project_services_project_id_projects_id_fk` FOREIGN KEY (`project_id`) REFERENCES `projects`(`id`) ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
@@ -856,18 +1024,25 @@ ALTER TABLE `servers` ADD CONSTRAINT `servers_updated_by_employees_id_fk` FOREIG
 ALTER TABLE `service_credentials` ADD CONSTRAINT `service_credentials_employee_id_employees_id_fk` FOREIGN KEY (`employee_id`) REFERENCES `employees`(`id`) ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE `service_credentials` ADD CONSTRAINT `service_credentials_created_by_employees_id_fk` FOREIGN KEY (`created_by`) REFERENCES `employees`(`id`) ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE `service_credentials` ADD CONSTRAINT `service_credentials_updated_by_employees_id_fk` FOREIGN KEY (`updated_by`) REFERENCES `employees`(`id`) ON DELETE set null ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE `sign_in_domains` ADD CONSTRAINT `sign_in_domains_created_by_employees_id_fk` FOREIGN KEY (`created_by`) REFERENCES `employees`(`id`) ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE `standups` ADD CONSTRAINT `standups_employee_id_employees_id_fk` FOREIGN KEY (`employee_id`) REFERENCES `employees`(`id`) ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE `standups` ADD CONSTRAINT `standups_created_by_employees_id_fk` FOREIGN KEY (`created_by`) REFERENCES `employees`(`id`) ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE `standups` ADD CONSTRAINT `standups_updated_by_employees_id_fk` FOREIGN KEY (`updated_by`) REFERENCES `employees`(`id`) ON DELETE set null ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE `trusted_devices` ADD CONSTRAINT `trusted_devices_employee_id_employees_id_fk` FOREIGN KEY (`employee_id`) REFERENCES `employees`(`id`) ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE `two_factor_email_tokens` ADD CONSTRAINT `two_factor_email_tokens_employee_id_employees_id_fk` FOREIGN KEY (`employee_id`) REFERENCES `employees`(`id`) ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE `weekly_reports` ADD CONSTRAINT `weekly_reports_employee_id_employees_id_fk` FOREIGN KEY (`employee_id`) REFERENCES `employees`(`id`) ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+CREATE INDEX `idx_access_trace` ON `access_log` (`trace_id`);--> statement-breakpoint
+CREATE INDEX `idx_access_employee_created` ON `access_log` (`employee_id`,`created_at`);--> statement-breakpoint
+CREATE INDEX `idx_calendar_events_start` ON `calendar_events` (`start_datetime`);--> statement-breakpoint
+CREATE INDEX `idx_calendar_events_created_by` ON `calendar_events` (`created_by`);--> statement-breakpoint
 CREATE INDEX `employee_id` ON `culture_events` (`employee_id`);--> statement-breakpoint
 CREATE INDEX `idx_culture_events_date` ON `culture_events` (`event_date`);--> statement-breakpoint
 CREATE INDEX `department_id` ON `designations` (`department_id`);--> statement-breakpoint
+CREATE INDEX `uploaded_by` ON `documents` (`uploaded_by`);--> statement-breakpoint
 CREATE INDEX `clock_id` ON `employee_clock_pauses` (`clock_id`);--> statement-breakpoint
 CREATE INDEX `idx_employee_comp_history_employee` ON `employee_compensation_history` (`employee_id`,`effective_from`);--> statement-breakpoint
 CREATE INDEX `changed_by` ON `employee_compensation_history` (`changed_by`);--> statement-breakpoint
+CREATE INDEX `employee_daily_clock_employee_id_idx` ON `employee_daily_clock` (`employee_id`);--> statement-breakpoint
 CREATE INDEX `idx_employee_documents_emp_name` ON `employee_documents` (`emp_id`,`name`);--> statement-breakpoint
 CREATE INDEX `idx_employee_offboarding_emp_id` ON `employee_offboarding` (`emp_id`);--> statement-breakpoint
 CREATE INDEX `idx_employee_offboarding_tasks_offboarding_id` ON `employee_offboarding_tasks` (`offboarding_id`);--> statement-breakpoint
@@ -888,6 +1063,18 @@ CREATE INDEX `employee_id` ON `inbox_notification_prefs` (`employee_id`);--> sta
 CREATE INDEX `idx_employee_saved` ON `inbox_saved_messages` (`employee_id`);--> statement-breakpoint
 CREATE INDEX `idx_message_saved` ON `inbox_saved_messages` (`message_id`);--> statement-breakpoint
 CREATE INDEX `employee_id` ON `inbox_voice_presence` (`employee_id`);--> statement-breakpoint
+CREATE INDEX `idx_issue_activity_issue_id` ON `issue_activity` (`issue_id`);--> statement-breakpoint
+CREATE INDEX `idx_issue_attachments_issue_id` ON `issue_attachments` (`issue_id`);--> statement-breakpoint
+CREATE INDEX `idx_issue_comments_issue_id` ON `issue_comments` (`issue_id`);--> statement-breakpoint
+CREATE INDEX `idx_issue_label_links_label_id` ON `issue_label_links` (`label_id`);--> statement-breakpoint
+CREATE INDEX `idx_issue_labels_project_id` ON `issue_labels` (`project_id`);--> statement-breakpoint
+CREATE INDEX `idx_issue_links_issue_id` ON `issue_links` (`issue_id`);--> statement-breakpoint
+CREATE INDEX `idx_issue_links_linked_issue_id` ON `issue_links` (`linked_issue_id`);--> statement-breakpoint
+CREATE INDEX `idx_issues_project_id` ON `issues` (`project_id`);--> statement-breakpoint
+CREATE INDEX `idx_issues_status` ON `issues` (`status`);--> statement-breakpoint
+CREATE INDEX `idx_issues_assignee_id` ON `issues` (`assignee_id`);--> statement-breakpoint
+CREATE INDEX `idx_issues_company_id` ON `issues` (`company_id`);--> statement-breakpoint
+CREATE INDEX `idx_issues_parent_issue_id` ON `issues` (`parent_issue_id`);--> statement-breakpoint
 CREATE INDEX `employee_id` ON `leave_requests` (`employee_id`);--> statement-breakpoint
 CREATE INDEX `reviewed_by` ON `leave_requests` (`reviewed_by`);--> statement-breakpoint
 CREATE INDEX `idx_leave_requests_status_employee` ON `leave_requests` (`status`,`employee_id`);--> statement-breakpoint
@@ -896,9 +1083,16 @@ CREATE INDEX `idx_login_history_employee_created` ON `login_history` (`employee_
 CREATE INDEX `created_by` ON `meetings` (`created_by`);--> statement-breakpoint
 CREATE INDEX `project_id` ON `milestones` (`project_id`);--> statement-breakpoint
 CREATE INDEX `idx_milestones_status` ON `milestones` (`status`);--> statement-breakpoint
+CREATE INDEX `idx_module_members_employee_id` ON `module_members` (`employee_id`);--> statement-breakpoint
+CREATE INDEX `project_id` ON `modules` (`project_id`);--> statement-breakpoint
+CREATE INDEX `idx_modules_status` ON `modules` (`status`);--> statement-breakpoint
 CREATE INDEX `employee_id` ON `monthly_reports` (`employee_id`);--> statement-breakpoint
 CREATE INDEX `idx_notification_preferences_employee` ON `notification_preferences` (`employee_id`);--> statement-breakpoint
+CREATE INDEX `idx_operation_trace` ON `operation_log` (`trace_id`);--> statement-breakpoint
+CREATE INDEX `idx_operation_employee_created` ON `operation_log` (`employee_id`,`created_at`);--> statement-breakpoint
 CREATE INDEX `employee_id` ON `otp_codes` (`employee_id`);--> statement-breakpoint
+CREATE INDEX `overtime_request_id` ON `overtime_request_sessions` (`overtime_request_id`);--> statement-breakpoint
+CREATE INDEX `clock_id` ON `overtime_request_sessions` (`clock_id`);--> statement-breakpoint
 CREATE INDEX `employee_id` ON `overtime_requests` (`employee_id`);--> statement-breakpoint
 CREATE INDEX `project_id` ON `overtime_requests` (`project_id`);--> statement-breakpoint
 CREATE INDEX `reviewed_by` ON `overtime_requests` (`reviewed_by`);--> statement-breakpoint
@@ -908,19 +1102,24 @@ CREATE INDEX `employee_id` ON `password_reset_tokens` (`employee_id`);--> statem
 CREATE INDEX `employee_id` ON `payroll_adjustments` (`employee_id`);--> statement-breakpoint
 CREATE INDEX `reviewer_id` ON `performance_reviews` (`reviewer_id`);--> statement-breakpoint
 CREATE INDEX `idx_performance_reviews_status_employee` ON `performance_reviews` (`status`,`employee_id`);--> statement-breakpoint
-CREATE INDEX `uploaded_by` ON `policies` (`uploaded_by`);--> statement-breakpoint
-CREATE INDEX `employee_id` ON `policy_acknowledgements` (`employee_id`);--> statement-breakpoint
-CREATE INDEX `reviewed_by` ON `policy_acknowledgements` (`reviewed_by`);--> statement-breakpoint
-CREATE INDEX `idx_policy_ack_status` ON `policy_acknowledgements` (`status`);--> statement-breakpoint
 CREATE INDEX `employee_id` ON `project_assignments` (`employee_id`);--> statement-breakpoint
 CREATE INDEX `project_id` ON `project_todos` (`project_id`);--> statement-breakpoint
 CREATE INDEX `created_by` ON `project_todos` (`created_by`);--> statement-breakpoint
 CREATE INDEX `updated_by` ON `project_todos` (`updated_by`);--> statement-breakpoint
 CREATE INDEX `idx_projects_status` ON `projects` (`status`);--> statement-breakpoint
+CREATE INDEX `idx_projects_company_id` ON `projects` (`company_id`);--> statement-breakpoint
 CREATE INDEX `project_id` ON `servers` (`project_id`);--> statement-breakpoint
 CREATE INDEX `created_by` ON `service_credentials` (`created_by`);--> statement-breakpoint
 CREATE INDEX `updated_by` ON `service_credentials` (`updated_by`);--> statement-breakpoint
 CREATE INDEX `idx_standups_date` ON `standups` (`standup_date`);--> statement-breakpoint
 CREATE INDEX `idx_trusted_devices_employee` ON `trusted_devices` (`employee_id`);--> statement-breakpoint
 CREATE INDEX `idx_two_factor_email_tokens_employee` ON `two_factor_email_tokens` (`employee_id`);--> statement-breakpoint
-CREATE INDEX `employee_id` ON `weekly_reports` (`employee_id`);
+CREATE INDEX `employee_id` ON `weekly_reports` (`employee_id`);--> statement-breakpoint
+-- Drizzle can't express partitions. One is enough here:
+-- src/pkg/maintainLogPartitions.ts adds the current ones after migrating.
+ALTER TABLE `access_log` PARTITION BY RANGE COLUMNS (`created_at`) (
+  PARTITION p_2026_12_01 VALUES LESS THAN ('2026-12-08')
+);--> statement-breakpoint
+ALTER TABLE `operation_log` PARTITION BY RANGE COLUMNS (`created_at`) (
+  PARTITION p_2026_12_01 VALUES LESS THAN ('2026-12-08')
+);
