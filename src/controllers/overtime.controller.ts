@@ -8,10 +8,10 @@ export const list = asyncHandler(async (req: any, res: Response) => {
   const { employee_id, status } = req.query;
   const pagination = parsePaginationParamsOptional(req.query);
   const result = await overtimeService.list(req.user, employee_id, status, pagination);
-  if (pagination) {
-    res.json({ data: overtimeDto.toResponseList(result.data), meta: result.meta });
+  if (Array.isArray(result)) {
+    res.json(overtimeDto.toResponseList(result));
   } else {
-    res.json(overtimeDto.toResponseList(result as any));
+    res.json({ data: overtimeDto.toResponseList(result.data), meta: result.meta });
   }
 });
 

@@ -113,11 +113,11 @@ interface AuthUser {
 }
 
 export async function list(user: AuthUser, employeeIdFilter?: string, status?: string, pagination?: PaginationParams) {
-  const pag = pagination ?? { page: 1, pageSize: 20 };
   const privileged = ['admin', 'lead'].includes(user.role);
   const filterEmployeeId = privileged ? employeeIdFilter : user.id;
-  const result = await overtimeRepo.findWithNames({ employeeId: filterEmployeeId, status }, pag);
-  const verified = await verifyAgainstClockData(result.data as any);
+  const result = await overtimeRepo.findWithNames({ employeeId: filterEmployeeId, status }, pagination);
+  const rows = Array.isArray(result) ? result : result.data;
+  const verified = await verifyAgainstClockData(rows as any);
 
   const sessionsByRequest = await overtimeRepo.findSessionsForRequests(verified.map((r: any) => r.id));
   const today = nepalDateString();
@@ -131,7 +131,7 @@ export async function list(user: AuthUser, employeeIdFilter?: string, status?: s
         r.request_type === 'planned' && r.status === 'approved' && !r.reconciled_at && r.work_date <= today,
     };
   });
-  return { data: processedArray, meta: result.meta };
+  return Array.isArray(result) ? processedArray : { data: processedArray, meta: result.meta };
 }
 
 export async function create(data: OvertimeCreateInput, userRole: string) {
