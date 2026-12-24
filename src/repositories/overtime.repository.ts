@@ -39,35 +39,39 @@ const requesterDesignation = alias(designations, 'ot_employee_desig');
 
 export async function findWithNames(
   { employeeId, status }: { employeeId?: number | string; status?: string },
-  pagination: PaginationParams,
+  pagination?: PaginationParams,
 ) {
   const conditions = [];
   if (employeeId) conditions.push(eq(overtimeRequests.employeeId, Number(employeeId)));
   if (status) conditions.push(eq(overtimeRequests.status, status as any));
 
   const where = conditions.length ? and(...conditions) : undefined;
-  const { limit, offset } = toOffset(pagination);
 
+  const query = db
+    .select({
+      ...overtimeRequestsColumns,
+      employee_name: requester.name,
+      designation: requesterDesignation.title,
+      project_name: projects.name,
+      reviewer_name: reviewer.name,
+      reconciler_name: reconciler.name,
+    })
+    .from(overtimeRequests)
+    .innerJoin(requester, eq(overtimeRequests.employeeId, requester.id))
+    .leftJoin(requesterDesignation, eq(requester.designationId, requesterDesignation.id))
+    .leftJoin(projects, eq(overtimeRequests.projectId, projects.id))
+    .leftJoin(reviewer, eq(overtimeRequests.reviewedBy, reviewer.id))
+    .leftJoin(reconciler, eq(overtimeRequests.reconciledBy, reconciler.id))
+    .where(where)
+    .orderBy(desc(overtimeRequests.createdAt));
+
+  if (!pagination) {
+    return query;
+  }
+
+  const { limit, offset } = toOffset(pagination);
   const [rows, [countRow]] = await Promise.all([
-    db
-      .select({
-        ...overtimeRequestsColumns,
-        employee_name: requester.name,
-        designation: requesterDesignation.title,
-        project_name: projects.name,
-        reviewer_name: reviewer.name,
-        reconciler_name: reconciler.name,
-      })
-      .from(overtimeRequests)
-      .innerJoin(requester, eq(overtimeRequests.employeeId, requester.id))
-      .leftJoin(requesterDesignation, eq(requester.designationId, requesterDesignation.id))
-      .leftJoin(projects, eq(overtimeRequests.projectId, projects.id))
-      .leftJoin(reviewer, eq(overtimeRequests.reviewedBy, reviewer.id))
-      .leftJoin(reconciler, eq(overtimeRequests.reconciledBy, reconciler.id))
-      .where(where)
-      .orderBy(desc(overtimeRequests.createdAt))
-      .limit(limit)
-      .offset(offset),
+    query.limit(limit).offset(offset),
     db.select({ count: sql`COUNT(*)` }).from(overtimeRequests).where(where),
   ]);
   return paginatedResult(rows, Number((countRow as any).count), pagination);
