@@ -1,14 +1,12 @@
 import { z } from 'zod';
 import { bindAndValidate, optionalNullable } from '../pkg/validation';
 
-const LEAVE_TYPES = ['sick', 'bereavement', 'maternity', 'paternity'] as const;
-
 const dateString = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'must be a date in YYYY-MM-DD format');
 
 const createBodySchema = z
   .object({
     employee_id: z.coerce.number().int().positive(),
-    leave_type: z.enum(LEAVE_TYPES),
+    leave_type: z.string().trim().min(1, 'leave_type is required'),
     start_date: dateString,
     end_date: dateString,
     reason: z.string().trim().min(1, 'reason is required'),
@@ -21,7 +19,7 @@ const createBodySchema = z
 
 const updateBodySchema = z
   .object({
-    leave_type: optionalNullable(z.enum(LEAVE_TYPES)),
+    leave_type: optionalNullable(z.string().trim().min(1, 'leave_type is required')),
     start_date: optionalNullable(dateString),
     end_date: optionalNullable(dateString),
     reason: optionalNullable(z.string().trim().min(1, 'reason is required')),
@@ -36,7 +34,7 @@ const updateBodySchema = z
 
 export interface LeaveCreateInput {
   employee_id: number;
-  leave_type: (typeof LEAVE_TYPES)[number];
+  leave_type: string;
   start_date: string;
   end_date: string;
   reason: string;
@@ -44,7 +42,7 @@ export interface LeaveCreateInput {
 }
 
 export interface LeaveUpdateInput {
-  leave_type?: (typeof LEAVE_TYPES)[number] | null;
+  leave_type?: string | null;
   start_date?: string | null;
   end_date?: string | null;
   reason?: string | null;
