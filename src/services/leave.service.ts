@@ -1,4 +1,5 @@
 import * as leaveRepo from '../repositories/leave.repository';
+import * as leaveTypeRepo from '../repositories/leaveType.repository';
 import * as employeeRepo from '../repositories/employee.repository';
 import * as payrollAdjustmentRepo from '../repositories/payrollAdjustment.repository';
 import * as notificationPreferenceService from './notificationPreference.service';
@@ -158,6 +159,10 @@ export async function create(
     }
   }
 
+  const leaveType = await leaveTypeRepo.findByKey(data.leave_type);
+  if (!leaveType) throw new AppError(`Unknown leave type: ${data.leave_type}`, 400);
+  if (!leaveType.active) throw new AppError(`Leave type '${leaveType.name}' is not currently active`, 400);
+
   // validate notify ids first so a bad id doesn't leave an orphan leave row
   if (notify?.length) {
     const rows = await employeeRepo.findEmailsByIds([...new Set(notify)]);
@@ -187,6 +192,12 @@ export async function update(id: string, updates: LeaveUpdateInput, user: AuthUs
   if (!leave) throw new AppError('Not found', 404);
   if (leave.employee_id !== user.id) throw new AppError('You can only edit your own leave requests', 403);
   if (leave.status !== 'pending') throw new AppError('Only pending leave requests can be edited', 400);
+
+  if (updates.leave_type) {
+    const leaveType = await leaveTypeRepo.findByKey(updates.leave_type);
+    if (!leaveType) throw new AppError(`Unknown leave type: ${updates.leave_type}`, 400);
+    if (!leaveType.active) throw new AppError(`Leave type '${leaveType.name}' is not currently active`, 400);
+  }
 
   if (updates.start_date || updates.end_date) {
     const startDate = updates.start_date ?? leave.start_date;
