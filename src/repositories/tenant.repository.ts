@@ -11,6 +11,10 @@ export async function findAllActive(): Promise<Tenant[]> {
   return masterDb.select().from(tenants).where(eq(tenants.isActive, true)).orderBy(tenants.id);
 }
 
+export async function count(): Promise<number> {
+  return masterDb.$count(tenants);
+}
+
 export async function create(data: NewTenant): Promise<number> {
   const [result] = await masterDb.insert(tenants).values(data);
   return result.insertId;

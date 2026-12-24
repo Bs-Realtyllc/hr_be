@@ -1,6 +1,7 @@
 import mysql, { type Pool } from 'mysql2/promise';
 import { drizzle, type MySql2Database } from 'drizzle-orm/mysql2';
 import { getContext } from '../pkg/requestContext';
+import { mysqlTls } from './mysqlTls';
 
 /** One company and how to reach its own database. */
 export interface TenantConnection {
@@ -15,6 +16,7 @@ export interface TenantConnection {
   mongoDb: string;
   /** Empty for the original company; see drizzle/master/schema.ts. */
   storageFolder: string;
+  employeeCodePrefix: string;
 }
 
 interface TenantDb {
@@ -40,6 +42,7 @@ function connect(tenant: TenantConnection): TenantDb {
     user: tenant.user,
     password: tenant.password,
     database: tenant.database,
+    ssl: mysqlTls(tenant.host),
     waitForConnections: true,
     connectionLimit: 10,
     maxIdle: 0,

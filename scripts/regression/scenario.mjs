@@ -48,7 +48,7 @@ export function seedSql(passwordHash) {
 const file = (field, name, type, text, fields = {}) => ({ __file: { field, name, type, text }, ...fields });
 const lat = { latitude: 27.7172, longitude: 85.324, lat: 27.7172, lng: 85.324 };
 
-/** [role, method, path, body, { save: {name: fn(response)}, expect: status }]. Functions receive saved values. */
+/** [role, method, path, body, { save: {name: fn(response)}, expect: status, wait: ms before it }]. Functions receive saved values. */
 export const STEPS = [
   // company settings
   ['admin', 'PUT', '/company', { name: 'Test Co', email: 'info@gitgi.com', website: 'https://gitgi.com', work_start: '09:00', work_end: '17:00', late_grace_minutes: 10 }],
@@ -74,7 +74,7 @@ export const STEPS = [
   ['employee', 'POST', '/clock/pause', { reason: 'lunch' }],
   ['employee', 'POST', '/clock/resume', {}],
   ['employee', 'POST', '/clock/out', lat],
-  ['lead', 'POST', '/clock/in', lat],
+  ['lead', 'POST', '/clock/in', lat, { wait: 1100 }], // attendance is sorted by the second
   ['employee', 'POST', '/standups', { employee_id: 3, workedOn: 'a', completed: 'b', inProgress: 'c', nextUp: 'd', blockers: 'none', links: 'none' }],
 
   // leave

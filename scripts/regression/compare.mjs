@@ -20,7 +20,7 @@ import os from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
 import { createRequire } from 'node:module';
-import { USERS, PASSWORD, STEPS, EXTRA_GETS, params, seedSql } from './scenario.mjs';
+import { USERS, PASSWORD, STEPS, EXTRA_GETS, params, seedSql, day } from './scenario.mjs';
 
 const require = createRequire(import.meta.url);
 const mysql = require('mysql2/promise');
@@ -380,6 +380,61 @@ async function checkNeighbours(port, connect, stores, hash) {
   return problems;
 }
 
+/** Creates a company with the real script while the app is running, and logs in to it. */
+async function checkNewCompany(port, connect, create) {
+  const problems = [];
+  const must = (ok, what) => { if (!ok) problems.push(what); };
+  const root = await connect('hr_master');
+  const names = async (q) => (await root.query(q))[0].map((r) => Object.values(r)[0]);
+
+  // Stops halfway, because this database user is taken: nothing may be left behind.
+  await root.query("CREATE USER 't_half_made'@'%' IDENTIFIED BY 'x'");
+  const [half, made] = await Promise.all([
+    create('half-made', 'Half', 'Hal Half', 'hal@half.com'),
+    create('acme-corp', "Acme & Sons' Co", 'Amy Admin', 'Amy@acme.com'),
+  ]);
+  must(half.code !== 0, 'creating a company should fail when its database user already exists');
+  must(!(await names("SHOW DATABASES LIKE 'hr\\_tenant\\_half%'")).length, 'a failed company left its database behind');
+  must((await names("SELECT user FROM mysql.user WHERE user = 't_half_made'")).length === 1, "a failed company removed a database user it didn't create");
+  must(!(await names("SELECT slug FROM tenants WHERE slug = 'half-made'")).length, 'a failed company was listed anyway');
+  const password = made.log.match(/First password .*: (\S+)/)?.[1];
+  if (made.code !== 0 || !password) return [...problems, `creating a company failed: ${made.log}`];
+
+  const { call, tokens } = client(port, 'acme-corp');
+  const login = (email, pw = password) => call('nobody', 'POST', '/auth/login', { email, password: pw });
+  const ok = await login('amy@acme.com');
+  must(ok.status === 200, `the new admin cannot log in: ${ok.status} ${short(ok.body)}`);
+  must((await login(USERS.admin, PASSWORD)).status === 403, "gitgi's email domain is accepted at the new company");
+  must((await client(port).call('nobody', 'POST', '/auth/login', { email: 'amy@acme.com', password })).status === 403, "the new company's admin is accepted at gitgi");
+  tokens.admin = ok.body.token;
+  const get = async (url) => (await call('admin', 'GET', url)).body;
+  must((await get('/company')).name === "Acme & Sons' Co", 'the new company has the wrong name');
+  must(JSON.stringify((await get('/sign-in-domains')).map((d) => d.domain)) === '["acme.com"]', 'the new company should only accept its own email domain');
+  const added = await call('admin', 'POST', '/employees', { name: 'Ben Builder', email: 'ben@acme.com', role: 'employee', department: 'Site', designation: 'Builder', employee_type: 'full-time', start_date: day(0) });
+  must(added.status < 300, `the new company cannot add an employee: ${short(added.body)}`);
+  const sent = await call('admin', 'POST', '/inbox/dms/2/messages', { content: 'first message' });
+  must(sent.status < 300, `the new company cannot chat: ${short(sent.body)}`);
+  must((await call('admin', 'POST', '/clock/in', { lat: 27.7, lng: 85.3, latitude: 27.7, longitude: 85.3 })).status < 300, 'the new admin cannot clock in');
+
+  const own = await connect('hr_tenant_acme_corp');
+  const [codes] = await own.query('SELECT name, employee_id FROM employees ORDER BY id');
+  must(JSON.stringify(codes.map((e) => e.employee_id)) === '["ACMECORP-001","ACMECORP-002"]', `wrong employee IDs: ${JSON.stringify(codes)}`);
+  await own.end();
+  // Its database user must not see any other company, even one whose name only differs by the "_".
+  await root.query('CREATE DATABASE `hr_tenant_acmeXcorp`');
+  const [grants] = await root.query("SHOW GRANTS FOR 't_acme_corp'@'%'");
+  must(grants.length === 2, `unexpected database rights: ${JSON.stringify(grants)}`);
+  await root.query("ALTER USER 't_acme_corp'@'%' IDENTIFIED BY 'peek'");
+  const peek = await connect(undefined, 't_acme_corp', 'peek');
+  const visible = (await peek.query('SHOW DATABASES'))[0].map((r) => Object.values(r)[0]).filter((d) => !/_schema$/.test(d));
+  must(visible.join() === 'hr_tenant_acme_corp', `the new company's database user can see: ${visible.join(', ')}`);
+  await Promise.all([peek.end(), root.end()]);
+
+  const again = await create('acme-corp', 'Copy', 'Amy Admin', 'amy@acme.com');
+  must(again.code !== 0 && /already exists/.test(again.log), 'the same slug could be used twice');
+  return problems;
+}
+
 async function drive(port, routes) {
   const { call, tokens } = client(port);
   const out = [];
@@ -397,6 +452,7 @@ async function drive(port, routes) {
   if (list[0]) v.prefs = [{ type: list[0].type ?? list[0].key, enabled: false }];
 
   for (const [role, method, url, body, o = {}] of STEPS) {
+    if (o.wait) await sleep(o.wait);
     const u = typeof url === 'function' ? url(v) : url;
     const r = await call(role, method, u, typeof body === 'function' ? body(v) : body);
     for (const [k, get] of Object.entries(o.save ?? {})) v[k] = get(r.body ?? {});
@@ -455,7 +511,7 @@ async function main() {
     container('mongo', 'mongo:7', 27017, [], ['--wiredTigerCacheSizeGB', '0.25']),
     container('minio', 'minio/minio:latest', 9000, ['MINIO_ROOT_USER=regression', 'MINIO_ROOT_PASSWORD=regression'], ['server', '/data']),
   ]);
-  const connect = (database) => mysql.createConnection({ host: '127.0.0.1', port: sqlPort, user: 'root', password: 'test', database });
+  const connect = (database, user = 'root', password = 'test') => mysql.createConnection({ host: '127.0.0.1', port: sqlPort, user, password, database, ssl: { rejectUnauthorized: false } });
   // The first login goes through the container's own client (TLS); MySQL then accepts plain ones.
   await until('MySQL', () => run('docker', ['exec', `${TAG}-mysql`, 'mysql', '-h127.0.0.1', '-uroot', '-ptest', '-e', 'SELECT 1']), 45_000);
   await until('MinIO', async () => { if (!(await fetch(`http://127.0.0.1:${minioPort}/minio/health/live`)).ok) throw new Error('starting'); });
@@ -494,8 +550,8 @@ async function main() {
       await script('Creating the master database', dirs.on, setup, 'src/db/migrate-master.ts');
       await script('Registering the company', dirs.on, setup, 'src/db/register-tenant.ts', ['gitgi', 'GITGI']);
       await c.query('CREATE DATABASE hr_decoy');
-      await c.query(`INSERT INTO hr_master.tenants (slug, name, db_host, db_port, db_name, db_user, db_password, mongo_db, storage_folder)
-        SELECT 'decoy', 'Decoy', db_host, db_port, 'hr_decoy', db_user, db_password, 'hr_decoy', 'decoy' FROM hr_master.tenants`);
+      await c.query(`INSERT INTO hr_master.tenants (slug, name, db_host, db_port, db_name, db_user, db_password, mongo_db, storage_folder, employee_code_prefix)
+        SELECT 'decoy', 'Decoy', db_host, db_port, 'hr_decoy', db_user, db_password, 'hr_decoy', 'decoy', 'DECOY-' FROM hr_master.tenants`);
       appEnv = { ...appEnv, ...tenantEnv };
     }
     await c.end();
@@ -526,7 +582,15 @@ async function main() {
     },
   };
   const leaks = await checkIsolation(sides[2].port, connect, heads[1].tokens, stores);
-  leaks.push(...await checkNeighbours(sides[2].port, connect, stores, hash));
+  const create = async (...a) => {
+    const s = start(dirs.on, { ...env('on', sides[2].port), ...tenantEnv }, 'src/db/create-tenant.ts', a);
+    return { code: await s.exit, log: s.log.join('') };
+  };
+  const [neighbours, newCompany] = await Promise.all([
+    checkNeighbours(sides[2].port, connect, stores, hash),
+    checkNewCompany(sides[2].port, connect, create),
+  ]);
+  leaks.push(...neighbours, ...newCompany);
   await chat.close();
   say(`Compared ${base.length} answers (${routes.length} read routes × 4 users, ${STEPS.length} write actions, 2FA, file links, live chat)`);
 
@@ -553,7 +617,7 @@ async function main() {
   });
   const log = sides.slice(1).flatMap((s, i) => s.app.log.join('').split('\n').filter((l) => /No company selected|must_not_be_used|Failed to flush|Job failed|another run holds the lock/.test(l)).map((l) => `${i ? 'on' : 'off'}: ${l}`));
   if (log.length) { failed = true; console.log(`\n✘ Errors in the app's log:\n  ${[...new Set(log)].slice(0, 10).join('\n  ')}`); }
-  console.log(leaks.length ? `\n✘ Company isolation:\n  ${leaks.join('\n  ')}` : '✔ Two companies side by side: no data, chat or file reached the other one.');
+  console.log(leaks.length ? `\n✘ Companies:\n  ${leaks.join('\n  ')}` : '✔ Two companies side by side: no data, chat or file reached the other one. A newly created company works.');
   say('Done');
   return failed ? 1 : broken.length ? 2 : 0;
 }

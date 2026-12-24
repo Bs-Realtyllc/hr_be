@@ -6,17 +6,7 @@ import { runAsTenant } from '../pkg/requestContext';
 import { decryptTenantSecret, encryptTenantSecret } from '../pkg/tenantSecret';
 import * as tenantRepo from '../repositories/tenant.repository';
 
-export interface RegisterTenantInput {
-  slug: string;
-  name: string;
-  host: string;
-  port: number;
-  database: string;
-  user: string;
-  password: string;
-  mongoDb: string;
-  storageFolder: string;
-}
+export type RegisterTenantInput = Omit<TenantConnection, 'id'>;
 
 // How long a deactivated company or changed password can keep being served.
 const CACHE_TTL_MS = 60_000;
@@ -41,6 +31,7 @@ const toConnection = (row: Tenant): TenantConnection => ({
   password: decryptTenantSecret(row.dbPassword),
   mongoDb: row.mongoDb,
   storageFolder: row.storageFolder,
+  employeeCodePrefix: row.employeeCodePrefix,
 });
 
 /** Looks up an active company by subdomain. Throws 404 when there is none. */
@@ -91,18 +82,19 @@ export async function forEachTenant(job: () => Promise<unknown>): Promise<void> 
   if (failures.length) throw new Error(failures.join('; '));
 }
 
-/** Adds a company whose database already exists. Never creates or changes that database. */
-export async function register(input: RegisterTenantInput): Promise<number> {
-  if (!isValidSlug(input.slug)) {
+/** Throws unless a new company can use this slug. */
+export async function assertSlugAvailable(slug: string): Promise<void> {
+  if (!isValidSlug(slug)) {
     throw new AppError('Slug must be 3-30 lowercase letters, numbers or hyphens, and not a reserved word', 400);
   }
-  if (await tenantRepo.findBySlug(input.slug)) {
-    throw new AppError(`A company with the slug "${input.slug}" already exists`, 409);
+  if (await tenantRepo.findBySlug(slug)) {
+    throw new AppError(`A company with the slug "${slug}" already exists`, 409);
   }
-  // TODO(multi-tenant): remove once new companies can be created with their own database user.
-  if ((await tenantRepo.findAllActive()).length) {
-    throw new AppError('Only one company is supported until creating new companies is finished', 409);
-  }
+}
+
+/** Adds a company whose database already exists. Never creates or changes that database. */
+export async function register(input: RegisterTenantInput): Promise<number> {
+  await assertSlugAvailable(input.slug);
   return tenantRepo.create({
     slug: input.slug,
     name: input.name,
@@ -113,5 +105,6 @@ export async function register(input: RegisterTenantInput): Promise<number> {
     dbPassword: encryptTenantSecret(input.password),
     mongoDb: input.mongoDb,
     storageFolder: input.storageFolder,
+    employeeCodePrefix: input.employeeCodePrefix,
   });
 }

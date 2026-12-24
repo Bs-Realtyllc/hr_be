@@ -33,6 +33,7 @@ import "dotenv/config";
 import cron from "node-cron";
 import mysql, { type RowDataPacket } from "mysql2/promise";
 import { masterPool } from "../config/masterDb";
+import { mysqlTls } from "../config/mysqlTls";
 import { MULTI_TENANT } from "../config/tenancy";
 import { currentTenant } from "../config/tenantDb";
 import { forEachTenant } from "../services/tenant.service";
@@ -133,7 +134,7 @@ const logError = (msg: string, err?: unknown) =>
 function connectionConfig(): mysql.ConnectionOptions {
   if (MULTI_TENANT) {
     const { host, port, user, password, database } = currentTenant();
-    return { host, port, user, password, database };
+    return { host, port, user, password, database, ssl: mysqlTls(host) };
   }
   return {
     host: process.env.DB_HOST || "localhost",

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { MULTI_TENANT } from '../config/tenancy';
 import AppError from '../pkg/AppError';
 import { bindAndValidate } from '../pkg/validation';
 
@@ -16,12 +17,15 @@ const loginSchema = z.object({
 export function toLoginInput(body: unknown): LoginInput {
   const { email, password } = bindAndValidate(loginSchema, body, 'Email and password required');
 
-  const domain = email.split('@')[1]?.toLowerCase();
-  if (!ALLOWED_DOMAINS.includes(domain)) {
-    throw new AppError('Access restricted to organization members only. Please use your company email.', 403);
-  }
+  // With MULTI_TENANT on, each company has its own list; see login() in auth.service.ts.
+  if (!MULTI_TENANT && !ALLOWED_DOMAINS.includes(emailDomain(email))) throw domainNotAllowed();
   return { email, password };
 }
+
+export const emailDomain = (email: string) => email.split('@')[1]?.toLowerCase() ?? '';
+
+export const domainNotAllowed = () =>
+  new AppError('Access restricted to organization members only. Please use your company email.', 403);
 
 export interface ChangePasswordInput {
   current_password?: string;

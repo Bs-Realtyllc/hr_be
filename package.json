@@ -11,6 +11,7 @@
     "master:generate": "drizzle-kit generate --config drizzle.master.config.ts",
     "master:migrate": "node dist/src/db/migrate-master.js",
     "master:register": "node dist/src/db/register-tenant.js",
+    "master:create": "node dist/src/db/create-tenant.js",
     "create-admin": "node dist/src/db/create-admin.js",
     "generate:openapi": "npm run build && node scripts/generate-openapi.js",
     "setup:minio": "tsx scripts/setup-minio.ts",

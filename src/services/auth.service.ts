@@ -8,6 +8,9 @@ import * as loginHistoryRepo from '../repositories/loginHistory.repository';
 import * as twoFactorService from './twoFactor.service';
 import * as notificationPreferenceService from './notificationPreference.service';
 import * as authDto from '../dtos/auth.dto';
+import { MULTI_TENANT } from '../config/tenancy';
+import * as signInDomainRepo from '../repositories/signInDomain.repository';
+import { domainNotAllowed, emailDomain } from '../dtos/auth.dto';
 import type { LoginInput, ChangePasswordInput, ForgotPasswordInput, ResetPasswordInput } from '../dtos/auth.dto';
 import AppError from '../pkg/AppError';
 import { signToken, verifyToken } from '../pkg/authToken';
@@ -128,6 +131,8 @@ export async function login(
   { email, password }: LoginInput,
   { ip, userAgent, trustedDeviceToken }: { ip?: string; userAgent?: string; trustedDeviceToken?: string | null } = {}
 ) {
+  if (MULTI_TENANT && !(await signInDomainRepo.exists(emailDomain(email)))) throw domainNotAllowed();
+
   const ipAddress = ip || 'unknown';
   let employeeId: number | null = null;
   let success = false;

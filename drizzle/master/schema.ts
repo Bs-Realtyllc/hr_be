@@ -18,6 +18,8 @@ export const tenants = mysqlTable('tenants', {
 	// Folder for uploads and object storage. Empty only for the original company, whose files
 	// stay where they were before MULTI_TENANT existed.
 	storageFolder: varchar('storage_folder', { length: 30 }).notNull(),
+	// Start of the employee IDs people see: "GITGI-" gives GITGI-001.
+	employeeCodePrefix: varchar('employee_code_prefix', { length: 12 }).notNull(),
 	plan: mysqlEnum(['trial', 'pro', 'enterprise']).default('trial').notNull(),
 	isActive: boolean('is_active').default(true).notNull(),
 	createdAt: timestamp('created_at', { mode: 'date' }).defaultNow().notNull(),

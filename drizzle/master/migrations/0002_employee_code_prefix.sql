@@ -1,0 +1,1 @@
+ALTER TABLE `tenants` ADD `employee_code_prefix` varchar(12) NOT NULL;

@@ -1,12 +1,18 @@
 import bcrypt from 'bcryptjs';
 import mysql from 'mysql2/promise';
 import 'dotenv/config';
+import { MULTI_TENANT } from '../config/tenancy';
 import { employeeCode } from '../pkg/employeeCode';
 
 const [name, email, password] = process.argv.slice(2);
 
 if (!name || !email || !password) {
   console.error('Usage: npm run create-admin -- "Full Name" "email@company.com" "Password123"');
+  process.exit(1);
+}
+
+if (MULTI_TENANT) {
+  console.error('With MULTI_TENANT on, npm run master:create makes the first admin of a new company.');
   process.exit(1);
 }
 
