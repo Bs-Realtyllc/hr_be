@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { authenticate, authenticateMediaToken, requireRole } from '../../middleware/auth';
+import { authenticate, authenticateMediaToken, requireRole, screenshotFileKey } from '../../middleware/auth';
 import { uploadScreenshotMemory } from '../../middleware/uplod';
 import * as ctrl from '../../controllers/tracker.controller';
 
@@ -10,7 +10,7 @@ const router = Router();
    resource-scoped query token instead — must be registered before the
    blanket `authenticate` below, which would otherwise reject it for lacking
    a Bearer header. */
-router.get('/screenshots/:key', authenticateMediaToken, ctrl.streamScreenshot);
+router.get('/screenshots/:key', authenticateMediaToken(screenshotFileKey), ctrl.streamScreenshot);
 
 router.use(authenticate);
 

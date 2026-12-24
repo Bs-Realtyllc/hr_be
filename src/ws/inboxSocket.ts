@@ -1,6 +1,6 @@
 import type { Server as HttpServer } from 'http';
 import { Server as SocketServer, Socket } from 'socket.io';
-import jwt from 'jsonwebtoken';
+import { verifyLoginToken } from '../middleware/auth';
 import * as repo from '../repositories/inbox.repository';
 import * as inboxService from '../services/inbox.service';
 import { hydrateAudioUrl, getDmMessageById } from '../repositories/inbox.mongo.repository';
@@ -51,7 +51,7 @@ export function attachInboxSocket(httpServer: HttpServer) {
     const token = socket.handshake.auth?.token ?? socket.handshake.headers?.authorization?.split(' ')[1];
     if (!token) return next(new Error('Authentication required'));
     try {
-      const payload = jwt.verify(token, process.env.JWT_SECRET as string) as AuthPayload;
+      const payload = verifyLoginToken(token) as AuthPayload;
       (socket as any).user = payload;
       next();
     } catch {

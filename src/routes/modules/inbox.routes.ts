@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { authenticate, authenticateMediaToken } from '../../middleware/auth';
+import { audioFileKey, authenticate, authenticateMediaToken } from '../../middleware/auth';
 import { uploadAudioMemory } from '../../middleware/uplod';
 import * as ctrl from '../../controllers/inbox.controller';
 
@@ -8,7 +8,7 @@ const router = Router();
 /* Native <audio> elements can't send an Authorization header, so this route checks a
    short-lived, resource-scoped query token instead — must be registered before the
    blanket `authenticate` below, which would otherwise reject it for lacking a Bearer header. */
-router.get('/audio/:key', authenticateMediaToken, ctrl.streamAudio);
+router.get('/audio/:key', authenticateMediaToken(audioFileKey), ctrl.streamAudio);
 
 router.use(authenticate);
 
