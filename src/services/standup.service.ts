@@ -11,7 +11,7 @@ interface AuthUser {
 export async function list(user: AuthUser, employeeIdFilter?: string, date?: string, startDate?: string, endDate?: string, pagination?: PaginationParams) {
   const privileged = ['admin', 'lead'].includes(user.role);
   const filterEmployeeId = privileged ? employeeIdFilter : user.id;
-  return standupRepo.findWithNames({ employeeId: filterEmployeeId, date, startDate, endDate }, pagination ?? { page: 1, pageSize: 20 });
+  return standupRepo.findWithNames({ employeeId: filterEmployeeId, date, startDate, endDate }, pagination);
 }
 
 export async function today(user: AuthUser) {
