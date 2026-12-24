@@ -1,0 +1,13 @@
+import { eq } from 'drizzle-orm';
+import { masterDb } from '../config/masterDb';
+import { tenants, type NewTenant, type Tenant } from '../../drizzle/master/schema';
+
+export async function findBySlug(slug: string): Promise<Tenant | null> {
+  const rows = await masterDb.select().from(tenants).where(eq(tenants.slug, slug)).limit(1);
+  return rows[0] ?? null;
+}
+
+export async function create(data: NewTenant): Promise<number> {
+  const [result] = await masterDb.insert(tenants).values(data);
+  return result.insertId;
+}
