@@ -2,7 +2,7 @@ import { Response } from 'express';
 import asyncHandler from '../middleware/asyncHandler';
 import * as inboxService from '../services/inbox.service';
 import { uploadAudioToMinio, streamAudioFromMinio } from '../services/minio.service';
-import { signMediaToken } from '../middleware/auth';
+import { audioFileKey, signMediaToken } from '../middleware/auth';
 
 /* ── Categories ───────────────────────────────────────────── */
 
@@ -292,7 +292,7 @@ export const uploadDmAudio = asyncHandler(async (req: any, res: Response) => {
   if (!req.file) throw Object.assign(new Error('No audio file uploaded'), { status: 400 });
   const key = await uploadAudioToMinio(req.file.buffer, req.file.mimetype);
   const apiBase  = process.env.API_BASE_URL ?? `${req.protocol}://${req.get('host')}/api`;
-  const proxyUrl = `${apiBase}/inbox/audio/${encodeURIComponent(key)}?token=${signMediaToken(key)}`;
+  const proxyUrl = `${apiBase}/inbox/audio/${encodeURIComponent(key)}?token=${signMediaToken(audioFileKey(key))}`;
   res.json({ key, presignedUrl: proxyUrl });
 });
 
@@ -304,7 +304,7 @@ export const refreshAudioUrl = asyncHandler(async (req: any, res: Response) => {
     throw Object.assign(new Error('Invalid audio key'), { status: 400 });
   }
   const apiBase = process.env.API_BASE_URL ?? `${req.protocol}://${req.get('host')}/api`;
-  const url = `${apiBase}/inbox/audio/${encodeURIComponent(key)}?token=${signMediaToken(key)}`;
+  const url = `${apiBase}/inbox/audio/${encodeURIComponent(key)}?token=${signMediaToken(audioFileKey(key))}`;
   res.json({ url });
 });
 
