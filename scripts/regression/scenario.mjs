@@ -38,6 +38,10 @@ export function seedSql(passwordHash) {
       sql.push(`INSERT INTO standups (employee_id, workedOn, completed, inProgress, nextUp, blockers, links, standup_date, created_at) VALUES (${id},'w${d}','c${d}','i${d}','n${d}','none','none','${day(-d)}','${day(-d)} 04:${10 + id}:00')`);
     }
   }
+  // More than one default page (20), so a list that gets cut off is noticed.
+  for (let d = 1; d <= 22; d++) {
+    sql.push(`INSERT INTO overtime_requests (employee_id, work_date, hours, reason, created_at) VALUES (4,'${day(-d)}',1,'r${d}','${day(-d)} 05:00:00')`);
+  }
   return sql;
 }
 

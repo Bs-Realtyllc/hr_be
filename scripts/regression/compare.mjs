@@ -293,7 +293,7 @@ async function main() {
   if (!live.lead.length || live.other.length || live['bad token'][0]?.[0] !== 'refused') broken.push({ name: 'live messages', status: JSON.stringify(live), expect: 'only the lead gets the DM' });
   const changed = base.flatMap((b, i) => {
     const h = head[i];
-    const d = b.status !== h.status ? `status ${b.status} → ${h.status} ${short(h.body)}` : diff(b.body, h.body);
+    const d = b.status !== h.status ? `status ${b.status} → ${h.status} ${Array.isArray(h.body) ? `(${h.body.length} items) ` : ''}${short(h.body)}` : diff(b.body, h.body);
     return d ? [`${b.name}\n      ${d}`] : [];
   });
   const errors = [...new Set(base.filter((r) => r.status >= 500).map((r) => `${r.status} ${r.name.replace(/^\w+ /, '')}`))];
