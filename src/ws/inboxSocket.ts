@@ -1,11 +1,11 @@
 import type { Server as HttpServer } from 'http';
 import { Server as SocketServer, Socket } from 'socket.io';
-import jwt from 'jsonwebtoken';
 import * as repo from '../repositories/inbox.repository';
 import * as inboxService from '../services/inbox.service';
 import { hydrateAudioUrl, getDmMessageById } from '../repositories/inbox.mongo.repository';
 import { MULTI_TENANT } from '../config/tenancy';
 import { TENANT_HEADER } from '../middleware/tenant';
+import { verifyToken } from '../pkg/authToken';
 import { runAsTenant } from '../pkg/requestContext';
 import * as tenantService from '../services/tenant.service';
 
@@ -50,19 +50,6 @@ export function attachInboxSocket(httpServer: HttpServer) {
     path: '/ws/inbox',
   });
 
-  /* ── Auth middleware ─────────────────────────────────────── */
-  io.use((socket, next) => {
-    const token = socket.handshake.auth?.token ?? socket.handshake.headers?.authorization?.split(' ')[1];
-    if (!token) return next(new Error('Authentication required'));
-    try {
-      const payload = jwt.verify(token, process.env.JWT_SECRET as string) as AuthPayload;
-      (socket as any).user = payload;
-      next();
-    } catch {
-      next(new Error('Invalid token'));
-    }
-  });
-
   /* ── Company ─────────────────────────────────────────────── */
   io.use(async (socket, next) => {
     if (!MULTI_TENANT) return next();
@@ -74,6 +61,19 @@ export function attachInboxSocket(httpServer: HttpServer) {
       next();
     } catch {
       next(new Error('Company not found'));
+    }
+  });
+
+  /* ── Auth middleware ─────────────────────────────────────── */
+  io.use((socket, next) => {
+    const token = socket.handshake.auth?.token ?? socket.handshake.headers?.authorization?.split(' ')[1];
+    if (!token) return next(new Error('Authentication required'));
+    try {
+      const payload = runAsTenant(socket.data.tenant, () => verifyToken<AuthPayload>(token));
+      (socket as any).user = payload;
+      next();
+    } catch {
+      next(new Error('Invalid token'));
     }
   });
 

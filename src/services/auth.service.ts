@@ -1,5 +1,4 @@
 import bcrypt from 'bcryptjs';
-import jwt from 'jsonwebtoken';
 import crypto from 'crypto';
 import nodemailer from 'nodemailer';
 import * as employeeRepo from '../repositories/employee.repository';
@@ -11,6 +10,7 @@ import * as notificationPreferenceService from './notificationPreference.service
 import * as authDto from '../dtos/auth.dto';
 import type { LoginInput, ChangePasswordInput, ForgotPasswordInput, ResetPasswordInput } from '../dtos/auth.dto';
 import AppError from '../pkg/AppError';
+import { signToken, verifyToken } from '../pkg/authToken';
 import { parsePaginationParams } from '../lib/pagination';
 
 
@@ -158,11 +158,7 @@ export async function login(
     if (emp!.two_factor_enabled) {
       const trusted = await twoFactorService.isTrustedDevice(emp!.id, trustedDeviceToken);
       if (!trusted) {
-        const tempToken = jwt.sign(
-          { employeeId: emp!.id, purpose: 'two_factor_pending' },
-          process.env.JWT_SECRET as string,
-          { expiresIn: '5m' }
-        );
+        const tempToken = signToken({ employeeId: emp!.id, purpose: 'two_factor_pending' }, '5m');
         return { requiresTwoFactor: true, tempToken };
       }
     }
@@ -175,7 +171,7 @@ export async function login(
 
     const { two_factor_enabled, ...authFields } = emp!;
     const user = authDto.toLoginResponse(authFields);
-    const token = jwt.sign(user, process.env.JWT_SECRET as string, { expiresIn: '2d' });
+    const token = signToken(user, '2d');
     return { token, user };
   } finally {
     loginHistoryRepo
@@ -190,7 +186,7 @@ export async function login(
 export function decodeTwoFactorPendingToken(tempToken: string): number {
   let decoded: any;
   try {
-    decoded = jwt.verify(tempToken, process.env.JWT_SECRET as string);
+    decoded = verifyToken(tempToken);
   } catch {
     throw new AppError('Invalid or expired two-factor session. Please log in again.', 401);
   }
@@ -217,7 +213,7 @@ export async function completeTwoFactorLogin(
   notifyNewLoginIfNeeded({ id: emp.id, name: emp.name, email: emp.email }, ipAddress || 'unknown', userAgent || 'unknown');
 
   const user = authDto.toLoginResponse(emp);
-  const token = jwt.sign(user, process.env.JWT_SECRET as string, { expiresIn: '2d' });
+  const token = signToken(user, '2d');
 
   let trustedDeviceToken: string | null = null;
   if (rememberDevice) {
@@ -230,7 +226,7 @@ export async function completeTwoFactorLogin(
 export async function verifyOtp({ code, tempToken, ip }: { code: string; tempToken: string; ip: string }) {
   let decoded: any;
   try {
-    decoded = jwt.verify(tempToken, process.env.JWT_SECRET as string);
+    decoded = verifyToken(tempToken);
   } catch (err: any) {
     throw new AppError('Invalid or expired temporary session. Please try logging in again.', 401);
   }
@@ -269,7 +265,7 @@ export async function verifyOtp({ code, tempToken, ip }: { code: string; tempTok
   }
 
   const user = authDto.toLoginResponse(emp);
-  const token = jwt.sign(user, process.env.JWT_SECRET as string, { expiresIn: '2d' });
+  const token = signToken(user, '2d');
   return { token, user };
 }
 

@@ -25,6 +25,8 @@ import { USERS, PASSWORD, STEPS, EXTRA_GETS, params, seedSql } from './scenario.
 const require = createRequire(import.meta.url);
 const mysql = require('mysql2/promise');
 const bcrypt = require('bcryptjs');
+const jwt = require('jsonwebtoken');
+const { authenticator } = require('otplib');
 const { io } = require('socket.io-client');
 const run = promisify(execFile);
 
@@ -186,24 +188,76 @@ async function sockets(port, tokens, call) {
   return seen;
 }
 
+/** Turns 2FA on for one user, then logs in with it. Also follows a signed file link. */
+async function tokenFlows(call, tokens, record) {
+  const login = () => call('nobody', 'POST', '/auth/login', { email: USERS.other, password: PASSWORD });
+  const setup = await call('other', 'POST', '/auth/2fa/setup', {});
+  record('2FA setup', setup, 200);
+  const code = () => authenticator.generate(setup.body.secret);
+  record('2FA enable', await call('other', 'POST', '/auth/2fa/enable', { secret: setup.body.secret, code: code() }), 200);
+  const { body: { tempToken } } = await login();
+  record('2FA login with a wrong code', await call('nobody', 'POST', '/auth/2fa/verify', { tempToken, code: 'abcdef' }), 400);
+  const done = await call('nobody', 'POST', '/auth/2fa/verify', { tempToken, code: code() });
+  record('2FA login', done, 200);
+  tokens.afterTwoFactor = done.body.token;
+  record('profile after a 2FA login', await call('afterTwoFactor', 'GET', '/profile'), 200);
+
+  const link = await call('admin', 'GET', '/inbox/audio/voice-1/refresh-url');
+  const fileLink = new URL(link.body.url).pathname.replace(/^\/api/, '') + new URL(link.body.url).search;
+  record('signed file link', await call('nobody', 'GET', fileLink));
+  record('signed file link for another file', await call('nobody', 'GET', fileLink.replace('voice-1', 'voice-2')), 403);
+  tokens.pendingTwoFactor = (await login()).body.tempToken;
+  record('password-only login is not a login', await call('pendingTwoFactor', 'GET', '/leaves'), 401);
+
+  const pathOf = (url) => { const u = new URL(url); return u.pathname.replace(/^\/api/, '') + u.search; };
+  const audio = await call('employee', 'POST', '/inbox/dms/audio', { __file: { field: 'audio', name: 'a.webm', type: 'audio/webm', text: 'voice data' } });
+  record('voice message upload', audio, 200);
+  record('voice message playback', await call('nobody', 'GET', pathOf(audio.body.presignedUrl)), 200);
+  const shot = await call('lead', 'POST', '/tracker/segments', {
+    __file: { field: 'screenshot', name: 's.jpg', type: 'image/jpeg', text: 'screenshot data' },
+    windowStart: new Date(Date.now() - 60_000).toISOString(), windowEnd: new Date().toISOString(), activeSeconds: 50, idleSeconds: 10,
+  });
+  record('tracker screenshot upload', shot, 201);
+  record('tracker screenshot view', await call('nobody', 'GET', pathOf(shot.body.screenshotUrl)), 200);
+  const forged = await call('employee', 'GET', `/inbox/audio/${encodeURIComponent('employee-doc:1')}/refresh-url`);
+  record('voice message link used on a private document', await call('nobody', 'GET', `/profile/employee-docs/1/file${new URL(forged.body.url).search}`), 403);
+  tokens.fileLink = fileLink;
+}
+
 /** With MULTI_TENANT on: the right company or none, and nothing written to anyone else. */
-async function checkIsolation(port, connect) {
+async function checkIsolation(port, connect, tokens) {
   const problems = [];
   const login = { email: USERS.admin, password: PASSWORD };
   for (const [tenant, expected] of [['decoy', 401], ['unknown', 404], [null, 400]]) {
     const { status } = await client(port, tenant).call('nobody', 'POST', '/auth/login', login);
     if (status !== expected) problems.push(`login for company "${tenant}": got ${status}, expected ${expected}`);
   }
+  // Everything issued by gitgi must be useless at the decoy company.
+  const decoy = client(port, 'decoy');
+  decoy.tokens.gitgi = tokens.admin;
+  decoy.tokens.old = jwt.sign({ id: 1, role: 'admin' }, 'regression'); // from before MULTI_TENANT was on
+  const refused = async (what, r) => { const { status } = await r; if (status !== 401) problems.push(`${what} at another company: got ${status}, expected 401`); };
+  await refused('gitgi login', decoy.call('gitgi', 'GET', '/employees'));
+  await refused('login without a company', decoy.call('old', 'GET', '/employees'));
+  await refused('gitgi pending 2FA', decoy.call('nobody', 'POST', '/auth/2fa/verify', { tempToken: tokens.pendingTwoFactor, code: '000000' }));
+  await refused('gitgi file link', decoy.call('nobody', 'GET', tokens.fileLink));
+  const socket = await new Promise((resolve) => {
+    const s = io(`http://127.0.0.1:${port}`, { path: '/ws/inbox', transports: ['websocket'], auth: { token: tokens.admin }, extraHeaders: { 'x-tenant-slug': 'decoy' }, reconnection: false, forceNew: true });
+    s.on('connect', () => { s.close(); resolve('connected'); });
+    s.on('connect_error', (e) => resolve(e.message));
+  });
+  if (socket !== 'Invalid token') problems.push(`gitgi login on the decoy company's live chat: ${socket}`);
   await sleep(1500); // request logs are written once a second
   const count = async (c, table) => (await c.query('SELECT COUNT(*) n FROM ??', [table]))[0][0].n;
   const [c, own] = await Promise.all([connect('hr_decoy'), connect('hr_on')]);
   const [tables] = await c.query("SELECT table_name AS t FROM information_schema.tables WHERE table_schema = 'hr_decoy'");
-  // Filled by the migrations themselves, or by the decoy login above.
-  const expected = { __drizzle_migrations: null, company_settings: 1, leave_types: 6, sign_in_domains: 4, work_policy: 1, login_history: 1, access_log: 1, operation_log: 1 };
+  // Filled by the migrations themselves, or by the refused requests above.
+  const expected = { __drizzle_migrations: null, company_settings: 1, leave_types: 6, sign_in_domains: 4, work_policy: 1, login_history: 1, access_log: null, operation_log: null };
   for (const { t } of tables) {
     const n = await count(c, t);
     if (expected[t] !== null && n !== (expected[t] ?? 0)) problems.push(`decoy company has ${n} rows in ${t}, expected ${expected[t] ?? 0}`);
   }
+  if (!(await count(c, 'access_log'))) problems.push('the decoy company is missing its own request logs');
   if (tables.length < 60) problems.push('the decoy database was not migrated');
   if ((await count(own, 'access_log')) < 500) problems.push('request logs are missing from the real company');
   await Promise.all([c.end(), own.end()]);
@@ -236,6 +290,8 @@ async function drive(port, routes) {
   const live = await sockets(port, tokens, call);
   out.push({ name: 'live messages', status: 200, body: live, expect: 200, live });
 
+  await tokenFlows(call, tokens, record);
+
   const map = params(v);
   const urls = routes.map(({ prefix, route }) =>
     (prefix + route).replace(/:(\w+)/g, (_, p) => map[`${prefix} ${p}`] ?? map[p] ?? `missing-${p}`).replace(/(.)\/$/, '$1'));
@@ -247,6 +303,7 @@ async function drive(port, routes) {
       rs.forEach((r, j) => record(`${role} GET ${batch[j]}`, r));
     }
   }
+  out.tokens = tokens;
   return out;
 }
 
@@ -337,8 +394,8 @@ async function main() {
 
   const routes = findGetRoutes(dirs.base);
   const [base, ...heads] = await Promise.all(sides.map((s) => drive(s.port, routes)));
-  const leaks = await checkIsolation(sides[2].port, connect);
-  say(`Compared ${base.length} answers (${routes.length} read routes × 4 users, ${STEPS.length} write actions, live chat)`);
+  const leaks = await checkIsolation(sides[2].port, connect, heads[1].tokens);
+  say(`Compared ${base.length} answers (${routes.length} read routes × 4 users, ${STEPS.length} write actions, 2FA, file links, live chat)`);
 
   const ok = (r) => (r.expect === '2xx' ? r.status >= 200 && r.status < 300 : r.expect === undefined || r.status === r.expect);
   const broken = base.filter((r) => !ok(r));

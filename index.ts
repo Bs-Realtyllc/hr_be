@@ -130,6 +130,8 @@ app.use(
   express.static(path.join(uploadsDir, "profile/photo")),
 );
 //for other docs --require auth
+// Checking a login needs to know the company, which /api requests get below.
+if (MULTI_TENANT) app.use("/uploads", trace, resolveTenant);
 app.use("/uploads", authenticate, express.static(uploadsDir));
 
 app.use(
