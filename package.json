@@ -12,7 +12,8 @@
     "generate:openapi": "npm run build && node scripts/generate-openapi.js",
     "setup:minio": "tsx scripts/setup-minio.ts",
     "partitions:maintain": "node dist/src/pkg/maintainLogPartitions.js",
-    "db:check-sync": "tsx scripts/check-db-sync.ts"
+    "db:check-sync": "tsx scripts/check-db-sync.ts",
+    "regression": "node scripts/regression/compare.mjs"
   },
   "dependencies": {
     "@asteasolutions/zod-to-openapi": "^9.2.0",
