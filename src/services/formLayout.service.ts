@@ -1,6 +1,6 @@
 import * as formLayoutRepo from "../repositories/formLayout.repository";
 import AppError from "../pkg/AppError";
-import path from "path";
+import { uploadPath } from "../pkg/uploads";
 import fs from "fs";
 import type { FormFieldConfig } from "../../drizzle/schema";
 import {
@@ -10,7 +10,7 @@ import {
   FormLayoutSaveInput,
 } from "../dtos/formLayout.dto";
 
-const TEMPLATE_DIR = path.join(process.cwd(), "uploads/templates");
+const templatePath = (filename: string) => uploadPath("templates", filename);
 
 export async function save(input: FormLayoutSaveInput, updatedBy: number | null) {
   await formLayoutRepo.upsertSections(input.rows, updatedBy);
@@ -46,7 +46,7 @@ export async function saveContractTemplate(
   );
 
   if (previous?.filename) {
-    fs.unlink(path.join(TEMPLATE_DIR, previous.filename), () => {});
+    fs.unlink(templatePath(previous.filename), () => {});
   }
 }
 
@@ -57,7 +57,7 @@ export async function getContractTemplatePath(type: FormLayoutType) {
     throw new AppError("No contract template configured.", 404);
   }
 
-  const filePath = path.join(TEMPLATE_DIR, template.filename);
+  const filePath = templatePath(template.filename);
   if (!fs.existsSync(filePath)) {
     throw new AppError("Contract template file is missing.", 404);
   }
@@ -74,6 +74,6 @@ export async function removeContractTemplate(
   await formLayoutRepo.setContractTemplate(type, null, updatedBy);
 
   if (template?.filename) {
-    fs.unlink(path.join(TEMPLATE_DIR, template.filename), () => {});
+    fs.unlink(templatePath(template.filename), () => {});
   }
 }

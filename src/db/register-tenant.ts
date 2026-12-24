@@ -1,10 +1,12 @@
 import 'dotenv/config';
 import mysql from 'mysql2/promise';
 import { masterPool } from '../config/masterDb';
+import { mongoUri } from '../config/mongodb';
 import * as tenantService from '../services/tenant.service';
 
 // Adds the company whose database is in DB_HOST / DB_PORT / DB_USER / DB_PASSWORD / DB_NAME
-// to the master database. Only reads from that database.
+// to the master database. Only reads from that database. For the original company, whose
+// chat (MONGODB_URI) and uploaded files stay where they are.
 const [slug, name] = process.argv.slice(2);
 
 if (!slug || !name) {
@@ -25,7 +27,13 @@ if (!slug || !name) {
   await check.query('SELECT 1 FROM employees LIMIT 1');
   await check.end();
 
-  const id = await tenantService.register({ slug, name, ...connection });
+  const id = await tenantService.register({
+    slug,
+    name,
+    ...connection,
+    mongoDb: new URL(mongoUri()).pathname.slice(1) || 'test', // MongoDB's own default name
+    storageFolder: '',
+  });
   console.log(`Registered "${name}" as ${slug} (id ${id}) → database ${connection.database}`);
   await masterPool.end();
 })().catch((err) => {

@@ -3,6 +3,7 @@ import crypto from "crypto";
 const leaveEvents = require("../services/leaveEvents");
 const jobPortalEvents = require("../services/jobPortalEvents");
 import asyncHandler from "../middleware/asyncHandler";
+import { getContext } from "../pkg/requestContext";
 
 import * as webhookService from "../services/webhook.service";
 
@@ -71,7 +72,7 @@ export const receive = async (req: Request, res: Response) => {
   console.log(`[webhook:${service}] ← Event "${eventType}"`);
 
   if (body.threadId) {
-    const dedupeKey = `${service}:${eventType}:${body.threadId}`;
+    const dedupeKey = `${getContext()?.tenant?.slug ?? ""}:${service}:${eventType}:${body.threadId}`;
     if (processedEvents.has(dedupeKey)) {
       return res.status(200).json({ status: "already processed" });
     }

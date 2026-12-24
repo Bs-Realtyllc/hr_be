@@ -13,6 +13,11 @@ export const tenants = mysqlTable('tenants', {
 	dbUser: varchar('db_user', { length: 32 }).notNull(),
 	// Encrypted with TENANT_SECRET_KEY (src/pkg/tenantSecret.ts), never plain text.
 	dbPassword: text('db_password').notNull(),
+	// MongoDB database for chat messages and tracker activity.
+	mongoDb: varchar('mongo_db', { length: 63 }).notNull(),
+	// Folder for uploads and object storage. Empty only for the original company, whose files
+	// stay where they were before MULTI_TENANT existed.
+	storageFolder: varchar('storage_folder', { length: 30 }).notNull(),
 	plan: mysqlEnum(['trial', 'pro', 'enterprise']).default('trial').notNull(),
 	isActive: boolean('is_active').default(true).notNull(),
 	createdAt: timestamp('created_at', { mode: 'date' }).defaultNow().notNull(),
@@ -22,6 +27,8 @@ export const tenants = mysqlTable('tenants', {
 	unique('uq_tenants_slug').on(table.slug),
 	// Two companies must never point at the same database.
 	unique('uq_tenants_database').on(table.dbHost, table.dbPort, table.dbName),
+	unique('uq_tenants_mongo_db').on(table.mongoDb),
+	unique('uq_tenants_storage_folder').on(table.storageFolder),
 ]);
 export type Tenant = typeof tenants.$inferSelect;
 export type NewTenant = typeof tenants.$inferInsert;

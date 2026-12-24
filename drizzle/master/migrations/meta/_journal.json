@@ -8,6 +8,13 @@
       "when": 1798092877506,
       "tag": "0000_tenants",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "5",
+      "when": 1798102831471,
+      "tag": "0001_tenant_storage",
+      "breakpoints": true
     }
   ]
 }

@@ -1,4 +1,5 @@
-import { Schema, model, Document } from 'mongoose';
+import { Schema, Document } from 'mongoose';
+import { tenantModel } from '../../config/mongodb';
 
 // A segment is one capture window with exactly one screenshot attempt,
 // so the screenshot fields live directly on this document.
@@ -66,7 +67,7 @@ const trackerSegmentSchema = new Schema<ITrackerSegment>(
 
 trackerSegmentSchema.index({ employeeId: 1, windowStart: 1 });
 
-export const TrackerSegment = model<ITrackerSegment>(
+export const TrackerSegment = tenantModel<ITrackerSegment>(
   'TrackerSegment',
   trackerSegmentSchema,
 );

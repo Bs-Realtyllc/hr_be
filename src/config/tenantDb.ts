@@ -12,6 +12,9 @@ export interface TenantConnection {
   database: string;
   user: string;
   password: string;
+  mongoDb: string;
+  /** Empty for the original company; see drizzle/master/schema.ts. */
+  storageFolder: string;
 }
 
 interface TenantDb {

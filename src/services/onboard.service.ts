@@ -1,5 +1,6 @@
 import * as onboardRepo from "../repositories/onboard.repository";
 import AppError from "../pkg/AppError";
+import { uploadPath } from "../pkg/uploads";
 import path from "path";
 import fs from "fs";
 import * as employeeRepo from "../repositories/employee.repository";
@@ -82,14 +83,6 @@ export async function deactivateOnboardProfile(id: number) {
   return onboardRepo.deactivateOnboardProfile(id);
 }
 
-const NDA_DIR = path.join(process.cwd(), "uploads/nda");
-const PHOTO_DIR = path.join(process.cwd(), "uploads/profile/photo");
-const ID_DIR = path.join(process.cwd(), "uploads/profile/id");
-const PAN_DIR = path.join(process.cwd(), "uploads/profile/PAN");
-const ADDITIONAL_DIR = path.join(process.cwd(), "uploads/profile/additional");
-const OTHER_DIR = path.join(process.cwd(), "uploads/profile/other");
-const CERTIFICATE_DIR = path.join(process.cwd(), "uploads/profile/certificate");
-const EXPERIENCE_DIR = path.join(process.cwd(), "uploads/profile/experience");
 
 /**
  * Resolves an uploaded file for the viewer. `type` is the upload field name,
@@ -100,27 +93,27 @@ export async function getContractFilePath(id: number, type: string) {
   if (!files) throw new AppError("File not found.", 404);
 
   const map = [
-    { name: "passportPhoto", filename: files.photoPath, directory: PHOTO_DIR },
-    { name: "idFront", filename: files.idFrontPath, directory: ID_DIR },
-    { name: "idBack", filename: files.idBackPath, directory: ID_DIR },
-    { name: "panFront", filename: files.panFrontPath, directory: PAN_DIR },
-    { name: "panBack", filename: files.panBackPath, directory: PAN_DIR },
-    { name: "additionalDocument", filename: files.additionalDocumentPath, directory: ADDITIONAL_DIR },
-    { name: "contract", filename: files.contractPath, directory: NDA_DIR },
+    { name: "passportPhoto", filename: files.photoPath, directory: uploadPath("profile/photo") },
+    { name: "idFront", filename: files.idFrontPath, directory: uploadPath("profile/id") },
+    { name: "idBack", filename: files.idBackPath, directory: uploadPath("profile/id") },
+    { name: "panFront", filename: files.panFrontPath, directory: uploadPath("profile/PAN") },
+    { name: "panBack", filename: files.panBackPath, directory: uploadPath("profile/PAN") },
+    { name: "additionalDocument", filename: files.additionalDocumentPath, directory: uploadPath("profile/additional") },
+    { name: "contract", filename: files.contractPath, directory: uploadPath("nda") },
     ...(files.otherDocumentPaths ?? []).map((filename, i) => ({
       name: `otherDocument_${i}`,
       filename,
-      directory: OTHER_DIR,
+      directory: uploadPath("profile/other"),
     })),
     ...(files.educationInfo ?? []).map((entry, i) => ({
       name: `educationCertificate_${i}`,
       filename: entry?.certificate,
-      directory: CERTIFICATE_DIR,
+      directory: uploadPath("profile/certificate"),
     })),
     ...(files.previousExperienceInfo ?? []).map((entry, i) => ({
       name: `experienceLetter_${i}`,
       filename: entry?.experience_letter,
-      directory: EXPERIENCE_DIR,
+      directory: uploadPath("profile/experience"),
     })),
   ];
   const fileType = map.find((m) => m.name === type);

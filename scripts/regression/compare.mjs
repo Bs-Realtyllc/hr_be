@@ -8,7 +8,7 @@
  *   npm run regression -- --head-env=KEY=VAL  extra env for the current version (repeatable)
  *
  * The current files run twice: normally, and with MULTI_TENANT on. The second time there is also
- * a decoy company, and the check fails if anything at all is written to its database.
+ * a decoy company: the check fails if any data, chat or file of one company reaches the other.
  *
  * Needs Docker. Both versions run from temporary copies with made-up settings: .env, your
  * databases, uploads/ and mail are never used. Exit code 0 = same behaviour.
@@ -28,6 +28,8 @@ const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const { authenticator } = require('otplib');
 const { io } = require('socket.io-client');
+const { mongo } = require('mongoose');
+const { Client: Minio } = require('minio');
 const run = promisify(execFile);
 
 const REPO = path.resolve(import.meta.dirname, '../..');
@@ -108,6 +110,7 @@ function clean(x, key = '') {
   if (typeof x !== 'string') return x;
   if (SECRET_KEYS.test(key)) return '<secret>';
   return x
+    .replace(/\/\S*hr-regression-\w+\/(base|head)\//g, '<app>/')
     // Only timestamps close to now are hidden, so a timezone shift still shows up.
     .replace(/\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:\d\d)?/g, (s, _ms, zone) => {
       const t = Date.parse(s.replace(' ', 'T') + (zone ? '' : 'Z'));
@@ -116,7 +119,7 @@ function clean(x, key = '') {
     .replace(/eyJ[\w-]+\.[\w-]+\.[\w-]+/g, '<jwt>')
     .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, '<uuid>')
     .replace(/\b[0-9a-f]{24}\b/g, '<mongo-id>')
-    .replace(/\d{13}(-\d+)?/g, '<stamp>');
+    .replace(/\d{13}(-\d+|_[a-z0-9]+(?=\.))?/g, '<stamp>');
 }
 
 /** Rows created moments apart may share a created_at second, which leaves their order to chance. */
@@ -161,7 +164,7 @@ function client(port, tenant = 'gitgi') {
       headers['content-type'] = 'application/json';
       payload = JSON.stringify(body);
     }
-    const res = await fetch(`http://127.0.0.1:${port}/api${url}`, { method, headers, body: payload, redirect: 'manual', signal: AbortSignal.timeout(20_000) });
+    const res = await fetch(`http://127.0.0.1:${port}${url.startsWith('/uploads/') ? '' : '/api'}${url}`, { method, headers, body: payload, redirect: 'manual', signal: AbortSignal.timeout(20_000) });
     const text = await res.text();
     let data = text;
     try { data = JSON.parse(text); } catch { /* not JSON */ }
@@ -225,7 +228,7 @@ async function tokenFlows(call, tokens, record) {
 }
 
 /** With MULTI_TENANT on: the right company or none, and nothing written to anyone else. */
-async function checkIsolation(port, connect, tokens) {
+async function checkIsolation(port, connect, tokens, stores) {
   const problems = [];
   const login = { email: USERS.admin, password: PASSWORD };
   for (const [tenant, expected] of [['decoy', 401], ['unknown', 404], [null, 400]]) {
@@ -261,6 +264,119 @@ async function checkIsolation(port, connect, tokens) {
   if (tables.length < 60) problems.push('the decoy database was not migrated');
   if ((await count(own, 'access_log')) < 500) problems.push('request logs are missing from the real company');
   await Promise.all([c.end(), own.end()]);
+  if (await stores.chatCount('hr_decoy')) problems.push('chat or tracker data was written to the decoy company');
+  if (!(await stores.chatCount('hr_on'))) problems.push('chat data is missing from the real company');
+  if ((await stores.objects()).some((o) => o.startsWith('decoy/'))) problems.push('files were stored in the decoy company folder');
+  if (fs.existsSync(stores.decoyUploads)) problems.push('uploads were written to the decoy company folder');
+  return problems;
+}
+
+/**
+ * Two companies with the same employee ids, channel ids and emails, both in use. Whatever one
+ * does live must reach its own people and nobody at the other, and files must not open there.
+ */
+async function checkNeighbours(port, connect, stores, hash) {
+  const problems = [];
+  const must = (ok, what) => { if (!ok) problems.push(what); };
+  const c = await connect('hr_decoy');
+  for (const q of seedSql(hash)) await c.query(q);
+  await c.end();
+
+  const company = async (slug) => {
+    const { call, tokens } = client(port, slug);
+    for (const role of ['admin', 'lead', 'employee']) tokens[role] = (await call('nobody', 'POST', '/auth/login', { email: USERS[role], password: PASSWORD })).body.token;
+    const seen = [];
+    const join = (role) => new Promise((resolve, reject) => {
+      const s = io(`http://127.0.0.1:${port}`, { path: '/ws/inbox', transports: ['websocket'], auth: { token: tokens[role] }, extraHeaders: { 'x-tenant-slug': slug }, reconnection: false, forceNew: true });
+      s.onAny((event, data) => { if (event !== 'presence:snapshot') seen.push([event, JSON.stringify(data) ?? '']); });
+      s.on('connect', () => resolve(s));
+      s.on('connect_error', reject);
+    });
+    return { slug, call, seen, join, secret: `only for ${slug}` };
+  };
+  const gitgi = await company('gitgi');
+  const decoy = await company('decoy');
+  // Created in the same order as in STEPS, so both companies have the same channel ids.
+  const category_id = (await decoy.call('admin', 'POST', '/inbox/categories', { name: 'General', position: 1 })).body.id;
+  const create = async (name, type) => (await decoy.call('admin', 'POST', '/inbox/channels', { name, type, category_id })).body.id;
+  const channel = await create('town-hall', 'text');
+  const voice = await create('Standup', 'voice');
+  const own = JSON.stringify((await gitgi.call('admin', 'GET', '/inbox/channels')).body);
+  for (const id of [channel, voice]) must(own.includes(`"id":${id},`), `both companies should have a channel ${id}`);
+
+  for (const x of [gitgi, decoy]) {
+    x.lead = await x.join('lead');
+    x.employee = await x.join('employee');
+    for (const s of [x.lead, x.employee]) s.emit('join-channel', String(channel));
+  }
+  await sleep(600);
+
+  for (const [from, to] of [[decoy, gitgi], [gitgi, decoy]]) {
+    from.seen.length = 0;
+    to.seen.length = 0;
+    from.employee.emit('typing:start', String(channel));
+    from.employee.emit('message:send', { channelId: channel, content: from.secret });
+    from.employee.emit('dm:send', { toUserId: 2, content: from.secret });
+    from.employee.emit('presence:set', 'dnd');
+    from.employee.emit('voice:join', voice);
+    await from.call('employee', 'POST', `/inbox/channels/${channel}/messages`, { content: from.secret });
+    await from.call('employee', 'POST', '/inbox/dms/2/messages', { content: from.secret });
+    await from.call('employee', 'PUT', '/inbox/presence', { status: 'online' });
+    await from.call('employee', 'POST', '/clock/in', { lat: 27.7172, lng: 85.324, latitude: 27.7172, longitude: 85.324 });
+    await from.call('employee', 'POST', '/clock/pause', { reason: 'lunch' });
+    await sleep(500);
+    from.employee.close();
+    await sleep(from === decoy ? 5200 : 1000); // once past the 5 s typing timer
+    const got = new Set(from.seen.map(([event]) => event));
+    for (const event of ['typing:update', 'message:new', 'dm:new', 'presence:update', `voice:presence:${voice}`, ...(from === decoy ? ['clock:sync'] : [])]) must(got.has(event), `${from.slug} did not receive its own live event ${event}`);
+    must(from.seen.some(([e, d]) => e === 'presence:update' && d.includes('offline')), `${from.slug} was not told that its employee went offline`);
+    must(!to.seen.length, `${to.slug} received live events from ${from.slug}: ${[...new Set(to.seen.map(([e]) => e))].join(', ')}`);
+    from.employee = await from.join('employee');
+    from.employee.emit('join-channel', String(channel));
+    await sleep(400);
+  }
+  for (const x of [gitgi, decoy]) { x.lead.close(); x.employee.close(); }
+
+  for (const [x, other] of [[gitgi, decoy], [decoy, gitgi]]) {
+    for (const url of [`/inbox/channels/${channel}/messages`, '/inbox/dms/2/messages']) {
+      const text = JSON.stringify((await x.call('employee', 'GET', url)).body);
+      must(text.includes(x.secret), `${x.slug} ${url} is missing its own messages`);
+      must(!text.includes(other.secret), `${x.slug} ${url} shows messages from ${other.slug}`);
+    }
+  }
+
+  const up = (field, type, text, name, extra = {}) => ({ __file: { field, name, type, text }, ...extra });
+  const linkPath = (url) => { const u = new URL(url); return u.pathname.replace(/^\/api/, '') + u.search; };
+  for (const x of [gitgi, decoy]) {
+    x.files = {
+      photo: (await x.call('employee', 'POST', '/profile/photo', up('photo', 'image/png', x.secret, 'p.png'))).body.filename,
+      pan: (await x.call('employee', 'PATCH', '/profile/docs/pan', up('panFront', 'image/png', x.secret, 'p.png'))).body.documents[0].filename,
+      audio: (await x.call('employee', 'POST', '/inbox/dms/audio', up('audio', 'audio/webm', x.secret, 'a.webm'))).body.key,
+    };
+    await x.call('admin', 'POST', '/form-layout/template?type=employee', up('file', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', x.secret, 'c.docx'));
+  }
+  const audio = async (x, key) => {
+    const link = await x.call('employee', 'GET', `/inbox/audio/${encodeURIComponent(key)}/refresh-url`);
+    return link.body.url ? x.call('nobody', 'GET', linkPath(link.body.url)) : link;
+  };
+  for (const [x, other] of [[gitgi, decoy], [decoy, gitgi]]) {
+    const reads = (files) => ({
+      photo: x.call('nobody', 'GET', `/uploads/profile/photo/${files.photo}`),
+      'PAN card': x.call('employee', 'GET', `/uploads/profile/PAN/${files.pan}`),
+      'voice message': audio(x, files.audio),
+    });
+    for (const [what, r] of Object.entries(reads(x.files))) must((await r).body === x.secret, `${x.slug} cannot open its own ${what}`);
+    for (const [what, r] of Object.entries(reads(other.files))) must((await r).status >= 400, `${x.slug} can open a ${what} of ${other.slug}`);
+    must((await x.call('nobody', 'GET', '/form-layout/template?type=employee')).body === x.secret, `${x.slug} does not get its own contract template`);
+  }
+  // The original company has no folder of its own, so it must not reach into the others'.
+  must((await audio(gitgi, `decoy/${decoy.files.audio}`)).status >= 400, 'gitgi can open a decoy voice message through its folder');
+  for (const climb of ['..%2f', '%2e%2e/', '..%2f..%2f..%2f']) {
+    const r = await gitgi.call('employee', 'GET', `/uploads/${climb}uploads-tenants/decoy/profile/PAN/${decoy.files.pan}`);
+    must(r.body !== decoy.secret, `gitgi can open decoy files with ${climb}`);
+  }
+  must(fs.existsSync(path.join(stores.decoyUploads, 'profile/PAN', decoy.files.pan)), 'decoy files are not in the decoy folder');
+  must((await stores.objects()).includes(`decoy/${decoy.files.audio}`), 'decoy voice messages are not in the decoy folder');
   return problems;
 }
 
@@ -378,8 +494,8 @@ async function main() {
       await script('Creating the master database', dirs.on, setup, 'src/db/migrate-master.ts');
       await script('Registering the company', dirs.on, setup, 'src/db/register-tenant.ts', ['gitgi', 'GITGI']);
       await c.query('CREATE DATABASE hr_decoy');
-      await c.query(`INSERT INTO hr_master.tenants (slug, name, db_host, db_port, db_name, db_user, db_password)
-        SELECT 'decoy', 'Decoy', db_host, db_port, 'hr_decoy', db_user, db_password FROM hr_master.tenants`);
+      await c.query(`INSERT INTO hr_master.tenants (slug, name, db_host, db_port, db_name, db_user, db_password, mongo_db, storage_folder)
+        SELECT 'decoy', 'Decoy', db_host, db_port, 'hr_decoy', db_user, db_password, 'hr_decoy', 'decoy' FROM hr_master.tenants`);
       appEnv = { ...appEnv, ...tenantEnv };
     }
     await c.end();
@@ -394,7 +510,24 @@ async function main() {
 
   const routes = findGetRoutes(dirs.base);
   const [base, ...heads] = await Promise.all(sides.map((s) => drive(s.port, routes)));
-  const leaks = await checkIsolation(sides[2].port, connect, heads[1].tokens);
+  const chat = await new mongo.MongoClient(`mongodb://127.0.0.1:${mongoPort}`).connect();
+  const files = new Minio({ endPoint: '127.0.0.1', port: minioPort, useSSL: false, accessKey: 'regression', secretKey: 'regression' });
+  const stores = {
+    decoyUploads: path.join(dirs.on, 'uploads-tenants/decoy'),
+    async chatCount(name) {
+      const db = chat.db(name);
+      const counts = await Promise.all((await db.listCollections().toArray()).map((x) => db.collection(x.name).countDocuments()));
+      return counts.reduce((a, b) => a + b, 0);
+    },
+    async objects() {
+      const all = [];
+      for (const kind of ['audio', 'tracker', 'issues']) for await (const o of files.listObjectsV2(`on-${kind}`, '', true)) all.push(o.name);
+      return all;
+    },
+  };
+  const leaks = await checkIsolation(sides[2].port, connect, heads[1].tokens, stores);
+  leaks.push(...await checkNeighbours(sides[2].port, connect, stores, hash));
+  await chat.close();
   say(`Compared ${base.length} answers (${routes.length} read routes × 4 users, ${STEPS.length} write actions, 2FA, file links, live chat)`);
 
   const ok = (r) => (r.expect === '2xx' ? r.status >= 200 && r.status < 300 : r.expect === undefined || r.status === r.expect);
@@ -420,7 +553,7 @@ async function main() {
   });
   const log = sides.slice(1).flatMap((s, i) => s.app.log.join('').split('\n').filter((l) => /No company selected|must_not_be_used|Failed to flush|Job failed|another run holds the lock/.test(l)).map((l) => `${i ? 'on' : 'off'}: ${l}`));
   if (log.length) { failed = true; console.log(`\n✘ Errors in the app's log:\n  ${[...new Set(log)].slice(0, 10).join('\n  ')}`); }
-  console.log(leaks.length ? `\n✘ Company isolation:\n  ${leaks.join('\n  ')}` : '✔ Nothing reached the decoy company, and unknown companies are refused.');
+  console.log(leaks.length ? `\n✘ Company isolation:\n  ${leaks.join('\n  ')}` : '✔ Two companies side by side: no data, chat or file reached the other one.');
   say('Done');
   return failed ? 1 : broken.length ? 2 : 0;
 }

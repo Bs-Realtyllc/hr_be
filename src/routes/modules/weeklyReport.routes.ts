@@ -1,21 +1,16 @@
 import express from 'express';
 import multer from 'multer';
 import path from 'path';
-import fs from 'fs';
 const router = express.Router();
 import * as ctrl from '../../controllers/weeklyReport.controller';
 import { authenticate } from '../../middleware/auth';
+import { uploadDestination } from '../../pkg/uploads';
 import { getWeekStartDate } from '../../pkg/weekUtil';
 
 const ALLOWED = ['.pdf', '.ppt', '.pptx'];
-const UPLOAD_ROOT = path.join(process.cwd(), 'uploads', 'weekly-reports');
 
 const storage = multer.diskStorage({
-  destination: (_req, _file, cb) => {
-    const weekDir = path.join(UPLOAD_ROOT, getWeekStartDate());
-    fs.mkdirSync(weekDir, { recursive: true });
-    cb(null, weekDir);
-  },
+  destination: uploadDestination(() => path.join('weekly-reports', getWeekStartDate())),
   filename: (_req, file, cb) => {
     const ts = Date.now();
     const safe = file.originalname.replace(/[^a-zA-Z0-9._-]/g, '_');

@@ -1,35 +1,30 @@
 import multer from "multer";
 import path from "path";
-import fs from "fs";
 import AppError from "../pkg/AppError";
+import { uploadDestination } from "../pkg/uploads";
 
-// Make sure the 'uploads/' directory exists
+// Folder for each upload field, inside uploadPath().
 export const FIELD_DESTINATIONS: Record<string, string> = {
-  passportPhoto: "uploads/profile/photo",
-  idFront: "uploads/profile/id",
-  idBack: "uploads/profile/id",
-  panFront: "uploads/profile/PAN",
-  panBack: "uploads/profile/PAN",
-  additionalDocument: "uploads/profile/additional",
-  contract: "uploads/nda",
-  otherDocument: "uploads/profile/other",
+  passportPhoto: "profile/photo",
+  idFront: "profile/id",
+  idBack: "profile/id",
+  panFront: "profile/PAN",
+  panBack: "profile/PAN",
+  additionalDocument: "profile/additional",
+  contract: "nda",
+  otherDocument: "profile/other",
   // Per-entry files arrive as educationCertificate_0, experienceLetter_1, ...
-  educationCertificate: "uploads/profile/certificate",
-  experienceLetter: "uploads/profile/experience",
+  educationCertificate: "profile/certificate",
+  experienceLetter: "profile/experience",
 };
 
 // Define storage engine and destination directory
 const storage = multer.diskStorage({
-  destination: (req, file, cb) => {
-    const relativeDest = FIELD_DESTINATIONS[file.fieldname.replace(/_\d+$/, "")];
-    if (!relativeDest) {
-      cb(new Error(`Unexpected file field: ${file.fieldname}`), "");
-      return;
-    }
-    const dir = path.join(process.cwd(), relativeDest);
-    fs.mkdirSync(dir, { recursive: true });
-    cb(null, dir);
-  },
+  destination: uploadDestination((file) => {
+    const folder = FIELD_DESTINATIONS[file.fieldname.replace(/_\d+$/, "")];
+    if (!folder) throw new Error(`Unexpected file field: ${file.fieldname}`);
+    return folder;
+  }),
   filename: (req, file, cb) => {
     // Generate a unique filename: timestamp + original extension
     const uniqueSuffix = Date.now() + "-" + Math.round(Math.random() * 1e9);
@@ -96,11 +91,7 @@ export const uploadProfileDocument = multer({
 /* ── Audio upload (DM voice messages) ──────────────────────── */
 
 const audioStorage = multer.diskStorage({
-  destination: (_req, _file, cb) => {
-    const dir = path.join(process.cwd(), 'uploads/audio');
-    fs.mkdirSync(dir, { recursive: true });
-    cb(null, dir);
-  },
+  destination: uploadDestination('audio'),
   filename: (_req, file, cb) => {
     const ext = file.mimetype === 'audio/webm' ? '.webm'
               : file.mimetype === 'audio/ogg'  ? '.ogg'

@@ -26,6 +26,7 @@ import errorHandler from "./src/middleware/errorHandler";
 import { authenticate, requireRole } from "./src/middleware/auth";
 import { RequestContext } from "./src/pkg/requestContext";
 import { trace } from "./src/middleware/trace";
+import { uploadPath } from "./src/pkg/uploads";
 import { resolveTenant } from "./src/middleware/tenant";
 import { MULTI_TENANT } from "./src/config/tenancy";
 import { forEachTenant } from "./src/services/tenant.service";
@@ -123,16 +124,19 @@ app.use(cors({
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
 }));
 
-const uploadsDir = path.join(process.cwd(), "uploads");
+// Checking a login or finding a file needs to know the company, which /api requests get below.
+if (MULTI_TENANT) app.use("/uploads", trace, resolveTenant);
+const serveUploads = (folder = ""): express.RequestHandler =>
+  MULTI_TENANT
+    ? (req, res, next) => express.static(uploadPath(folder))(req, res, next)
+    : express.static(uploadPath(folder));
 //for profile images -- no auth
 app.use(
   "/uploads/profile/photo",
-  express.static(path.join(uploadsDir, "profile/photo")),
+  serveUploads("profile/photo"),
 );
 //for other docs --require auth
-// Checking a login needs to know the company, which /api requests get below.
-if (MULTI_TENANT) app.use("/uploads", trace, resolveTenant);
-app.use("/uploads", authenticate, express.static(uploadsDir));
+app.use("/uploads", authenticate, serveUploads());
 
 app.use(
   express.json({

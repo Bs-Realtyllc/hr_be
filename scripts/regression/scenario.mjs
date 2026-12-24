@@ -117,10 +117,22 @@ export const STEPS = [
 
   // files on disk
   ['admin', 'POST', '/documents', file('file', 'handbook.pdf', 'application/pdf', '%PDF-1.4 test', { type: 'file', title: 'Handbook', category: 'policy' }), { save: { document: (r) => r.id } }],
+  ['employee', 'POST', '/profile/photo', file('photo', 'me.png', 'image/png', 'photo of me'), { save: { photo: (r) => r.filename } }],
+  ['nobody', 'GET', (v) => `/uploads/profile/photo/${v.photo}`],
+  ['employee', 'PATCH', '/profile/docs/pan', file('panFront', 'pan.png', 'image/png', 'pan card'), { save: { pan: (r) => r.documents?.[0].filename } }],
+  ['nobody', 'GET', (v) => `/uploads/profile/PAN/${v.pan}`, undefined, { expect: 401 }],
+  ['employee', 'GET', (v) => `/uploads/profile/PAN/${v.pan}`],
+  ['employee', 'POST', '/weekly-reports', file('file', 'week.pdf', 'application/pdf', '%PDF-1.4 week', { employee_id: 3, title: 'Week' }), { save: { weekly: (r) => r.id } }],
+  ['employee', 'GET', (v) => `/weekly-reports/${v.weekly}/download`],
+  ['employee', 'POST', '/reports', file('file', 'month.pdf', 'application/pdf', '%PDF-1.4 month', { employee_id: 3, title: 'Month', month, year }), { save: { monthly: (r) => r.id } }],
+  ['employee', 'GET', (v) => `/reports/${v.monthly}/download`],
+  ['admin', 'POST', '/form-layout/template?type=employee', file('file', 'contract.docx', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'contract template')],
+  ['nobody', 'GET', '/form-layout/template?type=employee'],
 
   // inbox (MySQL + MongoDB)
   ['admin', 'POST', '/inbox/categories', { name: 'General', position: 1 }, { save: { category: (r) => r.id } }],
   ['admin', 'POST', '/inbox/channels', (v) => ({ name: 'town-hall', type: 'text', category_id: v.category }), { save: { channel: (r) => r.id } }],
+  ['admin', 'POST', '/inbox/channels', (v) => ({ name: 'Standup', type: 'voice', category_id: v.category })],
   ['employee', 'POST', (v) => `/inbox/channels/${v.channel}/messages`, { content: 'hello all' }, { save: { message: (r) => r.id ?? r._id } }],
   ['admin', 'POST', (v) => `/inbox/messages/${v.message}/reactions`, { emoji: '👍' }],
   ['employee', 'PATCH', (v) => `/inbox/messages/${v.message}/pin`, {}, { expect: 403 }],

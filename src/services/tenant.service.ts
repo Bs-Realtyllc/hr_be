@@ -14,6 +14,8 @@ export interface RegisterTenantInput {
   database: string;
   user: string;
   password: string;
+  mongoDb: string;
+  storageFolder: string;
 }
 
 // How long a deactivated company or changed password can keep being served.
@@ -37,6 +39,8 @@ const toConnection = (row: Tenant): TenantConnection => ({
   database: row.dbName,
   user: row.dbUser,
   password: decryptTenantSecret(row.dbPassword),
+  mongoDb: row.mongoDb,
+  storageFolder: row.storageFolder,
 });
 
 /** Looks up an active company by subdomain. Throws 404 when there is none. */
@@ -95,9 +99,9 @@ export async function register(input: RegisterTenantInput): Promise<number> {
   if (await tenantRepo.findBySlug(input.slug)) {
     throw new AppError(`A company with the slug "${input.slug}" already exists`, 409);
   }
-  // TODO(multi-tenant): remove once logins, live chat and files are separated per company.
+  // TODO(multi-tenant): remove once new companies can be created with their own database user.
   if ((await tenantRepo.findAllActive()).length) {
-    throw new AppError('Only one company is supported until logins, chat and files are separated', 409);
+    throw new AppError('Only one company is supported until creating new companies is finished', 409);
   }
   return tenantRepo.create({
     slug: input.slug,
@@ -107,5 +111,7 @@ export async function register(input: RegisterTenantInput): Promise<number> {
     dbName: input.database,
     dbUser: input.user,
     dbPassword: encryptTenantSecret(input.password),
+    mongoDb: input.mongoDb,
+    storageFolder: input.storageFolder,
   });
 }

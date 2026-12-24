@@ -1,3 +1,4 @@
+import { uploadPath } from '../pkg/uploads';
 import fs from 'fs';
 import path from 'path';
 import { Request, Response } from 'express';
@@ -58,7 +59,7 @@ export const renameDocument = asyncHandler(async (req: Request, res: Response) =
 });
 
 function deleteUpload(filename: string) {
-  const full = path.join(process.cwd(), 'uploads/policies', filename);
+  const full = uploadPath('policies', filename);
   fs.unlink(full, () => {});
 }
 
@@ -68,7 +69,7 @@ export const openFile = asyncHandler(async (req:Request, res: Response)=>{
     throw new AppError('id cannot be null', 400)
   }
   const file = await documentService.getFileById(id);
-  const filePath = path.join(process.cwd(),"uploads/policies", file.filePath);
+  const filePath = uploadPath('policies', file.filePath);
 
   if (!fs.existsSync(filePath)) {
     throw new AppError("File is missing.", 404);
