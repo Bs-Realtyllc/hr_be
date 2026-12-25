@@ -24,6 +24,7 @@ const toConnection = (row: Tenant): TenantConnection => ({
   id: row.id,
   slug: row.slug,
   name: row.name,
+  url: row.url,
   host: row.dbHost,
   port: row.dbPort,
   database: row.dbName,
@@ -98,6 +99,7 @@ export async function register(input: RegisterTenantInput): Promise<number> {
   return tenantRepo.create({
     slug: input.slug,
     name: input.name,
+    url: input.url,
     dbHost: input.host,
     dbPort: input.port,
     dbName: input.database,

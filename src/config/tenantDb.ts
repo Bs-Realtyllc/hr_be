@@ -2,12 +2,15 @@ import mysql, { type Pool } from 'mysql2/promise';
 import { drizzle, type MySql2Database } from 'drizzle-orm/mysql2';
 import { getContext } from '../pkg/requestContext';
 import { mysqlTls } from './mysqlTls';
+import { MULTI_TENANT } from './tenancy';
 
 /** One company and how to reach its own database. */
 export interface TenantConnection {
   id: number;
   slug: string;
   name: string;
+  /** Address of its site, e.g. https://acme.example.com */
+  url: string;
   host: string;
   port: number;
   database: string;
@@ -60,6 +63,12 @@ export function currentTenant(): TenantConnection {
   if (!tenant) throw new Error('No company selected: this code ran outside a request or runAsTenant()');
   return tenant;
 }
+
+/**
+ * Whether this is the company that was here before MULTI_TENANT. The Discord bot, n8n and the
+ * job portal are set up in .env for that company only, so no other one may use them.
+ */
+export const isOriginalCompany = () => !MULTI_TENANT || currentTenant().storageFolder === '';
 
 /** Stands in for a database object, passing each use on to the current company's own one. */
 export function perTenant<K extends 'db' | 'pool'>(key: K): TenantDb[K] {

@@ -18,6 +18,8 @@ if (!slug || !name) {
 }
 
 (async () => {
+  const url = process.env.FRONTEND_URL?.replace(/\/+$/, '');
+  if (!url) throw new Error('Set FRONTEND_URL to the address of the site');
   if (await tenantRepo.count()) throw new Error('The original company is already registered. Use npm run master:create for a new one.');
 
   const connection = {
@@ -35,6 +37,7 @@ if (!slug || !name) {
   const id = await tenantService.register({
     slug,
     name,
+    url,
     ...connection,
     mongoDb: new URL(mongoUri()).pathname.slice(1) || 'test', // MongoDB's own default name
     storageFolder: '',

@@ -31,6 +31,7 @@ export function seedSql(passwordHash) {
       `INSERT INTO employees (id,name,email,role,department_id,designation_id,manager_id,gender,password_hash,status,salary,start_date,dob,employee_id,panNo)
        VALUES (${id},'${name}','${email}','${role}',${dept},${desig},${mgr},'${gender}','${passwordHash}','active',${id * 10000},'${year - 1}-03-15','1995-0${id}-10','GITGI-00${id}','10000000${id}')`),
   ];
+  sql.push(`INSERT INTO employees (id,name,email,role,status) VALUES (6,'Nia New','nia@gitgi.com','employee','onboarding')`);
   for (let d = 1; d <= 10; d++) {
     for (const id of [2, 3, 4]) {
       // 03:15 UTC = 09:00 in Nepal
@@ -48,7 +49,10 @@ export function seedSql(passwordHash) {
 const file = (field, name, type, text, fields = {}) => ({ __file: { field, name, type, text }, ...fields });
 const lat = { latitude: 27.7172, longitude: 85.324, lat: 27.7172, lng: 85.324 };
 
-/** [role, method, path, body, { save: {name: fn(response)}, expect: status, wait: ms before it }]. Functions receive saved values. */
+export const BOT_STANDUP = { discordName: 'Om Other', workedOn: 'a', completed: 'b', inProgress: 'c', nextUp: 'd' };
+export const HIRED = { event: 'candidate_hired', applicationId: 'app-1', threadId: 't-1', candidate: { firstName: 'Hira', lastName: 'Hired', email: 'hired@gitgi.com' }, job: { title: 'Dev', type: 'INTERNSHIP' } };
+
+/** [role, method, path, body, { save: {name: fn(response)}, expect: status, wait: ms before it, headers }]. Functions receive saved values. */
 export const STEPS = [
   // company settings
   ['admin', 'PUT', '/company', { name: 'Test Co', email: 'info@gitgi.com', website: 'https://gitgi.com', work_start: '09:00', work_end: '17:00', late_grace_minutes: 10 }],
@@ -63,6 +67,9 @@ export const STEPS = [
 
   // people
   ['admin', 'POST', '/employees', { name: 'New Person', email: 'new@gitgi.com', role: 'employee', department: 'Engineering', designation: 'Developer', employee_type: 'full-time', start_date: day(-30) }],
+  ['admin', 'POST', '/employees/bulkAdd', { employeesToAdd: [{ name: 'Bulk One', email: 'bulk1@gitgi.com', status: 'active', department: 'Engineering', designation: 'Developer', employee_type: 'full-time', start_date: day(-3) }] }],
+  ['admin', 'PUT', '/employees/6/approve', {}],
+  ['nobody', 'POST', '/auth/forgot-password', { email: USERS.other }],
   ['admin', 'PUT', '/employees/4', { name: 'Om Other Renamed' }],
   ['employee', 'PUT', '/employees/4', { name: 'Nope' }, { expect: 403 }],
   ['employee', 'PUT', '/profile', { current_address: 'Kathmandu', nationality: 'Nepali', bank_name: 'Test Bank' }],
@@ -76,6 +83,15 @@ export const STEPS = [
   ['employee', 'POST', '/clock/out', lat],
   ['lead', 'POST', '/clock/in', lat, { wait: 1100 }], // attendance is sorted by the second
   ['employee', 'POST', '/standups', { employee_id: 3, workedOn: 'a', completed: 'b', inProgress: 'c', nextUp: 'd', blockers: 'none', links: 'none' }],
+
+  // outside services (the bot and n8n are fake servers in compare.mjs)
+  ['admin', 'GET', '/google/auth-url'],
+  ['nobody', 'POST', '/discord/standup-submit', BOT_STANDUP, { expect: 401 }],
+  ['nobody', 'POST', '/discord/standup-submit', BOT_STANDUP, { headers: { 'x-internal-token': 'bot-secret' } }],
+  ['nobody', 'POST', '/webhooks/job_portal/receive', HIRED, { expect: 401 }],
+  ['nobody', 'POST', '/webhooks/job_portal/receive', HIRED, { headers: { 'x-webhook-secret': 'job-secret' } }],
+  ['nobody', 'GET', '/onboard/draft?email=hired@gitgi.com', undefined, { wait: 300 }],
+  ['nobody', 'GET', '/webhooks/month-end-report', undefined, { headers: { 'x-webhook-secret': 'month-secret' } }],
 
   // leave
   ['admin', 'POST', '/leave-balances/adjustments', { employee_id: 3, leave_type: 'sick', days: 5, reason: 'opening' }],

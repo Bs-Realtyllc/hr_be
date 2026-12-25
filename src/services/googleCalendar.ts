@@ -1,7 +1,11 @@
 import { google } from 'googleapis';
+import { MULTI_TENANT } from '../config/tenancy';
+import { apiBaseUrl } from '../config/urls';
+import { getContext } from '../pkg/requestContext';
 import * as googleSettingsRepo from '../repositories/googleSettings.repository';
 
-let _refreshInFlight: Promise<void> | null = null;
+// One per company (a single one when MULTI_TENANT is off): each has its own Google account.
+const refreshInFlight = new Map<number | undefined, Promise<void>>();
 
 // Google emails the attendees from the connected account: an invitation on
 // create, an update on edit, a cancellation on delete.
@@ -22,11 +26,13 @@ function makeOAuth2Client() {
   );
 }
 
-export function getAuthUrl() {
+/** `state` comes back unchanged with Google's callback. */
+export function getAuthUrl(state?: string) {
   const client = makeOAuth2Client();
   return client.generateAuthUrl({
     access_type: 'offline',
     prompt: 'consent',
+    ...(state && { state }),
     scope: [
       'https://www.googleapis.com/auth/calendar.events',
       'https://www.googleapis.com/auth/calendar.readonly',
@@ -71,13 +77,14 @@ export async function getAuthenticatedClient() {
   const needsRefresh = !row.access_token || Date.now() > expiry - 5 * 60 * 1000;
 
   if (needsRefresh) {
-    if (!_refreshInFlight) {
-      _refreshInFlight = _doRefresh(client, row).finally(() => {
-        _refreshInFlight = null;
-      });
+    const company = getContext()?.tenant?.id;
+    let refresh = refreshInFlight.get(company);
+    if (!refresh) {
+      refresh = _doRefresh(client, row).finally(() => refreshInFlight.delete(company));
+      refreshInFlight.set(company, refresh);
     }
     try {
-      await _refreshInFlight;
+      await refresh;
     } catch (err: any) {
       const status = err.response?.status;
       if (status === 400 || status === 401) {
@@ -201,7 +208,11 @@ export async function listUpcomingEvents(maxResults = 100) {
   return data.items || [];
 }
 
-export async function registerWebhookChannel(webhookUrl: string) {
+/** Where Google reports calendar changes: at the company's own address, so we know whose they are. */
+const webhookUrl = () =>
+  `${MULTI_TENANT ? apiBaseUrl() : `${process.env.GOOGLE_WEBHOOK_URL}/api`}/google/webhook`;
+
+export async function registerWebhookChannel() {
   const auth = await getAuthenticatedClient();
   const calendar = google.calendar({ version: 'v3', auth });
   const channelId = `hr-cal-${Date.now()}`;
@@ -212,7 +223,7 @@ export async function registerWebhookChannel(webhookUrl: string) {
     requestBody: {
       id: channelId,
       type: 'web_hook',
-      address: webhookUrl,
+      address: webhookUrl(),
       expiration: expiration.toString(),
     },
   });
@@ -246,6 +257,6 @@ export async function renewWebhookChannelIfNeeded() {
 
   if (expiry < renewThreshold) {
     await stopWebhookChannel().catch(() => {});
-    await registerWebhookChannel(`${process.env.GOOGLE_WEBHOOK_URL}/api/google/webhook`);
+    await registerWebhookChannel();
   }
 }

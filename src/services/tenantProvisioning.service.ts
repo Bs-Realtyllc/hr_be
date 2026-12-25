@@ -41,6 +41,8 @@ async function createAdmin(name: string, email: string, password: string) {
  */
 export async function createCompany(input: CreateCompanyInput) {
   if (!MULTI_TENANT) throw new Error('Set MULTI_TENANT=true to create companies');
+  const pattern = process.env.TENANT_URL_PATTERN?.replace(/\/+$/, '');
+  if (!pattern?.includes('{slug}')) throw new Error('Set TENANT_URL_PATTERN, for example https://{slug}.example.com');
   const { slug, name, adminName, adminEmail } = bindAndValidate(inputSchema, input);
   await tenantService.assertSlugAvailable(slug);
 
@@ -50,6 +52,7 @@ export async function createCompany(input: CreateCompanyInput) {
   const tenant: Omit<TenantConnection, 'id'> = {
     slug,
     name,
+    url: pattern.replace('{slug}', slug),
     host,
     port,
     database: `hr_tenant_${key}`,
@@ -91,7 +94,7 @@ export async function createCompany(input: CreateCompanyInput) {
     });
 
     const id = await tenantService.register(tenant);
-    return { id, database: tenant.database, adminPassword };
+    return { id, url: tenant.url, database: tenant.database, adminPassword };
   } catch (err) {
     for (const step of undo.reverse()) {
       await step().catch((e) => console.error('[tenant] Clean-up failed:', e.message));

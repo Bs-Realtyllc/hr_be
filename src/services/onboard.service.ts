@@ -1,5 +1,6 @@
 import * as onboardRepo from "../repositories/onboard.repository";
 import AppError from "../pkg/AppError";
+import { welcomeSite } from "../config/urls";
 import { uploadPath } from "../pkg/uploads";
 import path from "path";
 import fs from "fs";
@@ -10,6 +11,7 @@ import { OnboardFilenames } from "../repositories/onboard.repository";
 
 //send email after successful approve
 export async function sendApproveMail(name: string, to: string, role: string) {
+  const { loginUrl } = welcomeSite();
   const transporter = nodemailer.createTransport({
     host: process.env.MAIL_HOST,
     port: Number(process.env.MAIL_PORT) || 587,
@@ -27,7 +29,7 @@ export async function sendApproveMail(name: string, to: string, role: string) {
     html: `
       <p>Hi ${name},</p>
       <p>Your onboarding profile for role ${role} has been accepted!</p>
-      <p>Please log in via <a href="https://hr.gitgi.com/login" style="color:#4f46e5;font-weight:bold">https://hr.gitgi.com/login</a> and click <strong>"Forgot password"</strong> to get the reset link sent to your registered email address.</p>
+      <p>Please log in via <a href="${loginUrl}" style="color:#4f46e5;font-weight:bold">${loginUrl}</a> and click <strong>"Forgot password"</strong> to get the reset link sent to your registered email address.</p>
       <p>If you have any questions, feel free to contact the HR department.</p>
       <p style="color:#888;font-size:12px">HR Platform</p>
     `,

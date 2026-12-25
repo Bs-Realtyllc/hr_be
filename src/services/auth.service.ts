@@ -9,6 +9,7 @@ import * as twoFactorService from './twoFactor.service';
 import * as notificationPreferenceService from './notificationPreference.service';
 import * as authDto from '../dtos/auth.dto';
 import { MULTI_TENANT } from '../config/tenancy';
+import { frontendUrl } from '../config/urls';
 import * as signInDomainRepo from '../repositories/signInDomain.repository';
 import { domainNotAllowed, emailDomain } from '../dtos/auth.dto';
 import type { LoginInput, ChangePasswordInput, ForgotPasswordInput, ResetPasswordInput } from '../dtos/auth.dto';
@@ -311,7 +312,7 @@ export async function forgotPassword({ email }: ForgotPasswordInput) {
   await passwordResetTokenRepo.invalidateActiveForEmployee(emp.id);
   await passwordResetTokenRepo.create(emp.id, token, expiresAt);
 
-  const resetLink = `${process.env.FRONTEND_URL}/reset-password?token=${token}`;
+  const resetLink = `${frontendUrl()}/reset-password?token=${token}`;
 
   if (process.env.MAIL_HOST) {
     try {

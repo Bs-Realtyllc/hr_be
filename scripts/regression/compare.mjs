@@ -19,8 +19,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import net from 'node:net';
+import http from 'node:http';
 import { createRequire } from 'node:module';
-import { USERS, PASSWORD, STEPS, EXTRA_GETS, params, seedSql, day } from './scenario.mjs';
+import { USERS, PASSWORD, STEPS, EXTRA_GETS, params, seedSql, day, BOT_STANDUP, HIRED } from './scenario.mjs';
 
 const require = createRequire(import.meta.url);
 const mysql = require('mysql2/promise');
@@ -74,6 +75,61 @@ async function container(name, image, port, env = [], cmd = []) {
   return host;
 }
 
+/** A mail server that delivers nothing and keeps every message, readable, in `inbox`. */
+async function mailServer() {
+  const inbox = [];
+  const read = (raw, to) => {
+    const split = raw.indexOf('\r\n\r\n');
+    const head = raw.slice(0, split).replace(/\r\n[ \t]+/g, ' ');
+    const body = raw.slice(split + 4);
+    const header = (name) => head.match(new RegExp(`^${name}: (.*)$`, 'im'))?.[1].trim() ?? '';
+    const encoding = header('Content-Transfer-Encoding').toLowerCase();
+    const text = encoding === 'base64' ? Buffer.from(body, 'base64').toString()
+      : encoding === 'quoted-printable' ? Buffer.from(body.replace(/=\r\n/g, '').replace(/=([0-9A-F]{2})/g, (_, h) => String.fromCharCode(parseInt(h, 16))), 'latin1').toString()
+      : body;
+    return { to: to.sort().join(), from: header('From'), subject: header('Subject'), text: text.replace(/\s+/g, ' ').trim() };
+  };
+  const server = net.createServer((socket) => {
+    let buffer = '';
+    let data = false;
+    let to = [];
+    socket.on('error', () => {});
+    socket.write('220 test\r\n');
+    socket.on('data', (chunk) => {
+      buffer += chunk.toString('latin1');
+      for (;;) {
+        const end = buffer.indexOf(data ? '\r\n.\r\n' : '\r\n');
+        if (end < 0) return;
+        const part = buffer.slice(0, end);
+        buffer = buffer.slice(end + (data ? 5 : 2));
+        if (data) { inbox.push(read(part.replace(/^\.\./gm, '.'), to)); data = false; to = []; socket.write('250 ok\r\n'); continue; }
+        const command = part.slice(0, 4).toUpperCase();
+        if (command === 'RCPT') to.push(part.match(/<(.*?)>/)[1]);
+        if (command === 'DATA') data = true;
+        socket.write({ EHLO: '250-test\r\n250 AUTH PLAIN\r\n', AUTH: '235 ok\r\n', DATA: '354 go\r\n', QUIT: '221 bye\r\n' }[command] ?? '250 ok\r\n');
+      }
+    });
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  server.unref();
+  return { inbox, port: server.address().port };
+}
+
+/** Stands in for the Discord bot and n8n, and keeps what it is sent. */
+async function outsideServer() {
+  const received = [];
+  const server = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', (d) => { body += d; }).on('end', () => {
+      received.push({ to: req.url, token: req.headers['x-internal-token'], body: JSON.parse(body) });
+      res.setHeader('content-type', 'application/json').end('{}');
+    });
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  server.unref();
+  return { received, url: `http://127.0.0.1:${server.address().port}` };
+}
+
 /* ── the two versions ─────────────────────────────────────── */
 
 function copySource(side) {
@@ -118,6 +174,8 @@ function clean(x, key = '') {
     })
     .replace(/eyJ[\w-]+\.[\w-]+\.[\w-]+/g, '<jwt>')
     .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, '<uuid>')
+    .replace(/token=[0-9a-f]{64}/g, 'token=<secret>')
+    .replace(/(Temporary password: <strong>)[^<]+/g, '$1<secret>')
     .replace(/\b[0-9a-f]{24}\b/g, '<mongo-id>')
     .replace(/\d{13}(-\d+|_[a-z0-9]+(?=\.))?/g, '<stamp>');
 }
@@ -148,10 +206,10 @@ const short = (x) => (x === undefined ? '(missing)' : JSON.stringify(x).slice(0,
 function client(port, tenant = 'gitgi') {
   const tokens = {};
   let ip = 0;
-  async function call(role, method, url, body) {
+  async function call(role, method, url, body, extraHeaders = {}) {
     // The login limiter counts per IP, so every call gets its own.
     ip += 1;
-    const headers = { 'x-forwarded-for': `10.9.${ip >> 8}.${ip & 255}`, 'user-agent': 'regression' };
+    const headers = { 'x-forwarded-for': `10.9.${ip >> 8}.${ip & 255}`, 'user-agent': 'regression', ...extraHeaders };
     if (tenant) headers['x-tenant-slug'] = tenant;
     if (tokens[role]) headers.authorization = `Bearer ${tokens[role]}`;
     let payload;
@@ -168,7 +226,7 @@ function client(port, tenant = 'gitgi') {
     const text = await res.text();
     let data = text;
     try { data = JSON.parse(text); } catch { /* not JSON */ }
-    return { status: res.status, body: data };
+    return { status: res.status, body: data, location: res.headers.get('location') };
   }
   return { call, tokens };
 }
@@ -330,10 +388,10 @@ async function checkNeighbours(port, connect, stores, hash) {
     const got = new Set(from.seen.map(([event]) => event));
     for (const event of ['typing:update', 'message:new', 'dm:new', 'presence:update', `voice:presence:${voice}`, ...(from === decoy ? ['clock:sync'] : [])]) must(got.has(event), `${from.slug} did not receive its own live event ${event}`);
     must(from.seen.some(([e, d]) => e === 'presence:update' && d.includes('offline')), `${from.slug} was not told that its employee went offline`);
-    must(!to.seen.length, `${to.slug} received live events from ${from.slug}: ${[...new Set(to.seen.map(([e]) => e))].join(', ')}`);
+    must(!to.seen.length, `${to.slug} received live events from ${from.slug}: ${[...new Set(to.seen.map((e) => e.join(' ')))].join(', ')}`);
     from.employee = await from.join('employee');
     from.employee.emit('join-channel', String(channel));
-    await sleep(400);
+    await sleep(1000); // its own "online" must arrive before the other direction starts
   }
   for (const x of [gitgi, decoy]) { x.lead.close(); x.employee.close(); }
 
@@ -381,7 +439,7 @@ async function checkNeighbours(port, connect, stores, hash) {
 }
 
 /** Creates a company with the real script while the app is running, and logs in to it. */
-async function checkNewCompany(port, connect, create) {
+async function checkNewCompany(port, connect, create, inbox, received) {
   const problems = [];
   const must = (ok, what) => { if (!ok) problems.push(what); };
   const root = await connect('hr_master');
@@ -416,6 +474,57 @@ async function checkNewCompany(port, connect, create) {
   must(sent.status < 300, `the new company cannot chat: ${short(sent.body)}`);
   must((await call('admin', 'POST', '/clock/in', { lat: 27.7, lng: 85.3, latitude: 27.7, longitude: 85.3 })).status < 300, 'the new admin cannot clock in');
 
+  // The bot, n8n and job portal belong to gitgi: their passwords must not work here, and nothing may be sent there.
+  const before = received.length;
+  const outside = [
+    ['POST', '/discord/standup-submit', { ...BOT_STANDUP, discordName: 'Ben Builder' }, { 'x-internal-token': 'bot-secret' }],
+    ['POST', '/webhooks/job_portal/receive', { ...HIRED, threadId: 't-2' }, { 'x-webhook-secret': 'job-secret' }],
+    ['GET', '/webhooks/month-end-report', undefined, { 'x-webhook-secret': 'month-secret' }],
+  ];
+  for (const [method, url, body, headers] of outside) {
+    const { status } = await call('nobody', method, url, body, headers);
+    must(status === 404, `gitgi's outside service can use ${url} at the new company: got ${status}`);
+  }
+  must((await call('admin', 'POST', '/standups', { employee_id: 1, workedOn: 'a', completed: 'b', inProgress: 'c', nextUp: 'd', blockers: 'none', links: 'none' })).status < 300, 'the new company cannot submit a standup');
+  await sleep(300);
+  must(received.length === before, `the new company's data was sent to gitgi's ${received.slice(before).map((r) => r.to).join(', ')}`);
+
+  // Google comes back to one shared address; the state decides whose calendar it is.
+  const stateOf = async (c, role) => new URL((await c.call(role, 'GET', '/google/auth-url')).body.url).searchParams.get('state');
+  const gitgi = client(port);
+  const state = await stateOf({ call }, 'admin');
+  const back = async (s) => (await gitgi.call('nobody', 'GET', `/google/callback?error=access_denied${s ? `&state=${s}` : ''}`)).location;
+  must((await back(state)) === `${'https://acme-corp.example.test'}/profile?tab=integrations&google=cancelled`, `Google returns to the wrong company: ${await back(state)}`);
+  const [h, p] = state.split('.');
+  const forged = [`${h}.${p}.AAAA`, jwt.sign({ purpose: 'google_connect', tenant: 'acme-corp' }, 'guess'), tokens.admin];
+  for (const s of forged) must((await back(s))?.endsWith('google=error'), 'Google can be connected with a state we did not issue');
+  must((await back()) === null, 'Google can be connected without a state');
+
+  // Links must open the new company's own site, never gitgi's.
+  const site = 'https://acme-corp.example.test';
+  const voice = await call('admin', 'POST', '/inbox/dms/audio', { __file: { field: 'audio', name: 'a.webm', type: 'audio/webm', text: 'hi' } });
+  must(voice.body.presignedUrl?.startsWith(`${site}/api/inbox/audio/`), `wrong file link: ${voice.body.presignedUrl}`);
+  await call('admin', 'POST', '/inbox/dms/2/messages', { content: `__audio__:3:${voice.body.key}` });
+  must(JSON.stringify((await get('/inbox/dms/2/messages'))).includes(`${site}/api/inbox/audio/`), 'wrong file link in chat');
+  await call('nobody', 'POST', '/auth/forgot-password', { email: 'ben@acme.com' });
+  await sleep(500);
+  const mails = inbox.filter((m) => /@acme\.com/.test(m.to)).map((m) => m.text);
+  must(mails.some((t) => t.includes(`${site}/reset-password?token=`)), 'the reset email does not link to the new company');
+  must(mails.some((t) => t.includes("added to Acme & Sons' Co") && t.includes(`${site}/login`)), 'the welcome email does not name and link to the new company');
+  must(!mails.some((t) => /gitgi|app\.test/i.test(t)), `an email of the new company mentions gitgi: ${mails.find((t) => /gitgi|app\.test/i.test(t))}`);
+  const allowed = async (slug, origin) => {
+    const headers = { origin, 'x-tenant-slug': slug };
+    const [plain, preflight, socket] = await Promise.all([
+      fetch(`http://127.0.0.1:${port}/api/company`, { headers }),
+      fetch(`http://127.0.0.1:${port}/api/company`, { method: 'OPTIONS', headers: { ...headers, 'access-control-request-method': 'GET' } }),
+      fetch(`http://127.0.0.1:${port}/ws/inbox/?EIO=4&transport=polling`, { headers }),
+    ]);
+    return [plain, preflight, socket].map((r) => r.headers.get('access-control-allow-origin') === origin).join();
+  };
+  must((await allowed('acme-corp', site)) === 'true,true,true', "the new company's own site is not allowed to call the API");
+  must((await allowed('gitgi', 'http://app.test')) === 'true,true,true', "gitgi's site is not allowed to call the API");
+  must((await allowed('acme-corp', 'http://app.test')) === 'false,false,false', "gitgi's site may call the new company's API");
+
   const own = await connect('hr_tenant_acme_corp');
   const [codes] = await own.query('SELECT name, employee_id FROM employees ORDER BY id');
   must(JSON.stringify(codes.map((e) => e.employee_id)) === '["ACMECORP-001","ACMECORP-002"]', `wrong employee IDs: ${JSON.stringify(codes)}`);
@@ -424,6 +533,7 @@ async function checkNewCompany(port, connect, create) {
   await root.query('CREATE DATABASE `hr_tenant_acmeXcorp`');
   const [grants] = await root.query("SHOW GRANTS FOR 't_acme_corp'@'%'");
   must(grants.length === 2, `unexpected database rights: ${JSON.stringify(grants)}`);
+  await sleep(1500); // the app can no longer log in after this, so let it write its request logs first
   await root.query("ALTER USER 't_acme_corp'@'%' IDENTIFIED BY 'peek'");
   const peek = await connect(undefined, 't_acme_corp', 'peek');
   const visible = (await peek.query('SHOW DATABASES'))[0].map((r) => Object.values(r)[0]).filter((d) => !/_schema$/.test(d));
@@ -435,7 +545,7 @@ async function checkNewCompany(port, connect, create) {
   return problems;
 }
 
-async function drive(port, routes) {
+async function drive(port, routes, inbox, received) {
   const { call, tokens } = client(port);
   const out = [];
   const record = (name, r, expect) => out.push({ name: clean(name), status: r.status, body: clean(r.body), expect });
@@ -454,7 +564,7 @@ async function drive(port, routes) {
   for (const [role, method, url, body, o = {}] of STEPS) {
     if (o.wait) await sleep(o.wait);
     const u = typeof url === 'function' ? url(v) : url;
-    const r = await call(role, method, u, typeof body === 'function' ? body(v) : body);
+    const r = await call(role, method, u, typeof body === 'function' ? body(v) : body, o.headers);
     for (const [k, get] of Object.entries(o.save ?? {})) v[k] = get(r.body ?? {});
     record(`${role} ${method} ${u}`, r, o.expect ?? '2xx');
   }
@@ -463,6 +573,9 @@ async function drive(port, routes) {
   out.push({ name: 'live messages', status: 200, body: live, expect: 200, live });
 
   await tokenFlows(call, tokens, record);
+  await sleep(800); // some emails are sent after the answer
+  out.push({ name: 'emails', status: 200, body: inbox.map((m) => JSON.stringify(clean(m))).sort(), expect: 200, mails: inbox.length });
+  out.push({ name: 'sent to Discord and n8n', status: 200, body: received.map((r) => clean(r)), expect: 200, sent: received.length });
 
   const map = params(v);
   const urls = routes.map(({ prefix, route }) =>
@@ -517,13 +630,20 @@ async function main() {
   await until('MinIO', async () => { if (!(await fetch(`http://127.0.0.1:${minioPort}/minio/health/live`)).ok) throw new Error('starting'); });
   say('Temporary databases ready');
 
+  const mail = { base: await mailServer(), off: await mailServer(), on: await mailServer() };
+  const outside = { base: await outsideServer(), off: await outsideServer(), on: await outsideServer() };
   const env = (side, port) => ({
     PATH: process.env.PATH, HOME: process.env.HOME, NODE_ENV: 'development',
     // Not UTC on purpose, so code that relies on the server's own timezone stands out.
     TZ: 'Asia/Kathmandu', PORT: String(port),
     DB_HOST: '127.0.0.1', DB_PORT: String(sqlPort), DB_USER: 'root', DB_PASSWORD: 'test', DB_NAME: `hr_${side}`,
     JWT_SECRET: 'regression', TWO_FACTOR_ENCRYPTION_KEY: 'ab'.repeat(32),
-    FRONTEND_URL: 'http://app.test', API_BASE_URL: 'http://api.test/api',
+    FRONTEND_URL: 'http://app.test', API_BASE_URL: 'http://app.test/api',
+    GOOGLE_CLIENT_ID: 'google-id', GOOGLE_CLIENT_SECRET: 'google-secret', GOOGLE_REDIRECT_URI: 'http://app.test/api/google/callback',
+    HTTPS_PROXY: 'http://127.0.0.1:1', // so nothing can reach the real Google
+    DISCORD_BOT_URL: outside[side].url, DISCORD_INTERNAL_TOKEN: 'bot-secret', WEBHOOK_SECRET_JOB_PORTAL: 'job-secret',
+    WEBHOOK_TRIGGER_SECRET: 'month-secret', HMAC_SECRET: 'hmac', WEBHOOK_URL_N8N: outside[side].url,
+    MAIL_HOST: '127.0.0.1', MAIL_PORT: String(mail[side].port), MAIL_USER: 'x', MAIL_PASS: 'x', MAIL_FROM: 'hr@app.test',
     MONGODB_URI: `mongodb://127.0.0.1:${mongoPort}/hr_${side}`,
     MINIO_ENDPOINT: '127.0.0.1', MINIO_PORT: String(minioPort), MINIO_ACCESS_KEY: 'regression', MINIO_SECRET_KEY: 'regression',
     MINIO_AUDIO_BUCKET: `${side}-audio`, MINIO_TRACKER_BUCKET: `${side}-tracker`, MINIO_ISSUE_ATTACHMENTS_BUCKET: `${side}-issues`,
@@ -532,7 +652,7 @@ async function main() {
 
   const hash = bcrypt.hashSync(PASSWORD, 4);
   // The database name is wrong on purpose: with MULTI_TENANT on it must never be used.
-  const tenantEnv = { MULTI_TENANT: 'true', DB_NAME: 'must_not_be_used', MASTER_DB_NAME: 'hr_master', TENANT_SECRET_KEY: 'cd'.repeat(32) };
+  const tenantEnv = { MULTI_TENANT: 'true', DB_NAME: 'must_not_be_used', TENANT_URL_PATTERN: 'https://{slug}.example.test', MASTER_DB_NAME: 'hr_master', TENANT_SECRET_KEY: 'cd'.repeat(32) };
   const script = async (what, ...a) => {
     const s = start(...a);
     if (await s.exit) throw new Error(`${what} failed:\n${s.log.join('')}`);
@@ -550,8 +670,8 @@ async function main() {
       await script('Creating the master database', dirs.on, setup, 'src/db/migrate-master.ts');
       await script('Registering the company', dirs.on, setup, 'src/db/register-tenant.ts', ['gitgi', 'GITGI']);
       await c.query('CREATE DATABASE hr_decoy');
-      await c.query(`INSERT INTO hr_master.tenants (slug, name, db_host, db_port, db_name, db_user, db_password, mongo_db, storage_folder, employee_code_prefix)
-        SELECT 'decoy', 'Decoy', db_host, db_port, 'hr_decoy', db_user, db_password, 'hr_decoy', 'decoy', 'DECOY-' FROM hr_master.tenants`);
+      await c.query(`INSERT INTO hr_master.tenants (slug, name, url, db_host, db_port, db_name, db_user, db_password, mongo_db, storage_folder, employee_code_prefix)
+        SELECT 'decoy', 'Decoy', 'http://decoy.test', db_host, db_port, 'hr_decoy', db_user, db_password, 'hr_decoy', 'decoy', 'DECOY-' FROM hr_master.tenants`);
       appEnv = { ...appEnv, ...tenantEnv };
     }
     await c.end();
@@ -565,7 +685,7 @@ async function main() {
   say('All versions running');
 
   const routes = findGetRoutes(dirs.base);
-  const [base, ...heads] = await Promise.all(sides.map((s) => drive(s.port, routes)));
+  const [base, ...heads] = await Promise.all(sides.map((s, i) => drive(s.port, routes, mail[['base', 'off', 'on'][i]].inbox, outside[['base', 'off', 'on'][i]].received)));
   const chat = await new mongo.MongoClient(`mongodb://127.0.0.1:${mongoPort}`).connect();
   const files = new Minio({ endPoint: '127.0.0.1', port: minioPort, useSSL: false, accessKey: 'regression', secretKey: 'regression' });
   const stores = {
@@ -588,18 +708,23 @@ async function main() {
   };
   const [neighbours, newCompany] = await Promise.all([
     checkNeighbours(sides[2].port, connect, stores, hash),
-    checkNewCompany(sides[2].port, connect, create),
+    checkNewCompany(sides[2].port, connect, create, mail.on.inbox, outside.on.received),
   ]);
   leaks.push(...neighbours, ...newCompany);
   await chat.close();
-  say(`Compared ${base.length} answers (${routes.length} read routes × 4 users, ${STEPS.length} write actions, 2FA, file links, live chat)`);
+  say(`Compared ${base.length} answers (${routes.length} read routes × 4 users, ${STEPS.length} write actions, 2FA, file links, live chat, ${base.find((r) => r.mails).mails} emails, ${base.find((r) => r.sent).sent} messages to Discord and n8n)`);
 
   const ok = (r) => (r.expect === '2xx' ? r.status >= 200 && r.status < 300 : r.expect === undefined || r.status === r.expect);
   const broken = base.filter((r) => !ok(r));
   const live = base.find((r) => r.live).live;
   if (!live.lead.length || live.other.length || live['bad token'][0]?.[0] !== 'refused') broken.push({ name: 'live messages', status: JSON.stringify(live), expect: 'only the lead gets the DM' });
+  // Welcome emails had gitgi's name and address in the code; now they come from the company list.
+  const listed = (t) => t.replaceAll('https://hr.gitgi.com', 'http://app.test').replaceAll('added to gitgi.com', 'added to GITGI');
   const compare = (head) => base.flatMap((b, i) => {
-    const h = head[i];
+    if (b.mails && head === heads[1]) b = { ...b, body: b.body.map(listed).sort() };
+    let h = head[i];
+    // With MULTI_TENANT on, Google is also given the company to come back to.
+    if (head === heads[1] && b.name.endsWith('/google/auth-url') && h.body?.url) h = { ...h, body: { url: h.body.url.replace(/&state=<jwt>/, '') } };
     const d = b.status !== h.status ? `status ${b.status} → ${h.status} ${Array.isArray(h.body) ? `(${h.body.length} items) ` : ''}${short(h.body)}` : diff(b.body, h.body);
     return d ? [`${b.name}\n      ${d}`] : [];
   });

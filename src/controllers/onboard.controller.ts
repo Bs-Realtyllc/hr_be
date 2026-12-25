@@ -1,3 +1,4 @@
+import { apiBaseUrl } from "../config/urls";
 import { Request, Response } from "express";
 import asyncHandler from "../middleware/asyncHandler";
 import * as onboardService from "../services/onboard.service";
@@ -96,7 +97,7 @@ export const getDocumentUrl = asyncHandler(async (req: Request, res: Response) =
   // 404 now rather than opening a window onto an error page.
   await onboardService.getContractFilePath(id, type);
 
-  const apiBase = process.env.API_BASE_URL ?? `${req.protocol}://${req.get("host")}/api`;
+  const apiBase = apiBaseUrl(req);
   const url = `${apiBase}/onboard/${id}/${encodeURIComponent(type)}?token=${signMediaToken(onboardFileKey(id, type))}`;
   res.status(200).json({ url });
 });

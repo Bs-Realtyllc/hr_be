@@ -4,7 +4,7 @@ import * as repo from '../repositories/inbox.repository';
 import * as inboxService from '../services/inbox.service';
 import { hydrateAudioUrl, getDmMessageById } from '../repositories/inbox.mongo.repository';
 import { MULTI_TENANT } from '../config/tenancy';
-import { TENANT_HEADER } from '../middleware/tenant';
+import { corsOptions, TENANT_HEADER } from '../middleware/tenant';
 import { verifyLoginToken } from '../middleware/auth';
 import { runAsTenant } from '../pkg/requestContext';
 import { initialRooms, roomName, tenantIo, type TenantIo } from './tenantRooms';
@@ -57,11 +57,11 @@ function resetHeartbeat(socketId: string, userId: number, io: TenantIo) {
 /** Starts live chat. The result only ever reaches sockets of the current company. */
 export function attachInboxSocket(httpServer: HttpServer): TenantIo {
   const server = new SocketServer(httpServer, {
-    cors: {
+    cors: corsOptions({
       origin: process.env.FRONTEND_URL || 'http://localhost:6001',
       methods: ['GET', 'POST'],
       credentials: true,
-    },
+    }),
     path: '/ws/inbox',
   });
 
@@ -117,13 +117,16 @@ export function attachInboxSocket(httpServer: HttpServer): TenantIo {
     if (!onlineSockets.has(user.id)) onlineSockets.set(user.id, new Set());
     onlineSockets.get(user.id)!.add(socket.id);
 
-    /* Mark user as online & start heartbeat watcher */
-    await repo.upsertPresence(user.id, 'online').catch(() => {});
-    io.emit('presence:update', { employee_id: user.id, status: 'online' });
+    /* Mark user as online & start heartbeat watcher. Not awaited: the handlers below must be
+     * in place before the client's first events arrive, or a join-channel is lost. */
     resetHeartbeat(socket.id, user.id, io);
-
-    /* Send current presence snapshot to the newly connected client only */
-    repo.getAllPresence()
+    void repo.upsertPresence(user.id, 'online')
+      .catch(() => {})
+      .then(() => {
+        io.emit('presence:update', { employee_id: user.id, status: 'online' });
+        /* Send current presence snapshot to the newly connected client only */
+        return repo.getAllPresence();
+      })
       .then(snapshot => socket.emit('presence:snapshot', snapshot))
       .catch(() => {});
 

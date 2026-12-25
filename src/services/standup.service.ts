@@ -1,3 +1,4 @@
+import { isOriginalCompany } from '../config/tenantDb';
 import * as standupRepo from '../repositories/standup.repository';
 import * as employeeRepo from '../repositories/employee.repository';
 import type { StandupCreateInput } from '../dtos/standup.dto';
@@ -26,7 +27,7 @@ export async function create(data: StandupCreateInput, actorId: number | null) {
 
   const botUrl = process.env.DISCORD_BOT_URL;
   const botToken = process.env.DISCORD_INTERNAL_TOKEN;
-  if (botUrl && botToken) {
+  if (botUrl && botToken && isOriginalCompany()) {
     const employee = await employeeRepo.findNameById(data.employee_id);
     fetch(`${botUrl}/internal/standup`, {
       method: 'POST',

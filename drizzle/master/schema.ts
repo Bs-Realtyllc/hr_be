@@ -7,6 +7,8 @@ export const tenants = mysqlTable('tenants', {
 	// Subdomain, e.g. "gitgi" for gitgi.<domain>.
 	slug: varchar({ length: 30 }).notNull(),
 	name: varchar({ length: 150 }).notNull(),
+	// Address of the company's site, without a trailing slash. It also serves the API under /api.
+	url: varchar({ length: 255 }).notNull(),
 	dbHost: varchar('db_host', { length: 255 }).notNull(),
 	dbPort: int('db_port').default(3306).notNull(),
 	dbName: varchar('db_name', { length: 64 }).notNull(),
@@ -27,6 +29,7 @@ export const tenants = mysqlTable('tenants', {
 }, (table) => [
 	primaryKey({ columns: [table.id], name: 'tenants_id' }),
 	unique('uq_tenants_slug').on(table.slug),
+	unique('uq_tenants_url').on(table.url),
 	// Two companies must never point at the same database.
 	unique('uq_tenants_database').on(table.dbHost, table.dbPort, table.dbName),
 	unique('uq_tenants_mongo_db').on(table.mongoDb),

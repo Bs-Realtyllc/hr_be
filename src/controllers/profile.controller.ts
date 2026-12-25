@@ -1,3 +1,4 @@
+import { apiBaseUrl } from '../config/urls';
 import { Response } from 'express';
 import * as profileService from '../services/profile.service';
 import * as profileDto from '../dtos/profile.dto';
@@ -52,7 +53,7 @@ export const uploadDocuments = asyncHandler(async (req: any, res: Response) => {
 
 export const getAllDocs = asyncHandler(async(req: any, res: Response)=>{
   const id = req.user.id;
-  const apiBase = process.env.API_BASE_URL ?? `${req.protocol}://${req.get("host")}/api`;
+  const apiBase = apiBaseUrl(req);
   const filesWithPath = await profileService.getAllDocs(Number(id), apiBase);
   res.status(200).json({status: "success", files: filesWithPath})
 

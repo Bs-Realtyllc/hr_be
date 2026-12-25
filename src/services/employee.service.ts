@@ -6,6 +6,7 @@ import * as departmentRepo from "../repositories/department.repository";
 import * as designationRepo from "../repositories/designation.repository";
 import * as payrollAdjustmentRepo from "../repositories/payrollAdjustment.repository";
 import * as notificationPreferenceService from "./notificationPreference.service";
+import { frontendUrl, welcomeSite } from "../config/urls";
 import { sendPlatformMail } from "../pkg/mailer";
 import type { PaginationParams } from "../lib/pagination";
 import type {
@@ -23,6 +24,7 @@ import {
 
 //send email after successful entry
 export async function sendApproveMail(name: string, to: string, role: string) {
+  const site = welcomeSite();
   const transporter = nodemailer.createTransport({
     host: process.env.MAIL_HOST,
     port: Number(process.env.MAIL_PORT) || 587,
@@ -39,8 +41,8 @@ export async function sendApproveMail(name: string, to: string, role: string) {
     subject: "HR Platform — Onboarding successful",
     html: `
       <p>Hi ${name},</p>
-      <p>You have been added to gitgi.com for the role ${role}!</p>
-      <p>Please log in via <a href="https://hr.gitgi.com/login" style="color:#4f46e5;font-weight:bold">https://hr.gitgi.com/login</a> and click <strong>"Forgot password"</strong> to get the reset link sent to your registered email address.</p>
+      <p>You have been added to ${site.name} for the role ${role}!</p>
+      <p>Please log in via <a href="${site.loginUrl}" style="color:#4f46e5;font-weight:bold">${site.loginUrl}</a> and click <strong>"Forgot password"</strong> to get the reset link sent to your registered email address.</p>
       <p>If you have any questions, feel free to contact the HR department.</p>
       <p style="color:#888;font-size:12px">HR Platform</p>
     `,
@@ -48,6 +50,7 @@ export async function sendApproveMail(name: string, to: string, role: string) {
 }
 //send email after successful entry in bulk
 export async function sendApproveMailBulk(emails: string[]) {
+  const site = welcomeSite();
   const transporter = nodemailer.createTransport({
     host: process.env.MAIL_HOST,
     port: Number(process.env.MAIL_PORT) || 587,
@@ -66,16 +69,16 @@ export async function sendApproveMailBulk(emails: string[]) {
       <p>Hi,</p>
 
       <p>
-        You have been successfully added to gitgi.com.
+        You have been successfully added to ${site.name}.
       </p>
 
       <p>
         Please log in via
         <a
-          href="https://hr.gitgi.com/login"
+          href="${site.loginUrl}"
           style="color:#4f46e5;font-weight:bold"
         >
-          https://hr.gitgi.com/login
+          ${site.loginUrl}
         </a>
         and click <strong>"Forgot password"</strong>
         to get the reset link sent to your registered email address.
@@ -287,9 +290,7 @@ async function sendApprovalEmail(
   to: string,
   tempPassword: string,
 ) {
-  const loginUrl = process.env.FRONTEND_URL
-    ? `${process.env.FRONTEND_URL}/login`
-    : "http://localhost:6001/login";
+  const loginUrl = `${frontendUrl() || "http://localhost:6001"}/login`;
 
   if (!process.env.MAIL_HOST) {
     console.info(

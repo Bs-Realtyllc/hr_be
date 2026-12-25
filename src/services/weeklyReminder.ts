@@ -1,5 +1,6 @@
 import cron from 'node-cron';
 import nodemailer from 'nodemailer';
+import { frontendUrl } from '../config/urls';
 import * as employeeRepo from '../repositories/employee.repository';
 import { forEachTenant } from './tenant.service';
 
@@ -30,7 +31,7 @@ export async function sendWeeklyReminders() {
     return;
   }
 
-  const uploadUrl = `${process.env.FRONTEND_URL}/weekly-reports`;
+  const uploadUrl = `${frontendUrl()}/weekly-reports`;
   const transporter = buildTransporter();
 
   let employees: any[];

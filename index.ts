@@ -27,7 +27,7 @@ import { authenticate, requireRole } from "./src/middleware/auth";
 import { RequestContext } from "./src/pkg/requestContext";
 import { trace } from "./src/middleware/trace";
 import { uploadPath } from "./src/pkg/uploads";
-import { resolveTenant } from "./src/middleware/tenant";
+import { corsOptions, resolveTenant } from "./src/middleware/tenant";
 import { MULTI_TENANT } from "./src/config/tenancy";
 import { forEachTenant } from "./src/services/tenant.service";
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -117,12 +117,12 @@ app.use(
 
 // credentials: true + an explicit/reflected origin (never "*") is required for the
 // browser to actually send back the trustedDevice cookie set by the 2FA login flow.
-app.use(cors({
+app.use(cors(corsOptions({
   origin: process.env.FRONTEND_URL || true,
   credentials: true,
   allowedHeaders: ['Content-Type', 'Authorization', 'x-trace-id'],
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-}));
+})));
 
 // Checking a login or finding a file needs to know the company, which /api requests get below.
 if (MULTI_TENANT) app.use("/uploads", trace, resolveTenant);
