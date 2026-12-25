@@ -11,8 +11,9 @@ export async function findAllActive(): Promise<Tenant[]> {
   return masterDb.select().from(tenants).where(eq(tenants.isActive, true)).orderBy(tenants.id);
 }
 
-export async function count(): Promise<number> {
-  return masterDb.$count(tenants);
+/** The company that was here before MULTI_TENANT; see storageFolder in the schema. */
+export async function hasOriginal(): Promise<boolean> {
+  return (await masterDb.$count(tenants, eq(tenants.storageFolder, ''))) > 0;
 }
 
 export async function create(data: NewTenant): Promise<number> {

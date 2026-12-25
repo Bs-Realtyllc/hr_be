@@ -7,6 +7,7 @@ import { closeTenantDbs } from '../config/tenantDb';
 import { maintainAllLogPartitions } from '../pkg/maintainLogPartitions';
 import { forEachTenant } from '../services/tenant.service';
 import { migrateDatabase } from './migrateDatabase';
+import { migrateMaster } from './migrateMaster';
 
 async function createDatabase() {
   const bootstrap = await mysql.createConnection({
@@ -21,7 +22,8 @@ async function createDatabase() {
 
 (async () => {
   // With MULTI_TENANT on, each company's database already exists.
-  if (!MULTI_TENANT) await createDatabase();
+  if (MULTI_TENANT) await migrateMaster();
+  else await createDatabase();
   await forEachTenant(migrateDatabase);
 
   console.log('drizzle-kit migrations applied');

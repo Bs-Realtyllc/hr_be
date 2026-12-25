@@ -48,6 +48,7 @@ export async function createCompany(input: CreateCompanyInput) {
 
   // Slugs have no underscores, so two companies can never end up with the same names.
   const key = slug.replace(/-/g, '_');
+  const database = `${process.env.TENANT_DB_PREFIX || 'hr_tenant_'}${key}`;
   const { host, port, ssl, user, password } = masterDbConfig();
   const tenant: Omit<TenantConnection, 'id'> = {
     slug,
@@ -55,10 +56,10 @@ export async function createCompany(input: CreateCompanyInput) {
     url: pattern.replace('{slug}', slug),
     host,
     port,
-    database: `hr_tenant_${key}`,
-    user: `t_${key}`,
+    database,
+    user: `${process.env.TENANT_DB_USER_PREFIX || 't_'}${key}`,
     password: crypto.randomBytes(24).toString('base64url'),
-    mongoDb: `hr_tenant_${key}`,
+    mongoDb: database,
     storageFolder: slug,
     employeeCodePrefix: `${slug.replace(/-/g, '').slice(0, 8).toUpperCase()}-`,
   };

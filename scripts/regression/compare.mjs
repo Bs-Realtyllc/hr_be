@@ -467,6 +467,9 @@ async function checkNewCompany(port, connect, create, inbox, received) {
   tokens.admin = ok.body.token;
   const get = async (url) => (await call('admin', 'GET', url)).body;
   must((await get('/company')).name === "Acme & Sons' Co", 'the new company has the wrong name');
+  const publicName = async (c) => JSON.stringify((await c.call('nobody', 'GET', '/company/public')).body);
+  must((await publicName({ call })) === JSON.stringify({ name: "Acme & Sons' Co", is_gitgi: false }), `the new company's login page would show: ${await publicName({ call })}`);
+  must((await publicName(client(port))) === JSON.stringify({ name: 'Test Co', is_gitgi: true }), `gitgi's login page would show: ${await publicName(client(port))}`);
   must(JSON.stringify((await get('/sign-in-domains')).map((d) => d.domain)) === '["acme.com"]', 'the new company should only accept its own email domain');
   const added = await call('admin', 'POST', '/employees', { name: 'Ben Builder', email: 'ben@acme.com', role: 'employee', department: 'Site', designation: 'Builder', employee_type: 'full-time', start_date: day(0) });
   must(added.status < 300, `the new company cannot add an employee: ${short(added.body)}`);

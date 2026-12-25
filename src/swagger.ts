@@ -2670,6 +2670,29 @@ const options = {
         },
       },
 
+      "/api/company/public": {
+        get: {
+          tags: ["Company"],
+          summary: "Whose site this is",
+          description: "No login needed; the login page shows it. `is_gitgi` is false for companies added through multi-tenant.",
+          responses: {
+            200: {
+              description: "OK",
+              content: {
+                "application/json": {
+                  schema: {
+                    type: "object",
+                    properties: {
+                      name: { type: "string", nullable: true, example: "Demo Company" },
+                      is_gitgi: { type: "boolean" },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
       "/api/company": {
         get: {
           tags: ["Company"],

@@ -24,6 +24,7 @@ services:
       - "host.docker.internal:host-gateway"
     volumes:
       - /opt/hr-be-dev/uploads:/app/uploads
+      - /opt/hr-be-dev/uploads-tenants:/app/uploads-tenants
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:6002/api/health"]
       interval: 30s
