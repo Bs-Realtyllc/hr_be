@@ -2106,7 +2106,7 @@ const options = {
           properties: {
             payload: {
               type: "string",
-              description: "JSON-stringified OnboardPayload.",
+              description: "JSON-stringified OnboardPayload. `role` must be `intern` or `employee`; anything else is rejected with 400 (admin access goes through POST /onboard/request-access).",
               example:
                 '{"name":"Sita Sharma","email":"sita@example.com","role":"intern"}',
             },
@@ -8462,7 +8462,7 @@ const options = {
               },
             },
             400: {
-              description: "Missing file(s) or DB error (e.g. duplicate email)",
+              description: "Missing file(s), invalid payload (e.g. role other than intern/employee) or DB error (e.g. duplicate email)",
               content: {
                 "application/json": {
                   schema: { $ref: "#/components/schemas/Error" },
@@ -8550,7 +8550,7 @@ const options = {
           tags: ["Onboard"],
           summary: "Approve an onboarding profile",
           description:
-            "Lead/admin only. Emails the applicant an onboarding_updated notification (with their reset-password link) if that preference is enabled (see /api/notifications/preferences) — defaults to enabled since applicants can't change it before being approved.",
+            "Lead/admin only, but a profile whose role is `admin` (from POST /onboard/request-access) can only be approved by an admin — a lead gets 403. Emails the applicant an onboarding_updated notification (with their reset-password link) if that preference is enabled (see /api/notifications/preferences) — defaults to enabled since applicants can't change it before being approved.",
           security: [{ bearerAuth: [] }],
           parameters: [
             {
@@ -8584,7 +8584,7 @@ const options = {
               },
             },
             403: {
-              description: "Forbidden",
+              description: "Forbidden (not lead/admin, or a lead approving an admin-role profile)",
               content: {
                 "application/json": {
                   schema: { $ref: "#/components/schemas/Error" },

@@ -5,6 +5,7 @@ import { uploadPath } from "../pkg/uploads";
 import path from "path";
 import fs from "fs";
 import * as employeeRepo from "../repositories/employee.repository";
+import { assertCanAddWithRole } from "./employee.service";
 import * as notificationPreferenceService from "./notificationPreference.service";
 import nodemailer from "nodemailer";
 import { OnboardFilenames } from "../repositories/onboard.repository";
@@ -44,6 +45,8 @@ export async function getDraft(email: string) {
   return onboardRepo.getDraftByEmail(email);
 }
 
+const CANDIDATE_ROLES = ["intern", "employee"];
+
 export async function create(
   data: string | Record<string, any>,
   filenames: OnboardFilenames,
@@ -58,10 +61,22 @@ export async function create(
   if (!parsedData || typeof parsedData !== "object") {
     throw new AppError("payload is required.", 400);
   }
+  // This form is public, so the role is whatever the browser sent. Candidates
+  // can only onboard as intern or employee; admin access goes through
+  // request-access and needs an admin to approve it.
+  if (!CANDIDATE_ROLES.includes(parsedData.role)) {
+    throw new AppError(`role must be one of: ${CANDIDATE_ROLES.join(", ")}.`, 400);
+  }
   return onboardRepo.saveOnboardProfile(parsedData, filenames);
 }
 
-export async function approve(onboardId: number) {
+export async function approve(onboardId: number, actorRole: string | null = null) {
+  // Approving creates the employee with the profile's role, so a lead approving
+  // an admin access request would create an admin. Same rule as adding one directly.
+  const profile = await onboardRepo.getOnboardProfileById(onboardId);
+  if (!profile) throw new AppError("Onboarding profile not found.", 404);
+  assertCanAddWithRole(profile.role, actorRole);
+
   const employee = await onboardRepo.approveOnboardProfile(onboardId);
   // console.log(employee);
   if (!process.env.MAIL_HOST) {

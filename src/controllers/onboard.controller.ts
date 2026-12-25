@@ -76,9 +76,9 @@ export const add = asyncHandler(async (req: Request, res: Response) => {
 });
 
 //approve user from employee_onboarding_profile and move tha data to employees table;
-export const approve = asyncHandler(async (req: Request, res: Response) => {
+export const approve = asyncHandler(async (req: any, res: Response) => {
   const onboardId = Number(req.params.id);
-  const {id} = await onboardService.approve(onboardId);
+  const {id} = await onboardService.approve(onboardId, req.user?.role ?? null);
   res.status(200).json({ id });
 });
 
