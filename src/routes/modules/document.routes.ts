@@ -4,15 +4,12 @@ import path from 'path';
 const router = express.Router();
 import { authenticate, requireRole } from '../../middleware/auth';
 import * as ctrl from '../../controllers/document.controller';
-import fs from 'fs'
+import { uploadDestination } from '../../pkg/uploads';
 // import * as ackCtrl from '../../controllers/policyAcknowledgement.controller';
 
 function pdfUpload(folder: string) {
-  const dir = path.join(process.cwd(), 'uploads', folder);
-  fs.mkdirSync(dir, { recursive: true });
-
   const storage = multer.diskStorage({
-    destination: dir,
+    destination: uploadDestination(folder),
     filename: (_req, file, cb) => {
       const ext = path.extname(file.originalname).toLowerCase();
       const base = path

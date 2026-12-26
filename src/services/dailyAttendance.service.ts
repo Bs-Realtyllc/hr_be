@@ -80,7 +80,7 @@ async function buildDays(people: AttendanceEmployee[], query: DailyAttendanceQue
   const leavesByEmployee = groupBy(
     leaveRows.map((l) => ({
       employeeId: l.employeeId, startDate: l.startDate, endDate: l.endDate,
-      halfDay: false, typeName: l.leaveTypeName ?? l.leaveType,
+      halfDay: Boolean(l.halfDay), typeName: l.leaveTypeName ?? l.leaveType,
     })),
     (l) => String(l.employeeId),
   );

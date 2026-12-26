@@ -1,4 +1,5 @@
-import { Schema, model, Document } from 'mongoose';
+import { Schema, Document } from 'mongoose';
+import { tenantModel } from '../../config/mongodb';
 
 export interface IDmMessage extends Document {
   fromEmployeeId: number;
@@ -31,4 +32,4 @@ const dmMessageSchema = new Schema<IDmMessage>(
 
 dmMessageSchema.index({ fromEmployeeId: 1, toEmployeeId: 1, createdAt: 1 });
 
-export const DmMessage = model<IDmMessage>('DmMessage', dmMessageSchema);
+export const DmMessage = tenantModel<IDmMessage>('DmMessage', dmMessageSchema);

@@ -1,5 +1,4 @@
 import bcrypt from 'bcryptjs';
-import jwt from 'jsonwebtoken';
 import crypto from 'crypto';
 import nodemailer from 'nodemailer';
 import * as employeeRepo from '../repositories/employee.repository';
@@ -9,8 +8,15 @@ import * as loginHistoryRepo from '../repositories/loginHistory.repository';
 import * as twoFactorService from './twoFactor.service';
 import * as notificationPreferenceService from './notificationPreference.service';
 import * as authDto from '../dtos/auth.dto';
+import { MULTI_TENANT, SHARED_SITE_URL } from '../config/tenancy';
+import { currentTenant } from '../config/tenantDb';
+import { frontendUrl } from '../config/urls';
+import * as signInDomainRepo from '../repositories/signInDomain.repository';
+import { domainNotAllowed, emailDomain } from '../dtos/auth.dto';
 import type { LoginInput, ChangePasswordInput, ForgotPasswordInput, ResetPasswordInput } from '../dtos/auth.dto';
 import AppError from '../pkg/AppError';
+import { escapeHtml } from '../pkg/escapeHtml';
+import { signToken, verifyToken } from '../pkg/authToken';
 import { parsePaginationParams } from '../lib/pagination';
 
 
@@ -18,7 +24,7 @@ function unauthorized(message: string): never {
   throw new AppError(message, 401);
 }
 
-export async function sendResetEmail(name: string, to: string, resetLink: string) {
+export async function sendResetEmail(name: string, to: string, resetLink: string, company?: string) {
   const transporter = nodemailer.createTransport({
     host: process.env.MAIL_HOST,
     port: Number(process.env.MAIL_PORT) || 587,
@@ -35,7 +41,7 @@ export async function sendResetEmail(name: string, to: string, resetLink: string
     subject: 'HR Platform — Password Reset',
     html: `
       <p>Hi ${name},</p>
-      <p>You requested a password reset. Click the link below to set a new password.
+      <p>You requested a password reset${company ? ` for your ${escapeHtml(company)} account` : ''}. Click the link below to set a new password.
          This link expires in <strong>1 hour</strong>.</p>
       <p><a href="${resetLink}" style="color:#4f46e5;font-weight:bold">Reset My Password</a></p>
       <p>If you didn't request this, you can safely ignore this email.</p>
@@ -128,6 +134,8 @@ export async function login(
   { email, password }: LoginInput,
   { ip, userAgent, trustedDeviceToken }: { ip?: string; userAgent?: string; trustedDeviceToken?: string | null } = {}
 ) {
+  if (MULTI_TENANT && !(await signInDomainRepo.exists(emailDomain(email)))) throw domainNotAllowed();
+
   const ipAddress = ip || 'unknown';
   let employeeId: number | null = null;
   let success = false;
@@ -158,11 +166,7 @@ export async function login(
     if (emp!.two_factor_enabled) {
       const trusted = await twoFactorService.isTrustedDevice(emp!.id, trustedDeviceToken);
       if (!trusted) {
-        const tempToken = jwt.sign(
-          { employeeId: emp!.id, purpose: 'two_factor_pending' },
-          process.env.JWT_SECRET as string,
-          { expiresIn: '5m' }
-        );
+        const tempToken = signToken({ employeeId: emp!.id, purpose: 'two_factor_pending' }, '5m');
         return { requiresTwoFactor: true, tempToken };
       }
     }
@@ -175,7 +179,7 @@ export async function login(
 
     const { two_factor_enabled, ...authFields } = emp!;
     const user = authDto.toLoginResponse(authFields);
-    const token = jwt.sign(user, process.env.JWT_SECRET as string, { expiresIn: '2d' });
+    const token = signToken(user, '2d');
     return { token, user };
   } finally {
     loginHistoryRepo
@@ -190,7 +194,7 @@ export async function login(
 export function decodeTwoFactorPendingToken(tempToken: string): number {
   let decoded: any;
   try {
-    decoded = jwt.verify(tempToken, process.env.JWT_SECRET as string);
+    decoded = verifyToken(tempToken);
   } catch {
     throw new AppError('Invalid or expired two-factor session. Please log in again.', 401);
   }
@@ -217,7 +221,7 @@ export async function completeTwoFactorLogin(
   notifyNewLoginIfNeeded({ id: emp.id, name: emp.name, email: emp.email }, ipAddress || 'unknown', userAgent || 'unknown');
 
   const user = authDto.toLoginResponse(emp);
-  const token = jwt.sign(user, process.env.JWT_SECRET as string, { expiresIn: '2d' });
+  const token = signToken(user, '2d');
 
   let trustedDeviceToken: string | null = null;
   if (rememberDevice) {
@@ -230,7 +234,7 @@ export async function completeTwoFactorLogin(
 export async function verifyOtp({ code, tempToken, ip }: { code: string; tempToken: string; ip: string }) {
   let decoded: any;
   try {
-    decoded = jwt.verify(tempToken, process.env.JWT_SECRET as string);
+    decoded = verifyToken(tempToken);
   } catch (err: any) {
     throw new AppError('Invalid or expired temporary session. Please try logging in again.', 401);
   }
@@ -269,7 +273,7 @@ export async function verifyOtp({ code, tempToken, ip }: { code: string; tempTok
   }
 
   const user = authDto.toLoginResponse(emp);
-  const token = jwt.sign(user, process.env.JWT_SECRET as string, { expiresIn: '2d' });
+  const token = signToken(user, '2d');
   return { token, user };
 }
 
@@ -304,17 +308,19 @@ export async function forgotPassword({ email }: ForgotPasswordInput) {
 
   if (!emp) throw new AppError('Email not registered ', 404);
 
-  const token = crypto.randomBytes(32).toString('hex');
+  const secret = crypto.randomBytes(32).toString('hex');
+  // When companies share one address, the link has to say whose account it is for.
+  const token = SHARED_SITE_URL ? `${currentTenant().slug}.${secret}` : secret;
   const expiresAt = new Date(Date.now() + 60 * 60 * 1000);
 
   await passwordResetTokenRepo.invalidateActiveForEmployee(emp.id);
   await passwordResetTokenRepo.create(emp.id, token, expiresAt);
 
-  const resetLink = `${process.env.FRONTEND_URL}/reset-password?token=${token}`;
+  const resetLink = `${frontendUrl()}/reset-password?token=${token}`;
 
   if (process.env.MAIL_HOST) {
     try {
-      await sendResetEmail(emp.name, email, resetLink);
+      await sendResetEmail(emp.name, email, resetLink, SHARED_SITE_URL && currentTenant().name);
     } catch (mailErr: any) {
       console.error('[auth] Failed to send reset email:', mailErr.message);
     }

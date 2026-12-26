@@ -2,6 +2,7 @@ import express from 'express'
 import multer from 'multer';
 import path from 'path';
 import { authenticate, requireRole } from '../../middleware/auth';
+import { uploadDestination } from '../../pkg/uploads';
 import {
   getFormLayout,
   setFormLayout,
@@ -13,7 +14,7 @@ const router = express.Router();
 
 const templateUpload = multer({
   storage: multer.diskStorage({
-    destination: path.join(process.cwd(), 'uploads', 'templates'),
+    destination: uploadDestination('templates'),
     filename: (_req, file, cb) => {
       const ext = path.extname(file.originalname).toLowerCase();
       cb(null, `${Date.now()}_${Math.random().toString(36).slice(2)}${ext}`);

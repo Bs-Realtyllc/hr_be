@@ -1,4 +1,5 @@
 import nodemailer from 'nodemailer';
+import { frontendUrl } from '../config/urls';
 import * as policyRepo from '../repositories/document.repository';
 import * as employeeRepo from '../repositories/employee.repository';
 
@@ -30,7 +31,7 @@ export async function notifyRejection(ack: { employee_id: number; policy_id: num
       <p>Your signed copy of <strong>${policy.title}</strong> was rejected.</p>
       <p><strong>Reason:</strong> ${reason}</p>
       <p>Please review the document and upload a corrected signed copy.</p>
-      <p><a href="${process.env.FRONTEND_URL}/documents">Go to Documents & Signature</a></p>
+      <p><a href="${frontendUrl()}/documents">Go to Documents & Signature</a></p>
       <p style="color:#888;font-size:12px">HR Platform</p>
     `,
   });

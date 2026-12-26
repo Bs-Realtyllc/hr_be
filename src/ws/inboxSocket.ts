@@ -1,22 +1,41 @@
 import type { Server as HttpServer } from 'http';
 import { Server as SocketServer, Socket } from 'socket.io';
-import jwt from 'jsonwebtoken';
 import * as repo from '../repositories/inbox.repository';
 import * as inboxService from '../services/inbox.service';
 import { hydrateAudioUrl, getDmMessageById } from '../repositories/inbox.mongo.repository';
+import { MULTI_TENANT, SHARED_SITE_URL } from '../config/tenancy';
+import { corsOptions, TENANT_HEADER } from '../middleware/tenant';
+import { verifyLoginToken } from '../middleware/auth';
+import { companyInToken } from '../pkg/authToken';
+import { runAsTenant } from '../pkg/requestContext';
+import { initialRooms, roomName, tenantIo, type TenantIo } from './tenantRooms';
+import * as tenantService from '../services/tenant.service';
 
 interface AuthPayload { id: number; name: string; role: string; }
 
-/* Typing state: channelId → Set<userName> */
-const typingState  = new Map<string, Set<string>>();
-const typingTimers = new Map<string, ReturnType<typeof setTimeout>>();
+interface ChatState {
+  /* Typing state: channelId → Set<userName> */
+  typingState: Map<string, Set<string>>;
+  typingTimers: Map<string, ReturnType<typeof setTimeout>>;
+  /*
+   * Multi-socket presence tracking.
+   * A single user can have multiple open tabs / Capacitor instances.
+   * We only mark them offline when their LAST socket disconnects.
+   */
+  onlineSockets: Map<number, Set<string>>;
+}
 
-/*
- * Multi-socket presence tracking.
- * A single user can have multiple open tabs / Capacitor instances.
- * We only mark them offline when their LAST socket disconnects.
- */
-const onlineSockets = new Map<number, Set<string>>();
+/* One per company (a single one when MULTI_TENANT is off): channel and employee ids repeat */
+const chatStates = new Map<number | undefined, ChatState>();
+
+function chatStateFor(tenantId: number | undefined): ChatState {
+  let state = chatStates.get(tenantId);
+  if (!state) {
+    state = { typingState: new Map(), typingTimers: new Map(), onlineSockets: new Map() };
+    chatStates.set(tenantId, state);
+  }
+  return state;
+}
 
 /* Heartbeat timeout per socket (90 s without ping → away) */
 const heartbeatTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -27,7 +46,7 @@ function getTypingKey(channelId: string, userId: number) {
   return `${channelId}:${userId}`;
 }
 
-function resetHeartbeat(socketId: string, userId: number, io: SocketServer) {
+function resetHeartbeat(socketId: string, userId: number, io: TenantIo) {
   if (heartbeatTimers.has(socketId)) clearTimeout(heartbeatTimers.get(socketId)!);
   heartbeatTimers.set(socketId, setTimeout(async () => {
     /* No ping in 90 s — downgrade to away */
@@ -36,22 +55,40 @@ function resetHeartbeat(socketId: string, userId: number, io: SocketServer) {
   }, HEARTBEAT_TIMEOUT_MS));
 }
 
-export function attachInboxSocket(httpServer: HttpServer) {
-  const io = new SocketServer(httpServer, {
-    cors: {
+const loginToken = ({ handshake }: Socket) => handshake.auth?.token ?? handshake.headers?.authorization?.split(' ')[1];
+
+/** Starts live chat. The result only ever reaches sockets of the current company. */
+export function attachInboxSocket(httpServer: HttpServer): TenantIo {
+  const server = new SocketServer(httpServer, {
+    cors: corsOptions({
       origin: process.env.FRONTEND_URL || 'http://localhost:6001',
       methods: ['GET', 'POST'],
       credentials: true,
-    },
+    }),
     path: '/ws/inbox',
   });
 
+  /* ── Company ─────────────────────────────────────────────── */
+  server.use(async (socket, next) => {
+    if (!MULTI_TENANT) return next();
+    try {
+      const slug = SHARED_SITE_URL ? companyInToken(loginToken(socket)) : socket.handshake.headers[TENANT_HEADER];
+      const tenant = await tenantService.resolve(String(slug ?? ''));
+      socket.data.tenant = tenant;
+      /* Every event this socket sends is handled in its own company's database */
+      socket.use((_event, nextEvent) => runAsTenant(tenant, nextEvent));
+      next();
+    } catch {
+      next(new Error('Company not found'));
+    }
+  });
+
   /* ── Auth middleware ─────────────────────────────────────── */
-  io.use((socket, next) => {
-    const token = socket.handshake.auth?.token ?? socket.handshake.headers?.authorization?.split(' ')[1];
+  server.use((socket, next) => {
+    const token = loginToken(socket);
     if (!token) return next(new Error('Authentication required'));
     try {
-      const payload = jwt.verify(token, process.env.JWT_SECRET as string) as AuthPayload;
+      const payload = runAsTenant(socket.data.tenant, () => verifyLoginToken(token) as AuthPayload);
       (socket as any).user = payload;
       next();
     } catch {
@@ -60,31 +97,40 @@ export function attachInboxSocket(httpServer: HttpServer) {
   });
 
   /* ── Connection ──────────────────────────────────────────── */
-  io.on('connection', async (socket: Socket) => {
+  const io = tenantIo(server);
+
+  server.on('connection', (socket: Socket) => runAsTenant(socket.data.tenant, () => onConnection(socket)));
+
+  async function onConnection(socket: Socket) {
     const user: AuthPayload = (socket as any).user;
     socket.data.userId = user.id;
+    const { typingState, typingTimers, onlineSockets } = chatStateFor(socket.data.tenant?.id);
+    socket.join(initialRooms());
 
     /* Put the socket in a personal room for targeted DM notifications */
-    socket.join(`user:${user.id}`);
+    socket.join(roomName(`user:${user.id}`));
 
     /* Admins/leads also join a shared room so broadcasts meant for "anyone
      * watching the team" (e.g. clock:sync for attendance dashboards) reach
      * them without having to join every individual employee's own room. */
     if (user.role === 'admin' || user.role === 'lead') {
-      socket.join('role:admin-lead');
+      socket.join(roomName('role:admin-lead'));
     }
 
     /* Track this socket for multi-tab presence */
     if (!onlineSockets.has(user.id)) onlineSockets.set(user.id, new Set());
     onlineSockets.get(user.id)!.add(socket.id);
 
-    /* Mark user as online & start heartbeat watcher */
-    await repo.upsertPresence(user.id, 'online').catch(() => {});
-    io.emit('presence:update', { employee_id: user.id, status: 'online' });
+    /* Mark user as online & start heartbeat watcher. Not awaited: the handlers below must be
+     * in place before the client's first events arrive, or a join-channel is lost. */
     resetHeartbeat(socket.id, user.id, io);
-
-    /* Send current presence snapshot to the newly connected client only */
-    repo.getAllPresence()
+    void repo.upsertPresence(user.id, 'online')
+      .catch(() => {})
+      .then(() => {
+        io.emit('presence:update', { employee_id: user.id, status: 'online' });
+        /* Send current presence snapshot to the newly connected client only */
+        return repo.getAllPresence();
+      })
       .then(snapshot => socket.emit('presence:snapshot', snapshot))
       .catch(() => {});
 
@@ -105,14 +151,14 @@ export function attachInboxSocket(httpServer: HttpServer) {
           const role = await repo.getMemberRole(user.id, Number(channelId));
           if (!role) return; // not a member — silently refuse
         }
-        socket.join(`channel:${channelId}`);
+        socket.join(roomName(`channel:${channelId}`));
       } catch {
         // ignore
       }
     });
 
     socket.on('leave-channel', (channelId: string) => {
-      socket.leave(`channel:${channelId}`);
+      socket.leave(roomName(`channel:${channelId}`));
     });
 
     /* ── message:send ────────────────────────────────────────── */
@@ -255,9 +301,9 @@ export function attachInboxSocket(httpServer: HttpServer) {
         const previous  = await inboxService.otherVoiceChannels(user.id, channelId);
         const occupants = await inboxService.joinVoice(user, channelId);
         const prevOnSocket = socket.data.voiceChannelId as number | undefined;
-        if (prevOnSocket != null && prevOnSocket !== channelId) socket.leave(`voice:${prevOnSocket}`);
+        if (prevOnSocket != null && prevOnSocket !== channelId) socket.leave(roomName(`voice:${prevOnSocket}`));
         socket.data.voiceChannelId = channelId;
-        socket.join(`voice:${channelId}`);
+        socket.join(roomName(`voice:${channelId}`));
         io.emit(`voice:presence:${channelId}`, occupants);
         for (const id of previous) io.emit(`voice:presence:${id}`, await inboxService.voiceOccupants(id));
       } catch (err: any) {
@@ -269,7 +315,7 @@ export function attachInboxSocket(httpServer: HttpServer) {
       const channelId = Number(rawChannelId);
       try {
         const occupants = await inboxService.leaveVoice(user, channelId);
-        socket.leave(`voice:${channelId}`);
+        socket.leave(roomName(`voice:${channelId}`));
         if (socket.data.voiceChannelId === channelId) delete socket.data.voiceChannelId;
         io.emit(`voice:presence:${channelId}`, occupants);
       } catch (err: any) {
@@ -286,7 +332,7 @@ export function attachInboxSocket(httpServer: HttpServer) {
     });
 
     /* ── Disconnect ──────────────────────────────────────────── */
-    socket.on('disconnect', async () => {
+    socket.on('disconnect', () => runAsTenant(socket.data.tenant, async () => {
       /* Clear heartbeat timer */
       if (heartbeatTimers.has(socket.id)) {
         clearTimeout(heartbeatTimers.get(socket.id)!);
@@ -329,8 +375,8 @@ export function attachInboxSocket(httpServer: HttpServer) {
           io.to(`channel:${channelId}`).emit('typing:update', { channelId, users: Array.from(users) });
         }
       });
-    });
-  });
+    }));
+  }
 
   return io;
 }

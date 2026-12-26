@@ -9,6 +9,7 @@ dist/
 *.pdf
 
 # Keep uploads folder structure, ignore actual uploaded files
+uploads-tenants/
 uploads/**
 !uploads/**/
 !uploads/**/.gitkeep

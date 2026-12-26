@@ -2,7 +2,7 @@ import AppError from '../pkg/AppError';
 import * as employeeDailyClockRepo from '../repositories/clock.repository';
 import { TrackerSegment } from '../db/mongo/trackerSegment';
 import { uploadScreenshotToMinio, streamScreenshotFromMinio, deleteScreenshotFromMinio } from './minio.service';
-import { signMediaToken } from '../middleware/auth';
+import { screenshotFileKey, signMediaToken } from '../middleware/auth';
 
 /** Every tracker write resolves the caller's own open shift server-side —
  *  never trust a client-supplied clockId, or one employee could attribute
@@ -85,7 +85,7 @@ export async function recordSegment(employeeId: number, input: SegmentInput, api
     // Same short-lived signed-link pattern as inbox audio — the diary view
     // can embed this directly in an <img> without an Authorization header.
     screenshotUrl: minioObjectKey
-      ? `${apiBase}/tracker/screenshots/${encodeURIComponent(minioObjectKey)}?token=${signMediaToken(minioObjectKey)}`
+      ? `${apiBase}/tracker/screenshots/${encodeURIComponent(minioObjectKey)}?token=${signMediaToken(screenshotFileKey(minioObjectKey))}`
       : null,
   };
 }
@@ -108,7 +108,7 @@ export async function getDiary(employeeId: number, clockId: number, apiBase: str
       ? {
           id: String(segment._id),
           capturedAt: segment.capturedAt,
-          url: `${apiBase}/tracker/screenshots/${encodeURIComponent(segment.minioObjectKey)}?token=${signMediaToken(segment.minioObjectKey)}`,
+          url: `${apiBase}/tracker/screenshots/${encodeURIComponent(segment.minioObjectKey)}?token=${signMediaToken(screenshotFileKey(segment.minioObjectKey))}`,
         }
       : null,
   }));

@@ -1,9 +1,10 @@
+import { apiBaseUrl } from '../config/urls';
 import { Response } from 'express';
 import asyncHandler from '../middleware/asyncHandler';
 import * as trackerService from '../services/tracker.service';
 
 function apiBaseFor(req: any) {
-  return process.env.API_BASE_URL ?? `${req.protocol}://${req.get('host')}/api`;
+  return apiBaseUrl(req);
 }
 
 // One call per segment — screenshot is optional (capture can fail

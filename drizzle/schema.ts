@@ -379,6 +379,10 @@ export const employees = mysqlTable("employees", {
 	employeeId: varchar('employee_id',{length:20}),
 	// Interns are identified by role = 'intern', so the API reports 'intern' for them whatever is stored here.
 	employeeType: mysqlEnum("employee_type", ['full-time','part-time']).default('full-time').notNull(),
+	// Internship length in days; null = the default 90. Raised to extend an internship.
+	internshipDays: int("internship_days"),
+	// Null for anyone who was never an intern; for an intern, null reads as 'active'.
+	internshipStatus: mysqlEnum("internship_status", ['active','completed','converted','terminated']),
 	nationality: varchar({length: 40}),
 	currentAddress: varchar("current_address", { length: 60 }),
 	permanentAddress: varchar("permanent_address", { length: 60 }),
@@ -718,6 +722,8 @@ export const leaveBalanceAdjustments = mysqlTable("leave_balance_adjustments", {
 	id: int().autoincrement().notNull(),
 	employeeId: int('employee_id').notNull().references(() => employees.id, { onDelete: 'cascade' }),
 	leaveType: varchar('leave_type', { length: 50 }).notNull(),
+	// The balance year these days count in.
+	year: year(),
 	days: decimal({ precision: 5, scale: 1 }).notNull(),
 	reason: text().notNull(),
 	createdBy: int('created_by').references(() => employees.id, { onDelete: 'set null' }),
@@ -735,6 +741,8 @@ export const leaveBalances = mysqlTable("leave_balances", {
 	leaveType: varchar('leave_type', { length: 50 }).notNull(),
 	total: decimal({ precision: 5, scale: 1 }).default('0'),
 	taken: decimal({ precision: 5, scale: 1 }).default('0'),
+	// Unused days brought from last year.
+	carriedOver: decimal('carried_over', { precision: 6, scale: 1, mode: 'number' }).default(0).notNull(),
 	year: year().notNull(),
 },
 (table) => [
@@ -752,6 +760,10 @@ export const leaveRequests = mysqlTable("leave_requests", {
 	startDate: date("start_date", { mode: 'string' }).notNull(),
 	// you can use { mode: 'date' }, if you want to have Date as type for this column
 	endDate: date("end_date", { mode: 'string' }).notNull(),
+	// Only for a one-day request; counts as 0.5 days.
+	halfDay: boolean('half_day').default(false).notNull(),
+	// Set on approval: days not covered by the balance, deducted from salary.
+	unpaidDays: decimal('unpaid_days', { precision: 6, scale: 1, mode: 'number' }).default(0).notNull(),
 	reason: text(),
 	status: mysqlEnum(['pending','approved','rejected']).default('pending'),
 	reviewedBy: int("reviewed_by").references(() => employees.id, { onDelete: "set null" } ),
@@ -1562,3 +1574,38 @@ export const employeeOffboardingTasks = mysqlTable("employee_offboarding_tasks",
 ]);
 export type EmployeeOffboardingTask = typeof employeeOffboardingTasks.$inferSelect;
 export type NewEmployeeOffboardingTask = typeof employeeOffboardingTasks.$inferInsert;
+
+// Per-user settings that follow the user across devices, one row per key.
+// e.g. key 'reports.starred' → ["leave-balance", "headcount"].
+export const userPreferences = mysqlTable("user_preferences", {
+	id: int().autoincrement().notNull(),
+	employeeId: int("employee_id").notNull().references(() => employees.id, { onDelete: "cascade" } ),
+	prefKey: varchar("pref_key", { length: 64 }).notNull(),
+	value: json("value").notNull(),
+	updatedAt: timestamp("updated_at", { mode: 'date' }).defaultNow().onUpdateNow().notNull(),
+},
+(table) => [
+	primaryKey({ columns: [table.id], name: "user_preferences_id"}),
+	unique("uq_user_preferences_employee_key").on(table.employeeId, table.prefKey),
+]);
+export type UserPreference = typeof userPreferences.$inferSelect;
+export type NewUserPreference = typeof userPreferences.$inferInsert;
+
+// "Ask for a report" on the Reports hub — requests for a report that doesn't exist yet,
+// reviewed by admins.
+export const reportRequests = mysqlTable("report_requests", {
+	id: int().autoincrement().notNull(),
+	requestedBy: int("requested_by").references(() => employees.id, { onDelete: "set null" } ),
+	title: varchar({ length: 150 }).notNull(),
+	description: text().notNull(),
+	status: mysqlEnum(['open','planned','done','declined']).default('open').notNull(),
+	createdAt: timestamp("created_at", { mode: 'date' }).defaultNow().notNull(),
+	updatedAt: timestamp("updated_at", { mode: 'date' }).defaultNow().onUpdateNow().notNull(),
+	updatedBy: int("updated_by").references(() => employees.id, { onDelete: "set null" } ),
+},
+(table) => [
+	primaryKey({ columns: [table.id], name: "report_requests_id"}),
+	index("idx_report_requests_status").on(table.status, table.createdAt),
+]);
+export type ReportRequest = typeof reportRequests.$inferSelect;
+export type NewReportRequest = typeof reportRequests.$inferInsert;

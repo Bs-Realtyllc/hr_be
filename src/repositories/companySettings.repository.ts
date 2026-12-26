@@ -19,6 +19,10 @@ export async function find() {
   return rows[0] || null;
 }
 
+export async function setName(name: string) {
+  await db.update(companySettings).set({ name });
+}
+
 export async function upsert(
   data: { name: string; email: string; website: string; workStart: string | null; workEnd: string | null; lateGraceMinutes: number | null },
   actorId: number | null,

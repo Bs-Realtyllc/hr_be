@@ -26,6 +26,7 @@ yarn-error.log*
 # ── Uploaded files ─────────────────────────────────────────────────────────────
 # Mounted as a Docker volume in production — don't ship existing uploads.
 uploads/*
+uploads-tenants
 
 # ── CI ─────────────────────────────────────────────────────────────────────────
 .drone.yml

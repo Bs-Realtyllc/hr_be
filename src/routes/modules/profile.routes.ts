@@ -5,12 +5,13 @@ const router = express.Router();
 import { authenticate, authenticateEmployeeDocToken } from '../../middleware/auth';
 import * as ctrl from '../../controllers/profile.controller';
 import { uploadProfileImage, uploadProfileDocument } from '../../middleware/uplod';
+import { uploadDestination } from '../../pkg/uploads';
 
 const IMAGE_TYPES = ['.jpg', '.jpeg', '.png', '.webp'];
 
 function imageStorage(folder: string) {
   return multer.diskStorage({
-    destination: path.join(process.cwd(), 'uploads', folder),
+    destination: uploadDestination(folder),
     filename: (_req, file, cb) => {
       const ext = path.extname(file.originalname).toLowerCase();
       const safe = `${Date.now()}_${Math.random().toString(36).slice(2)}${ext}`;

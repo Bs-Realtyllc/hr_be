@@ -11,7 +11,7 @@ export default function errorHandler(err: any, req: Request, res: Response, next
         status: err.status,
         error: err.message
       },
-    });
+    }, res.locals.ctx);
   if (err.status) {
     return res.status(err.status).json({ error: err.message });
   }

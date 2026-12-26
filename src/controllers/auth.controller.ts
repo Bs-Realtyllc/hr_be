@@ -1,8 +1,12 @@
 import { Request, Response } from 'express';
 import * as authService from '../services/auth.service';
+import * as signInService from '../services/companySignIn.service';
 import * as twoFactorService from '../services/twoFactor.service';
 import * as authDto from '../dtos/auth.dto';
 import asyncHandler from '../middleware/asyncHandler';
+import { COMPANY_COOKIE } from '../middleware/tenant';
+import { SHARED_SITE_URL } from '../config/tenancy';
+import { currentTenant } from '../config/tenantDb';
 
 const TRUSTED_DEVICE_COOKIE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 
@@ -16,10 +20,23 @@ function setTrustedDeviceCookie(res: Response, token: string) {
   });
 }
 
+/** When companies share one address, profile photos need this to know whose they are. */
+function setCompanyCookie(res: Response) {
+  if (!SHARED_SITE_URL) return;
+  res.cookie(COMPANY_COOKIE, currentTenant().slug, {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === 'production',
+    sameSite: 'lax',
+    maxAge: TRUSTED_DEVICE_COOKIE_MAX_AGE_MS,
+    path: '/uploads',
+  });
+}
+
 export const login = asyncHandler(async (req: any, res: Response) => {
   const input = authDto.toLoginInput(req.body);
   const trustedDeviceToken = req.cookies?.trustedDevice || null;
-  const result = await authService.login(input, { ip: req.ip, userAgent: req.headers['user-agent'], trustedDeviceToken });
+  const result = await signInService.login(input, { ip: req.ip, userAgent: req.headers['user-agent'], trustedDeviceToken });
+  if ('token' in result) setCompanyCookie(res);
   res.json(result);
 });
 
@@ -89,6 +106,7 @@ async function issueTokensAfter2FA(req: Request, res: Response, tempToken: strin
   if (result.trustedDeviceToken) {
     setTrustedDeviceCookie(res, result.trustedDeviceToken);
   }
+  setCompanyCookie(res);
   res.json({ token: result.token, user: result.user });
 }
 
@@ -123,6 +141,7 @@ export const twoFactorVerifyEmailOtp = asyncHandler(async (req: Request, res: Re
 export const verifyOtp = asyncHandler(async (req: Request, res: Response) => {
   const input = authDto.toVerifyOtpInput(req.body);
   const result = await authService.verifyOtp({ ...input, ip: req.ip || 'unknown' });
+  setCompanyCookie(res);
   res.json(result);
 });
 
@@ -135,7 +154,7 @@ export const changePassword = asyncHandler(async (req: any, res: Response) => {
 
 export const forgotPassword = asyncHandler(async (req: Request, res: Response) => {
   const input = authDto.toForgotPasswordInput(req.body);
-  await authService.forgotPassword(input);
+  await signInService.forgotPassword(input);
   res.json({ message: 'If that email is registered, a reset link has been sent.' });
 });
 

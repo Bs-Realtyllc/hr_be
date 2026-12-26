@@ -27,6 +27,7 @@ export async function findApprovedLeavesInRange(from: string, to: string, employ
       employeeId: leaveRequests.employeeId,
       startDate: leaveRequests.startDate,
       endDate: leaveRequests.endDate,
+      halfDay: leaveRequests.halfDay,
       leaveType: leaveRequests.leaveType,
       leaveTypeName: leaveTypes.name,
     })

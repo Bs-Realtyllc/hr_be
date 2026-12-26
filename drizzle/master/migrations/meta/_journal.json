@@ -1,0 +1,41 @@
+{
+  "version": "7",
+  "dialect": "mysql",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "5",
+      "when": 1798092877506,
+      "tag": "0000_tenants",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "5",
+      "when": 1798102831471,
+      "tag": "0001_tenant_storage",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "5",
+      "when": 1798103960078,
+      "tag": "0002_employee_code_prefix",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "5",
+      "when": 1798105558771,
+      "tag": "0003_tenant_url",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "5",
+      "when": 1798272439680,
+      "tag": "0004_shared_address",
+      "breakpoints": true
+    }
+  ]
+}

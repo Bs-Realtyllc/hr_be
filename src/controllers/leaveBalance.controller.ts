@@ -19,6 +19,6 @@ export const addAdjustment = asyncHandler(async (req: any, res: Response) => {
 
 export const importBalances = asyncHandler(async (req: any, res: Response) => {
   const input = leaveBalanceDto.toImportInput(req.body);
-  const result = await leaveBalanceService.importBalances(input);
+  const result = await leaveBalanceService.importBalances(input, req.user?.id ?? null);
   res.json(result);
 });

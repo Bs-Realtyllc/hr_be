@@ -1,14 +1,20 @@
 import * as onboardRepo from "../repositories/onboard.repository";
 import AppError from "../pkg/AppError";
+import { welcomeSite } from "../config/urls";
+import { uploadPath } from "../pkg/uploads";
 import path from "path";
 import fs from "fs";
 import * as employeeRepo from "../repositories/employee.repository";
+import * as leaveBalanceRepo from "../repositories/leaveBalance.repository";
+import { useCompanyOfDomain } from "./companySignIn.service";
+import { assertCanAddWithRole } from "./employee.service";
 import * as notificationPreferenceService from "./notificationPreference.service";
 import nodemailer from "nodemailer";
 import { OnboardFilenames } from "../repositories/onboard.repository";
 
 //send email after successful approve
 export async function sendApproveMail(name: string, to: string, role: string) {
+  const { loginUrl } = welcomeSite();
   const transporter = nodemailer.createTransport({
     host: process.env.MAIL_HOST,
     port: Number(process.env.MAIL_PORT) || 587,
@@ -26,7 +32,7 @@ export async function sendApproveMail(name: string, to: string, role: string) {
     html: `
       <p>Hi ${name},</p>
       <p>Your onboarding profile for role ${role} has been accepted!</p>
-      <p>Please log in via <a href="https://hr.gitgi.com/login" style="color:#4f46e5;font-weight:bold">https://hr.gitgi.com/login</a> and click <strong>"Forgot password"</strong> to get the reset link sent to your registered email address.</p>
+      <p>Please log in via <a href="${loginUrl}" style="color:#4f46e5;font-weight:bold">${loginUrl}</a> and click <strong>"Forgot password"</strong> to get the reset link sent to your registered email address.</p>
       <p>If you have any questions, feel free to contact the HR department.</p>
       <p style="color:#888;font-size:12px">HR Platform</p>
     `,
@@ -40,6 +46,8 @@ export async function get(type: "intern" | "employee" | "all") {
 export async function getDraft(email: string) {
   return onboardRepo.getDraftByEmail(email);
 }
+
+const CANDIDATE_ROLES = ["intern", "employee"];
 
 export async function create(
   data: string | Record<string, any>,
@@ -55,10 +63,22 @@ export async function create(
   if (!parsedData || typeof parsedData !== "object") {
     throw new AppError("payload is required.", 400);
   }
+  // This form is public, so the role is whatever the browser sent. Candidates
+  // can only onboard as intern or employee; admin access goes through
+  // request-access and needs an admin to approve it.
+  if (!CANDIDATE_ROLES.includes(parsedData.role)) {
+    throw new AppError(`role must be one of: ${CANDIDATE_ROLES.join(", ")}.`, 400);
+  }
   return onboardRepo.saveOnboardProfile(parsedData, filenames);
 }
 
-export async function approve(onboardId: number) {
+export async function approve(onboardId: number, actorRole: string | null = null) {
+  // Approving creates the employee with the profile's role, so a lead approving
+  // an admin access request would create an admin. Same rule as adding one directly.
+  const profile = await onboardRepo.getOnboardProfileById(onboardId);
+  if (!profile) throw new AppError("Onboarding profile not found.", 404);
+  assertCanAddWithRole(profile.role, actorRole);
+
   const employee = await onboardRepo.approveOnboardProfile(onboardId);
   // console.log(employee);
   if (!process.env.MAIL_HOST) {
@@ -74,7 +94,7 @@ export async function approve(onboardId: number) {
   }
 
   const year = new Date().getFullYear();
-  await employeeRepo.seedLeaveBalances(employee.id, year);
+  await leaveBalanceRepo.seed(employee.id, year);
   return employee;
 }
 
@@ -82,14 +102,6 @@ export async function deactivateOnboardProfile(id: number) {
   return onboardRepo.deactivateOnboardProfile(id);
 }
 
-const NDA_DIR = path.join(process.cwd(), "uploads/nda");
-const PHOTO_DIR = path.join(process.cwd(), "uploads/profile/photo");
-const ID_DIR = path.join(process.cwd(), "uploads/profile/id");
-const PAN_DIR = path.join(process.cwd(), "uploads/profile/PAN");
-const ADDITIONAL_DIR = path.join(process.cwd(), "uploads/profile/additional");
-const OTHER_DIR = path.join(process.cwd(), "uploads/profile/other");
-const CERTIFICATE_DIR = path.join(process.cwd(), "uploads/profile/certificate");
-const EXPERIENCE_DIR = path.join(process.cwd(), "uploads/profile/experience");
 
 /**
  * Resolves an uploaded file for the viewer. `type` is the upload field name,
@@ -100,27 +112,27 @@ export async function getContractFilePath(id: number, type: string) {
   if (!files) throw new AppError("File not found.", 404);
 
   const map = [
-    { name: "passportPhoto", filename: files.photoPath, directory: PHOTO_DIR },
-    { name: "idFront", filename: files.idFrontPath, directory: ID_DIR },
-    { name: "idBack", filename: files.idBackPath, directory: ID_DIR },
-    { name: "panFront", filename: files.panFrontPath, directory: PAN_DIR },
-    { name: "panBack", filename: files.panBackPath, directory: PAN_DIR },
-    { name: "additionalDocument", filename: files.additionalDocumentPath, directory: ADDITIONAL_DIR },
-    { name: "contract", filename: files.contractPath, directory: NDA_DIR },
+    { name: "passportPhoto", filename: files.photoPath, directory: uploadPath("profile/photo") },
+    { name: "idFront", filename: files.idFrontPath, directory: uploadPath("profile/id") },
+    { name: "idBack", filename: files.idBackPath, directory: uploadPath("profile/id") },
+    { name: "panFront", filename: files.panFrontPath, directory: uploadPath("profile/PAN") },
+    { name: "panBack", filename: files.panBackPath, directory: uploadPath("profile/PAN") },
+    { name: "additionalDocument", filename: files.additionalDocumentPath, directory: uploadPath("profile/additional") },
+    { name: "contract", filename: files.contractPath, directory: uploadPath("nda") },
     ...(files.otherDocumentPaths ?? []).map((filename, i) => ({
       name: `otherDocument_${i}`,
       filename,
-      directory: OTHER_DIR,
+      directory: uploadPath("profile/other"),
     })),
     ...(files.educationInfo ?? []).map((entry, i) => ({
       name: `educationCertificate_${i}`,
       filename: entry?.certificate,
-      directory: CERTIFICATE_DIR,
+      directory: uploadPath("profile/certificate"),
     })),
     ...(files.previousExperienceInfo ?? []).map((entry, i) => ({
       name: `experienceLetter_${i}`,
       filename: entry?.experience_letter,
-      directory: EXPERIENCE_DIR,
+      directory: uploadPath("profile/experience"),
     })),
   ];
   const fileType = map.find((m) => m.name === type);
@@ -139,6 +151,7 @@ export async function getContractFilePath(id: number, type: string) {
 }
 
 export async function onboardAdmin(name: string, email:string, role: string, g:string) {
+  await useCompanyOfDomain(email);
   const id = await onboardRepo.addAdmin(name, email, role,g);
   return { id };
 }

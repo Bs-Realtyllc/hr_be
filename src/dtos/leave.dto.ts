@@ -9,12 +9,17 @@ const createBodySchema = z
     leave_type: z.string().trim().min(1, 'leave_type is required'),
     start_date: dateString,
     end_date: dateString,
+    half_day: z.boolean().optional(),
     reason: z.string().trim().min(1, 'reason is required'),
     notify: z.array(z.coerce.number().int().positive()).optional(),
   })
   .refine((data) => data.end_date >= data.start_date, {
     message: 'end_date cannot be before start_date',
     path: ['end_date'],
+  })
+  .refine((data) => !data.half_day || data.start_date === data.end_date, {
+    message: 'a half day must start and end on the same date',
+    path: ['half_day'],
   });
 
 const updateBodySchema = z
@@ -22,6 +27,7 @@ const updateBodySchema = z
     leave_type: optionalNullable(z.string().trim().min(1, 'leave_type is required')),
     start_date: optionalNullable(dateString),
     end_date: optionalNullable(dateString),
+    half_day: optionalNullable(z.boolean()),
     reason: optionalNullable(z.string().trim().min(1, 'reason is required')),
   })
   .refine(
@@ -37,6 +43,7 @@ export interface LeaveCreateInput {
   leave_type: string;
   start_date: string;
   end_date: string;
+  half_day?: boolean;
   reason: string;
   notify?: number[];
 }
@@ -45,6 +52,7 @@ export interface LeaveUpdateInput {
   leave_type?: string | null;
   start_date?: string | null;
   end_date?: string | null;
+  half_day?: boolean | null;
   reason?: string | null;
 }
 
@@ -57,6 +65,9 @@ export interface LeaveResponse {
   leave_type: string;
   start_date: string;
   end_date: string;
+  half_day: boolean;
+  /** Set on approval: days not covered by the balance, deducted from salary. */
+  unpaid_days: number;
   reason: string | null;
   status: string;
   reviewer_name?: string | null;
@@ -83,6 +94,8 @@ export function toResponse(leave: Record<string, any> | null): LeaveResponse | n
     leave_type: leave.leave_type,
     start_date: leave.start_date,
     end_date: leave.end_date,
+    half_day: Boolean(leave.half_day),
+    unpaid_days: Number(leave.unpaid_days ?? 0),
     reason: leave.reason,
     status: leave.status,
     reviewer_name: leave.reviewer_name,

@@ -1,4 +1,5 @@
 import { AccessToken } from 'livekit-server-sdk';
+import { roomName } from '../ws/tenantRooms';
 import * as repo       from '../repositories/inbox.repository';
 import * as mongoRepo  from '../repositories/inbox.mongo.repository';
 
@@ -127,6 +128,7 @@ export async function getVoiceToken(user: AuthUser, channelId: number) {
     throw Object.assign(new Error('LiveKit not configured on this server'), { status: 503 });
   }
 
+  const room = roomName(`inbox-voice-${channelId}`);
   const at = new AccessToken(apiKey, apiSecret, {
     identity: String(user.id),
     name: user.name,
@@ -137,7 +139,7 @@ export async function getVoiceToken(user: AuthUser, channelId: number) {
   });
   at.addGrant({
     roomJoin: true,
-    room: `inbox-voice-${channelId}`,
+    room,
     canPublish: true,
     canSubscribe: true,
     canPublishData: true,       // "lower hand" requests between participants
@@ -145,7 +147,7 @@ export async function getVoiceToken(user: AuthUser, channelId: number) {
   });
 
   const token = await at.toJwt();
-  return { token, url: serverUrl, room: `inbox-voice-${channelId}` };
+  return { token, url: serverUrl, room };
 }
 
 /* ── Channel Messages ─────────────────────────────────────── */

@@ -74,6 +74,8 @@ const BASE_COLUMNS = {
   id_back: docIdBack.filename,
   employee_id: employees.employeeId,
   employee_type: EMPLOYEE_TYPE,
+  internship_days: employees.internshipDays,
+  internship_status: employees.internshipStatus,
 };
 
 function withDocJoins<T extends { leftJoin: any }>(query: T): T {
@@ -462,6 +464,8 @@ export async function create(
       gender: data.gender ?? null,
       githubUrl: data.github_url ?? null,
       employeeType: data.employee_type,
+      internshipDays: data.internship_days,
+      internshipStatus: data.internship_status,
     });
     const employeeId = insertedId(result);
     await assignEmployeeCodes([employeeId], tx);
@@ -482,19 +486,6 @@ export async function create(
 
     return selectedData;
   });
-}
-
-export async function seedLeaveBalances(
-  employeeId: number | string,
-  year: number,
-) {
-  await db.execute(sql`
-    INSERT IGNORE INTO leave_balances (employee_id, leave_type, total, taken, year) VALUES
-     (${employeeId}, 'sick', 12, 0, ${year}),
-     (${employeeId}, 'bereavement', 3, 0, ${year}),
-     (${employeeId}, 'maternity', 60, 0, ${year}),
-     (${employeeId}, 'paternity', 30, 0, ${year})
-  `);
 }
 
 // Update-request field (snake_case, as sent by the frontend) -> employees column key.
@@ -530,6 +521,8 @@ const EMPLOYEES_TABLE_FIELDS: Record<string, keyof typeof employees.$inferInsert
   bank_name: "bankName",
   bank_branch_name: "bankBranchName",
   employee_type: "employeeType",
+  internship_days: "internshipDays",
+  internship_status: "internshipStatus",
   status: "status",
 };
 
@@ -759,6 +752,7 @@ export async function findApprovedLeaveRangesForEmployee(
     .select({
       start_date: leaveRequests.startDate,
       end_date: leaveRequests.endDate,
+      half_day: leaveRequests.halfDay,
     })
     .from(leaveRequests)
     .where(

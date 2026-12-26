@@ -4,11 +4,12 @@ import path from 'path';
 const router = express.Router();
 import * as ctrl from '../../controllers/monthlyReport.controller';
 import { authenticate } from '../../middleware/auth';
+import { uploadDestination } from '../../pkg/uploads';
 
 const ALLOWED = ['.pdf', '.pptx', '.ppt', '.docx', '.doc'];
 
 const storage = multer.diskStorage({
-  destination: path.join(process.cwd(), 'uploads', 'reports'),
+  destination: uploadDestination('reports'),
   filename: (_req, file, cb) => {
     const ts = Date.now();
     const safe = file.originalname.replace(/[^a-zA-Z0-9._-]/g, '_');

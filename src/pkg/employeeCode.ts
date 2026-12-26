@@ -1,7 +1,11 @@
-/** Prefix of the company employee ID shown in the Team Directory. */
+import { MULTI_TENANT } from '../config/tenancy';
+import { currentTenant } from '../config/tenantDb';
+
+/** Prefix of the original company's employee IDs, shown in the Team Directory. */
 export const EMPLOYEE_CODE_PREFIX = 'GITGI-';
 
-/** Company employee ID for an employees.id: 1 → GITGI-001, 1234 → GITGI-1234. */
+/** Company employee ID for an employees.id, e.g. at GITGI: 1 → GITGI-001, 1234 → GITGI-1234. */
 export function employeeCode(id: number): string {
-  return `${EMPLOYEE_CODE_PREFIX}${String(id).padStart(3, '0')}`;
+  const prefix = MULTI_TENANT ? currentTenant().employeeCodePrefix : EMPLOYEE_CODE_PREFIX;
+  return `${prefix}${String(id).padStart(3, '0')}`;
 }

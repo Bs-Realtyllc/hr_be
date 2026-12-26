@@ -73,7 +73,7 @@ type ExperiencePayloadEntry = Partial<Omit<PreviousExperienceEntry, "experience_
 interface OnboardPayload {
   name: string;
   email: string;
-  role: "intern" | "employee" | "admin";
+  role: "intern" | "employee";
   dob?: string | null;
   gender?: "male" | "female" | "other" | "prefer_not_to_say" | null;
   nationality?: string | null;

@@ -26,6 +26,10 @@ import errorHandler from "./src/middleware/errorHandler";
 import { authenticate, requireRole } from "./src/middleware/auth";
 import { RequestContext } from "./src/pkg/requestContext";
 import { trace } from "./src/middleware/trace";
+import { uploadPath } from "./src/pkg/uploads";
+import { corsOptions, resolveTenant } from "./src/middleware/tenant";
+import { MULTI_TENANT } from "./src/config/tenancy";
+import { forEachTenant } from "./src/services/tenant.service";
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const journal = require("./drizzle/migrations/meta/_journal.json") as { entries: Array<{ when: number; tag: string }> };
 
@@ -104,7 +108,7 @@ app.use(
         ipAddress: tokens["remote-addr"](req, res),
         requestTimestamp: new Date(),
         userAgent: tokens["user-agent"](req, res),
-      });
+      }, ctx?.tenant);
       return null; // returning null/undefined suppresses Morgan's own console output
     },
     { skip: (req) => req.method === "OPTIONS" },
@@ -113,21 +117,26 @@ app.use(
 
 // credentials: true + an explicit/reflected origin (never "*") is required for the
 // browser to actually send back the trustedDevice cookie set by the 2FA login flow.
-app.use(cors({
+app.use(cors(corsOptions({
   origin: process.env.FRONTEND_URL || true,
   credentials: true,
   allowedHeaders: ['Content-Type', 'Authorization', 'x-trace-id'],
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-}));
+})));
 
-const uploadsDir = path.join(process.cwd(), "uploads");
+// Checking a login or finding a file needs to know the company, which /api requests get below.
+if (MULTI_TENANT) app.use("/uploads", trace, resolveTenant);
+const serveUploads = (folder = ""): express.RequestHandler =>
+  MULTI_TENANT
+    ? (req, res, next) => express.static(uploadPath(folder))(req, res, next)
+    : express.static(uploadPath(folder));
 //for profile images -- no auth
 app.use(
   "/uploads/profile/photo",
-  express.static(path.join(uploadsDir, "profile/photo")),
+  serveUploads("profile/photo"),
 );
 //for other docs --require auth
-app.use("/uploads", authenticate, express.static(uploadsDir));
+app.use("/uploads", authenticate, serveUploads());
 
 app.use(
   express.json({
@@ -138,7 +147,7 @@ app.use(
   }),
 );
 app.use(cookieParser());
-app.use("/api", trace, routes);
+app.use("/api", trace, resolveTenant, routes);
 
 app.get("/api/health", (req, res) =>
   res.json({ status: "ok", timestamp: new Date() }),
@@ -170,9 +179,11 @@ async function runMigrations() {
 
 async function start() {
   try {
-    await db.execute(sql`SELECT 1`);
+    await forEachTenant(() => db.execute(sql`SELECT 1`));
     console.log(
-      `✔ Database connected  →  ${ENV.DB_HOST}:${ENV.DB_PORT} / ${ENV.DB_NAME}`,
+      MULTI_TENANT
+        ? "✔ Databases connected →  one per company"
+        : `✔ Database connected  →  ${ENV.DB_HOST}:${ENV.DB_PORT} / ${ENV.DB_NAME}`,
     );
   } catch (err: any) {
     console.error("✘ Database connection failed");
@@ -184,7 +195,7 @@ async function start() {
   }
 
   try {
-    await runMigrations();
+    await forEachTenant(runMigrations);
   } catch (err: any) {
     console.error("✘ Migration failed:", err.message);
     process.exit(1);
@@ -215,12 +226,12 @@ async function start() {
     );
   });
 
-  renewWebhookChannelIfNeeded().catch((err: Error) =>
+  forEachTenant(renewWebhookChannelIfNeeded).catch((err: Error) =>
     console.warn("[google] Channel renewal skipped:", err.message),
   );
   setInterval(
     () => {
-      renewWebhookChannelIfNeeded().catch((err: Error) =>
+      forEachTenant(renewWebhookChannelIfNeeded).catch((err: Error) =>
         console.warn("[google] Channel renewal failed:", err.message),
       );
     },

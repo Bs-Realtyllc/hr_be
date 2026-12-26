@@ -7,8 +7,8 @@
 
 -- company_settings: one row is required; app code never does an insert,
 -- only updates. Admin fills name/email/website after first login.
-INSERT IGNORE INTO `company_settings` (`id`, `name`, `email`, `website`, `late_grace_minutes`, `weekly_off_days`, `overtime_cap_hours`, `attendance_threshold_pct`) VALUES
-  (1, NULL, NULL, NULL, 15, '6', 40, 85);
+INSERT IGNORE INTO `company_settings` (`id`, `name`, `email`, `website`, `late_grace_minutes`) VALUES
+  (1, NULL, NULL, NULL, 15);
 --> statement-breakpoint
 
 -- leave_types: the six built-in types the app ships with.

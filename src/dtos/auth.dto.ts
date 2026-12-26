@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { MULTI_TENANT } from '../config/tenancy';
 import AppError from '../pkg/AppError';
 import { bindAndValidate } from '../pkg/validation';
 
@@ -7,21 +8,27 @@ const ALLOWED_DOMAINS = ['bsrealtyllc.com', 'gitgi.com', 'gmail.com', 'student.i
 export interface LoginInput {
   email: string;
   password: string;
+  /** Slug, when someone with the same email and password at several companies picked one. */
+  company?: string;
 }
 const loginSchema = z.object({
   email: z.string().trim().min(1),
   password: z.string().min(1),
+  company: z.string().optional(),
 });
 
 export function toLoginInput(body: unknown): LoginInput {
-  const { email, password } = bindAndValidate(loginSchema, body, 'Email and password required');
+  const { email, password, company } = bindAndValidate(loginSchema, body, 'Email and password required');
 
-  const domain = email.split('@')[1]?.toLowerCase();
-  if (!ALLOWED_DOMAINS.includes(domain)) {
-    throw new AppError('Access restricted to organization members only. Please use your company email.', 403);
-  }
-  return { email, password };
+  // With MULTI_TENANT on, each company has its own list; see login() in auth.service.ts.
+  if (!MULTI_TENANT && !ALLOWED_DOMAINS.includes(emailDomain(email))) throw domainNotAllowed();
+  return { email, password, company };
 }
+
+export const emailDomain = (email: string) => email.split('@')[1]?.toLowerCase() ?? '';
+
+export const domainNotAllowed = () =>
+  new AppError('Access restricted to organization members only. Please use your company email.', 403);
 
 export interface ChangePasswordInput {
   current_password?: string;

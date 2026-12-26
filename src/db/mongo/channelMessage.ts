@@ -1,4 +1,5 @@
-import { Schema, model, Document, Types } from 'mongoose';
+import { Schema, Document, Types } from 'mongoose';
+import { tenantModel } from '../../config/mongodb';
 
 interface IReaction {
   emoji: string;
@@ -52,4 +53,4 @@ const channelMessageSchema = new Schema<IChannelMessage>(
 channelMessageSchema.index({ channelId: 1, createdAt: 1 });
 channelMessageSchema.index({ channelId: 1, isPinned: 1 });
 
-export const ChannelMessage = model<IChannelMessage>('ChannelMessage', channelMessageSchema);
+export const ChannelMessage = tenantModel<IChannelMessage>('ChannelMessage', channelMessageSchema);

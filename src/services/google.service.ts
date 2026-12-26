@@ -1,7 +1,11 @@
+import { MULTI_TENANT } from '../config/tenancy';
+import { signToken, verifyToken } from '../pkg/authToken';
 import * as googleSettingsRepo from '../repositories/googleSettings.repository';
 import * as meetingRepo from '../repositories/meeting.repository';
 const gc = require('../services/googleCalendar');
 const { shapeGoogleEvent } = require('../services/googleEventShaper');
+
+const STATE_PURPOSE = 'google_connect';
 
 export function getAuthUrl() {
   if (!process.env.GOOGLE_CLIENT_ID || !process.env.GOOGLE_CLIENT_SECRET) {
@@ -9,7 +13,17 @@ export function getAuthUrl() {
     err.status = 500;
     throw err;
   }
-  return gc.getAuthUrl();
+  return gc.getAuthUrl(MULTI_TENANT ? signToken({ purpose: STATE_PURPOSE }, '10m') : undefined);
+}
+
+/** Whether Google's callback answers a request that this company's admin started. */
+export function isOwnState(state: unknown): boolean {
+  if (!MULTI_TENANT) return true;
+  try {
+    return verifyToken(String(state)).purpose === STATE_PURPOSE;
+  } catch {
+    return false;
+  }
 }
 
 export async function handleCallback(code: string) {
@@ -24,7 +38,7 @@ export async function handleCallback(code: string) {
 
   if (process.env.GOOGLE_WEBHOOK_URL) {
     try {
-      await gc.registerWebhookChannel(`${process.env.GOOGLE_WEBHOOK_URL}/api/google/webhook`);
+      await gc.registerWebhookChannel();
     } catch (err: any) {
       console.warn('[google] Could not register webhook channel:', err.message);
     }

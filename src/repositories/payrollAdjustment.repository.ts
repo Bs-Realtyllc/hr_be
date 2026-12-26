@@ -31,8 +31,8 @@ export async function create({
   reference_type,
   reference_id,
   notes,
-}: any) {
-  const result = await db.insert(payrollAdjustments).values({
+}: any, conn: Pick<typeof db, 'insert'> = db) {
+  const result = await conn.insert(payrollAdjustments).values({
     employeeId: employee_id,
     type,
     title,

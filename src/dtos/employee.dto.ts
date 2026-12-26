@@ -9,6 +9,12 @@ const GENDERS = ['male', 'female', 'other', 'prefer_not_to_say'] as const;
 export const EMPLOYEE_TYPES = ['full-time', 'part-time', 'intern'] as const;
 const employeeTypeSchema = z.enum(EMPLOYEE_TYPES);
 
+/** Where an internship stands; 'converted' = became an employee. */
+export const INTERNSHIP_STATUSES = ['active', 'completed', 'converted', 'terminated'] as const;
+export type InternshipStatus = (typeof INTERNSHIP_STATUSES)[number];
+/** Internship length when none is set. */
+export const DEFAULT_INTERNSHIP_DAYS = 90;
+
 // active = everyone except terminated employees; inactive = terminated only.
 const employeeListQuerySchema = z.object({
   status: z.enum(['active', 'inactive', 'all']).default('active'),
@@ -42,6 +48,8 @@ const employeeFields = {
   areas_of_interest: z.string().trim().nullable(),
   linkedin_url: urlField.nullable(),
   portfolio_url: urlField.nullable(),
+  internship_days: z.coerce.number().int().min(1).max(730).nullable(),
+  internship_status: z.enum(INTERNSHIP_STATUSES).nullable(),
 };
 
 const ONBOARDING_FIELDS = {
@@ -68,6 +76,8 @@ const createBodySchema = z.object({
   role: optionalNullable(employeeFields.role),
   status: optionalNullable(employeeFields.status),
   employee_type: optionalNullable(employeeTypeSchema),
+  /** Interns only; ignored for other roles. */
+  internship_days: optionalNullable(employeeFields.internship_days),
   dob: optionalNullable(employeeFields.dob),
   address: optionalNullable(employeeFields.address),
   panNo: optionalNullable(employeeFields.panNo),
@@ -163,6 +173,8 @@ const updateBodySchema = z.object({
   start_date: optionalNullable(employeeFields.start_date),
   role: optionalNullable(employeeFields.role),
   employee_type: employeeTypeSchema.optional(),
+  internship_days: optionalNullable(employeeFields.internship_days),
+  internship_status: optionalNullable(employeeFields.internship_status),
   status: z.enum(['active', 'inactive']).optional(),
   dob: optionalNullable(employeeFields.dob),
   address: optionalNullable(employeeFields.address),
@@ -196,6 +208,8 @@ export interface EmployeeCreateInput extends OnboardingProfileFields {
   role: (typeof ROLES)[number];
   status: 'onboarding' | 'active' | 'terminated';
   employee_type: 'full-time' | 'part-time';
+  internship_days: number | null;
+  internship_status: InternshipStatus | null;
   dob: string | null;
   address: string | null;
   panNo: string | null;
@@ -213,6 +227,8 @@ export interface EmployeeUpdateInput extends Partial<OnboardingProfileFields> {
   start_date?: string | null;
   role?: (typeof ROLES)[number];
   employee_type?: (typeof EMPLOYEE_TYPES)[number];
+  internship_days?: number | null;
+  internship_status?: InternshipStatus | null;
   status?: 'active' | 'terminated';
   dob?: string | null;
   address?: string | null;
@@ -246,6 +262,9 @@ export interface EmployeeResponse extends OnboardingProfileFields {
   status: string | null;
   employee_id: string | null;
   employee_type: (typeof EMPLOYEE_TYPES)[number];
+  /** Null = the default length. */
+  internship_days: number | null;
+  internship_status: InternshipStatus | null;
 }
 
 export function toListStatus(query: unknown): z.infer<typeof employeeListQuerySchema>['status'] {
@@ -284,6 +303,8 @@ export function toCreateInput(body: unknown): EmployeeCreateInput {
     role,
     status: parsed.status === 'inactive' ? 'terminated' : parsed.status || 'active',
     employee_type: parsed.employee_type === 'part-time' ? 'part-time' : 'full-time',
+    internship_days: role === 'intern' ? parsed.internship_days ?? DEFAULT_INTERNSHIP_DAYS : null,
+    internship_status: role === 'intern' ? 'active' : null,
     dob: parsed.dob || null,
     address: parsed.address || null,
     panNo: parsed.panNo || null,

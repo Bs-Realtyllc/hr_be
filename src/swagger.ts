@@ -409,6 +409,8 @@ const options = {
               enum: ["full-time", "part-time", "intern"],
               description: "`intern` whenever role is `intern`.",
             },
+            internship_days: { type: "integer", minimum: 1, maximum: 730, nullable: true, description: "Null = the default 90." },
+            internship_status: { type: "string", enum: ["active", "completed", "converted", "terminated"], nullable: true, description: "Null for someone who was never an intern." },
             profile_picture: {
               type: "string",
               nullable: true,
@@ -463,6 +465,7 @@ const options = {
               enum: ["full-time", "part-time", "intern"],
               description: "Defaults to `full-time`, or `intern` when role is `intern`. Sending `intern` without a role sets the role to `intern`.",
             },
+            internship_days: { type: "integer", minimum: 1, maximum: 730, nullable: true, description: "Interns only; ignored for other roles. Empty = 90." },
             role: {
               $ref: "#/components/schemas/EmployeeRole",
               description: "Defaults to `employee`.",
@@ -507,6 +510,8 @@ const options = {
               enum: ["full-time", "part-time", "intern"],
               description: "To make someone an intern (or stop being one), send the matching `role` too.",
             },
+            internship_days: { type: "integer", minimum: 1, maximum: 730, nullable: true, description: "Admin only. Raise it to extend the internship; null = the default 90." },
+            internship_status: { type: "string", enum: ["active", "completed", "converted", "terminated"], nullable: true, description: "Admin only." },
             email: { type: "string", format: "email" },
             secondary_email: {
               type: "string",
@@ -674,19 +679,11 @@ const options = {
             employee_id: { type: "integer" },
             employee_name: { type: "string" },
             designation: { type: "string" },
-            leave_type: {
-              type: "string",
-              enum: [
-                "sick",
-                "bereavement",
-                "maternity",
-                "paternity",
-                "casual",
-                "annual",
-              ],
-            },
+            leave_type: { type: "string", description: "Key of a leave type (see Settings → Leave Policy).", example: "sick" },
             start_date: { type: "string", format: "date" },
             end_date: { type: "string", format: "date" },
+            half_day: { type: "boolean", description: "Half a day off; only for a one-day request. Counts as 0.5 days." },
+            unpaid_days: { type: "number", description: "Set on approval: days not covered by the balance or allowance. They are deducted from salary." },
             reason: { type: "string" },
             status: {
               type: "string",
@@ -704,25 +701,23 @@ const options = {
         LeaveUpdateInput: {
           type: "object",
           properties: {
-            leave_type: {
-              type: "string",
-              enum: ["sick", "bereavement", "maternity", "paternity"],
-            },
+            leave_type: { type: "string", description: "Key of a leave type (see Settings → Leave Policy).", example: "sick" },
             start_date: { type: "string", format: "date" },
             end_date: { type: "string", format: "date" },
+            half_day: { type: "boolean", description: "Half a day off; only for a one-day request. Counts as 0.5 days." },
             reason: { type: "string" },
           },
         },
         LeaveBalance: {
           type: "object",
           properties: {
-            leave_type: {
-              type: "string",
-              enum: ["sick", "bereavement", "maternity", "paternity"],
-            },
-            total: { type: "integer" },
-            taken: { type: "integer" },
-            remaining: { type: "integer" },
+            leave_type: { type: "string", description: "Key of a leave type (see Settings → Leave Policy).", example: "sick" },
+            total: { type: "number", description: "Available so far: carried over + adjustments + earned to date." },
+            taken: { type: "number" },
+            remaining: { type: "number", description: "total − taken." },
+            carried_over: { type: "number", description: "Unused days brought from last year." },
+            adjusted: { type: "number", description: "Starting balance and manual corrections by an admin (can be negative)." },
+            year_total: { type: "number", description: "What it will be by December." },
             year: { type: "integer" },
           },
         },
@@ -1134,6 +1129,7 @@ const options = {
               description: "Must be on an allowed organization domain",
             },
             password: { type: "string", format: "password" },
+            company: { type: "string", description: "Only to answer a `requiresCompany` response: the slug that was picked" },
           },
         },
         UserSummary: {
@@ -2106,7 +2102,7 @@ const options = {
           properties: {
             payload: {
               type: "string",
-              description: "JSON-stringified OnboardPayload.",
+              description: "JSON-stringified OnboardPayload. `role` must be `intern` or `employee`; anything else is rejected with 400 (admin access goes through POST /onboard/request-access).",
               example:
                 '{"name":"Sita Sharma","email":"sita@example.com","role":"intern"}',
             },
@@ -2670,6 +2666,31 @@ const options = {
         },
       },
 
+      "/api/company/public": {
+        get: {
+          tags: ["Company"],
+          summary: "Whose site this is",
+          description: "No login needed; the login page shows it. `is_gitgi` is false for companies added through multi-tenant. When all companies share one address the company comes from the login token or `?company=`; without either, `name` is null and `shared` is true.",
+          responses: {
+            200: {
+              description: "OK",
+              content: {
+                "application/json": {
+                  schema: {
+                    type: "object",
+                    properties: {
+                      name: { type: "string", nullable: true, example: "Demo Company" },
+                      is_gitgi: { type: "boolean" },
+                      slug: { type: "string", description: "Only when all companies share one address" },
+                      shared: { type: "boolean" },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
       "/api/company": {
         get: {
           tags: ["Company"],
@@ -2975,6 +2996,17 @@ const options = {
                       { $ref: "#/components/schemas/LoginResponse" },
                       {
                         $ref: "#/components/schemas/RequiresTwoFactorResponse",
+                      },
+                      {
+                        type: "object",
+                        description: "Several companies have this email and password: log in again with one of these as `company`.",
+                        properties: {
+                          requiresCompany: { type: "boolean" },
+                          companies: {
+                            type: "array",
+                            items: { type: "object", properties: { slug: { type: "string" }, name: { type: "string" } } },
+                          },
+                        },
                       },
                     ],
                   },
@@ -4426,12 +4458,10 @@ const options = {
                   ],
                   properties: {
                     employee_id: { type: "integer" },
-                    leave_type: {
-                      type: "string",
-                      enum: ["sick", "bereavement", "maternity", "paternity"],
-                    },
+                    leave_type: { type: "string", description: "Key of a leave type (see Settings → Leave Policy).", example: "sick" },
                     start_date: { type: "string", format: "date" },
                     end_date: { type: "string", format: "date" },
+                    half_day: { type: "boolean", description: "Half a day off; only for a one-day request. Counts as 0.5 days." },
                     reason: { type: "string" },
                     to: {
                       type: "string",
@@ -4608,10 +4638,269 @@ const options = {
           },
         },
       },
+      "/api/analytics/leave-balance": {
+        get: {
+          tags: ["Leaves"],
+          summary: "Leave balance report",
+          description: "Admins see everyone, leads their team, anyone else only themselves.",
+          security: [{ bearerAuth: [] }],
+          parameters: [
+            { name: "year", in: "query", schema: { type: "integer" }, description: "Defaults to the current year." },
+            { name: "departmentId", in: "query", schema: { type: "integer" } },
+          ],
+          responses: { 200: { description: "Report" }, 400: { description: "Invalid query" } },
+        },
+      },
+      "/api/analytics/leave-monthly": {
+        get: {
+          tags: ["Leaves"],
+          summary: "Monthly leave sheet for one leave type",
+          description: "Days off per month, paid and unpaid, with the balance. Same visibility as the leave balance report.",
+          security: [{ bearerAuth: [] }],
+          parameters: [
+            { name: "year", in: "query", schema: { type: "integer" }, description: "Defaults to the current year." },
+            { name: "departmentId", in: "query", schema: { type: "integer" } },
+            { name: "leaveType", in: "query", schema: { type: "string" }, description: "Defaults to the first type that keeps a balance." },
+          ],
+          responses: { 200: { description: "Report" }, 400: { description: "Invalid query" } },
+        },
+      },
+      "/api/analytics/headcount": {
+        get: {
+          tags: ["Reports"],
+          summary: "Headcount now and per month",
+          description: "Admins see everyone, leads themselves and their direct reports.",
+          security: [{ bearerAuth: [] }],
+          parameters: [
+            { name: "months", in: "query", schema: { type: "integer", minimum: 3, maximum: 36 }, description: "Months of history, ending with the current one. Defaults to 12." },
+            { name: "departmentId", in: "query", schema: { type: "integer" } },
+          ],
+          responses: { 200: { description: "Report" }, 400: { description: "Invalid query" }, 403: { description: "Not allowed for this role" } },
+        },
+      },
+      "/api/analytics/attendance-summary": {
+        get: {
+          tags: ["Reports"],
+          summary: "Attendance per employee for a date range",
+          description: "Admins see everyone, leads themselves and their direct reports. Without from and to, the given year and month are used. Counted through yesterday at most.",
+          security: [{ bearerAuth: [] }],
+          parameters: [
+            { name: "from", in: "query", schema: { type: "string", format: "date" }, description: "First day; give it together with to." },
+            { name: "to", in: "query", schema: { type: "string", format: "date" }, description: "Last day." },
+            { name: "year", in: "query", schema: { type: "integer" }, description: "Defaults to the current year." },
+            { name: "month", in: "query", schema: { type: "integer", minimum: 1, maximum: 12 }, description: "Defaults to the current month." },
+            { name: "departmentId", in: "query", schema: { type: "integer" } },
+          ],
+          responses: { 200: { description: "Report" }, 400: { description: "Invalid query" }, 403: { description: "Not allowed for this role" } },
+        },
+      },
+      "/api/analytics/department-breakdown": {
+        get: {
+          tags: ["Reports"],
+          summary: "Headcount, joiners and leavers per department",
+          description: "Admins see everyone, leads themselves and their direct reports.",
+          security: [{ bearerAuth: [] }],
+          parameters: [
+            { name: "from", in: "query", schema: { type: "string", format: "date" }, description: "First day; give it together with to." },
+            { name: "to", in: "query", schema: { type: "string", format: "date" }, description: "Last day." },
+            { name: "months", in: "query", schema: { type: "integer", minimum: 3, maximum: 36 }, description: "Months of history, ending with the current one. Defaults to 12." },
+          ],
+          responses: { 200: { description: "Report" }, 400: { description: "Invalid query" }, 403: { description: "Not allowed for this role" } },
+        },
+      },
+      "/api/analytics/tenure": {
+        get: {
+          tags: ["Reports"],
+          summary: "How long people have been here",
+          description: "Admins see everyone, leads themselves and their direct reports.",
+          security: [{ bearerAuth: [] }],
+          parameters: [
+            { name: "departmentId", in: "query", schema: { type: "integer" } },
+          ],
+          responses: { 200: { description: "Report" }, 400: { description: "Invalid query" }, 403: { description: "Not allowed for this role" } },
+        },
+      },
+      "/api/analytics/hires-exits": {
+        get: {
+          tags: ["Reports"],
+          summary: "Joiners and leavers",
+          description: "Admins see everyone, leads themselves and their direct reports.",
+          security: [{ bearerAuth: [] }],
+          parameters: [
+            { name: "from", in: "query", schema: { type: "string", format: "date" }, description: "First day; give it together with to." },
+            { name: "to", in: "query", schema: { type: "string", format: "date" }, description: "Last day." },
+            { name: "months", in: "query", schema: { type: "integer", minimum: 3, maximum: 36 }, description: "Months of history, ending with the current one. Defaults to 12." },
+            { name: "departmentId", in: "query", schema: { type: "integer" } },
+          ],
+          responses: { 200: { description: "Report" }, 400: { description: "Invalid query" }, 403: { description: "Not allowed for this role" } },
+        },
+      },
+      "/api/analytics/appraisal-results": {
+        get: {
+          tags: ["Reports"],
+          summary: "Performance review results",
+          description: "Admins see everyone, leads themselves and their direct reports.",
+          security: [{ bearerAuth: [] }],
+          parameters: [
+            { name: "period", in: "query", schema: { type: "string" }, description: "Review period, e.g. 2026-H1. Every period when left out." },
+            { name: "includeDrafts", in: "query", schema: { type: "string", enum: ["true", "false"] }, description: "Defaults to false." },
+            { name: "departmentId", in: "query", schema: { type: "integer" } },
+          ],
+          responses: { 200: { description: "Report" }, 400: { description: "Invalid query" }, 403: { description: "Not allowed for this role" } },
+        },
+      },
+      "/api/analytics/goal-status": {
+        get: {
+          tags: ["Reports"],
+          summary: "Goals per half year by status",
+          description: "Admins see everyone, leads themselves and their direct reports.",
+          security: [{ bearerAuth: [] }],
+          parameters: [
+            { name: "category", in: "query", schema: { type: "string", enum: ["individual", "team", "company"] } },
+            { name: "departmentId", in: "query", schema: { type: "integer" } },
+          ],
+          responses: { 200: { description: "Report" }, 400: { description: "Invalid query" }, 403: { description: "Not allowed for this role" } },
+        },
+      },
+      "/api/analytics/overtime": {
+        get: {
+          tags: ["Reports"],
+          summary: "Overtime hours against the monthly cap",
+          description: "Admins see everyone, leads themselves and their direct reports.",
+          security: [{ bearerAuth: [] }],
+          parameters: [
+            { name: "year", in: "query", schema: { type: "integer" }, description: "Defaults to the current year." },
+            { name: "month", in: "query", schema: { type: "integer", minimum: 1, maximum: 12 }, description: "Defaults to the current month." },
+            { name: "departmentId", in: "query", schema: { type: "integer" } },
+          ],
+          responses: { 200: { description: "Report" }, 400: { description: "Invalid query" }, 403: { description: "Not allowed for this role" } },
+        },
+      },
+      "/api/analytics/timesheet": {
+        get: {
+          tags: ["Reports"],
+          summary: "Punches, hours and days off per employee",
+          description: "Admins see everyone, leads themselves and their direct reports. At most 62 days; defaults to the current month.",
+          security: [{ bearerAuth: [] }],
+          parameters: [
+            { name: "from", in: "query", schema: { type: "string", format: "date" }, description: "First day; give it together with to." },
+            { name: "to", in: "query", schema: { type: "string", format: "date" }, description: "Last day." },
+            { name: "departmentId", in: "query", schema: { type: "integer" } },
+          ],
+          responses: { 200: { description: "Report" }, 400: { description: "Invalid query" }, 403: { description: "Not allowed for this role" } },
+        },
+      },
+      "/api/analytics/intern-duration": {
+        get: {
+          tags: ["Reports"],
+          summary: "Days completed and remaining per intern",
+          description: "Admins see everyone, leads themselves and their direct reports.",
+          security: [{ bearerAuth: [] }],
+          parameters: [
+            { name: "departmentId", in: "query", schema: { type: "integer" } },
+          ],
+          responses: { 200: { description: "Report" }, 400: { description: "Invalid query" }, 403: { description: "Not allowed for this role" } },
+        },
+      },
+      "/api/analytics/salary-distribution": {
+        get: {
+          tags: ["Reports"],
+          summary: "Spread of monthly salaries",
+          description: "Admins only.",
+          security: [{ bearerAuth: [] }],
+          parameters: [
+            { name: "departmentId", in: "query", schema: { type: "integer" } },
+          ],
+          responses: { 200: { description: "Report" }, 400: { description: "Invalid query" }, 403: { description: "Not allowed for this role" } },
+        },
+      },
+      "/api/analytics/salary-sheet": {
+        get: {
+          tags: ["Reports"],
+          summary: "Salary, deductions and net pay for a month",
+          description: "Admins only.",
+          security: [{ bearerAuth: [] }],
+          parameters: [
+            { name: "year", in: "query", schema: { type: "integer" }, description: "Defaults to the current year." },
+            { name: "month", in: "query", schema: { type: "integer", minimum: 1, maximum: 12 }, description: "Defaults to the current month." },
+            { name: "departmentId", in: "query", schema: { type: "integer" } },
+            { name: "employmentType", in: "query", schema: { type: "string", enum: ["staff", "intern"] } },
+          ],
+          responses: { 200: { description: "Report" }, 400: { description: "Invalid query" }, 403: { description: "Not allowed for this role" } },
+        },
+      },
+      "/api/analytics/tax-summary": {
+        get: {
+          tags: ["Reports"],
+          summary: "TDS per employee for a month, with PAN",
+          description: "Admins only.",
+          security: [{ bearerAuth: [] }],
+          parameters: [
+            { name: "year", in: "query", schema: { type: "integer" }, description: "Defaults to the current year." },
+            { name: "month", in: "query", schema: { type: "integer", minimum: 1, maximum: 12 }, description: "Defaults to the current month." },
+            { name: "departmentId", in: "query", schema: { type: "integer" } },
+          ],
+          responses: { 200: { description: "Report" }, 400: { description: "Invalid query" }, 403: { description: "Not allowed for this role" } },
+        },
+      },
+      "/api/preferences/{key}": {
+        get: {
+          tags: ["Reports"],
+          summary: "Your own saved setting",
+          description: "value is null when you never set it. The only key today is reports.starred (report ids).",
+          security: [{ bearerAuth: [] }],
+          parameters: [{ name: "key", in: "path", required: true, schema: { type: "string", enum: ["reports.starred"] } }],
+          responses: { 200: { description: "{ key, value }" }, 404: { description: "Unknown key" } },
+        },
+        put: {
+          tags: ["Reports"],
+          summary: "Save your own setting",
+          security: [{ bearerAuth: [] }],
+          parameters: [{ name: "key", in: "path", required: true, schema: { type: "string", enum: ["reports.starred"] } }],
+          requestBody: {
+            required: true,
+            content: { "application/json": { schema: { type: "object", required: ["value"], properties: { value: { type: "array", maxItems: 50, items: { type: "string" } } } } } },
+          },
+          responses: { 200: { description: "{ key, value }" }, 400: { description: "Invalid value" }, 404: { description: "Unknown key" } },
+        },
+      },
+      "/api/report-requests": {
+        get: {
+          tags: ["Reports"],
+          summary: "Requests for new reports",
+          description: "Admins see all of them, leads only their own. Newest first.",
+          security: [{ bearerAuth: [] }],
+          responses: { 200: { description: "Requests" }, 403: { description: "Admins and leads only" } },
+        },
+        post: {
+          tags: ["Reports"],
+          summary: "Ask for a report",
+          security: [{ bearerAuth: [] }],
+          requestBody: {
+            required: true,
+            content: { "application/json": { schema: { type: "object", required: ["title", "description"], properties: { title: { type: "string", minLength: 3, maxLength: 150 }, description: { type: "string", minLength: 10, maxLength: 2000 } } } } },
+          },
+          responses: { 201: { description: "The request" }, 400: { description: "Invalid body" }, 403: { description: "Admins and leads only" } },
+        },
+      },
+      "/api/report-requests/{id}": {
+        patch: {
+          tags: ["Reports"],
+          summary: "Change a report request's status",
+          security: [{ bearerAuth: [] }],
+          parameters: [{ name: "id", in: "path", required: true, schema: { type: "integer" } }],
+          requestBody: {
+            required: true,
+            content: { "application/json": { schema: { type: "object", required: ["status"], properties: { status: { type: "string", enum: ["open", "planned", "done", "declined"] } } } } },
+          },
+          responses: { 200: { description: "The request" }, 403: { description: "Admins only" }, 404: { description: "Not found" } },
+        },
+      },
       "/api/leaves/balances/{employeeId}": {
         get: {
           tags: ["Leaves"],
-          summary: "Get leave balances for an employee (current year)",
+          summary: "Your own leave balances, as of today",
+          description: "One row per active type that keeps a balance (earned monthly or yearly).",
           parameters: [
             {
               name: "employeeId",
@@ -8439,7 +8728,7 @@ const options = {
               },
             },
             400: {
-              description: "Missing file(s) or DB error (e.g. duplicate email)",
+              description: "Missing file(s), invalid payload (e.g. role other than intern/employee) or DB error (e.g. duplicate email)",
               content: {
                 "application/json": {
                   schema: { $ref: "#/components/schemas/Error" },
@@ -8527,7 +8816,7 @@ const options = {
           tags: ["Onboard"],
           summary: "Approve an onboarding profile",
           description:
-            "Lead/admin only. Emails the applicant an onboarding_updated notification (with their reset-password link) if that preference is enabled (see /api/notifications/preferences) — defaults to enabled since applicants can't change it before being approved.",
+            "Lead/admin only, but a profile whose role is `admin` (from POST /onboard/request-access) can only be approved by an admin — a lead gets 403. Emails the applicant an onboarding_updated notification (with their reset-password link) if that preference is enabled (see /api/notifications/preferences) — defaults to enabled since applicants can't change it before being approved.",
           security: [{ bearerAuth: [] }],
           parameters: [
             {
@@ -8561,7 +8850,7 @@ const options = {
               },
             },
             403: {
-              description: "Forbidden",
+              description: "Forbidden (not lead/admin, or a lead approving an admin-role profile)",
               content: {
                 "application/json": {
                   schema: { $ref: "#/components/schemas/Error" },

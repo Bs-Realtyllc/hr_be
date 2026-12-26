@@ -1,6 +1,8 @@
 import cron from 'node-cron';
 import nodemailer from 'nodemailer';
+import { frontendUrl } from '../config/urls';
 import * as employeeRepo from '../repositories/employee.repository';
+import { forEachTenant } from './tenant.service';
 
 function buildTransporter() {
   return nodemailer.createTransport({
@@ -29,7 +31,7 @@ export async function sendWeeklyReminders() {
     return;
   }
 
-  const uploadUrl = `${process.env.FRONTEND_URL}/weekly-reports`;
+  const uploadUrl = `${frontendUrl()}/weekly-reports`;
   const transporter = buildTransporter();
 
   let employees: any[];
@@ -59,7 +61,7 @@ export async function sendWeeklyReminders() {
 
 export function start() {
   cron.schedule('0 10 * * 0', () => {
-    sendWeeklyReminders().catch((err: any) => console.error('[weekly-reminder] Job failed:', err.message));
+    forEachTenant(sendWeeklyReminders).catch((err: any) => console.error('[weekly-reminder] Job failed:', err.message));
   });
   console.log('✔ Weekly PPT reminder scheduled  →  Sundays at 10:00 AM');
 }

@@ -1,3 +1,4 @@
+import { frontendUrl } from '../config/urls';
 import { Request, Response } from 'express';
 import * as googleService from '../services/google.service';
 
@@ -10,10 +11,12 @@ export const getAuthUrl = async (req: Request, res: Response) => {
 };
 
 // Back to the admin's Profile → Integrations tab, where Connect was clicked.
-const integrationsUrl = (result: string) => `${process.env.FRONTEND_URL}/profile?tab=integrations&google=${result}`;
+const integrationsUrl = (result: string) => `${frontendUrl()}/profile?tab=integrations&google=${result}`;
 
 export const handleCallback = async (req: Request, res: Response) => {
-  const { code, error } = req.query;
+  const { code, error, state } = req.query;
+
+  if (!googleService.isOwnState(state)) return res.redirect(integrationsUrl('error'));
 
   // The admin pressed Cancel on Google's consent screen
   if (error) return res.redirect(integrationsUrl('cancelled'));

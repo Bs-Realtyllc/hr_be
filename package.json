@@ -3,16 +3,21 @@
   "version": "1.0.0",
   "main": "dist/index.js",
   "scripts": {
-    "build": "tsc && shx rm -rf dist/drizzle/migrations && shx mkdir -p dist/drizzle && shx cp -R drizzle/migrations dist/drizzle/migrations",
+    "build": "tsc && shx rm -rf dist/drizzle/migrations && shx mkdir -p dist/drizzle && shx cp -R drizzle/migrations dist/drizzle/migrations && shx rm -rf dist/drizzle/master/migrations && shx cp -R drizzle/master/migrations dist/drizzle/master/migrations",
     "start": "node dist/index.js",
     "dev": "tsx watch index.ts",
     "migrate": "node dist/src/db/migrate.js",
     "db:generate": "drizzle-kit generate",
+    "master:generate": "drizzle-kit generate --config drizzle.master.config.ts",
+    "master:migrate": "node dist/src/db/migrate-master.js",
+    "master:register": "node dist/src/db/register-tenant.js",
+    "master:create": "node dist/src/db/create-tenant.js",
     "create-admin": "node dist/src/db/create-admin.js",
     "generate:openapi": "npm run build && node scripts/generate-openapi.js",
     "setup:minio": "tsx scripts/setup-minio.ts",
     "partitions:maintain": "node dist/src/pkg/maintainLogPartitions.js",
-    "db:check-sync": "tsx scripts/check-db-sync.ts"
+    "db:check-sync": "tsx scripts/check-db-sync.ts",
+    "regression": "node scripts/regression/compare.mjs"
   },
   "dependencies": {
     "@asteasolutions/zod-to-openapi": "^9.2.0",

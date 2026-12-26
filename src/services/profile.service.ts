@@ -3,6 +3,7 @@ import AppError from '../pkg/AppError';
 import type { ProfileUpdateInput } from '../dtos/profile.dto';
 const cultureEventService = require('../services/cultureEventService');
 import { FIELD_DESTINATIONS } from '../middleware/uplod';
+import { uploadPath } from '../pkg/uploads';
 import { employeeDocKey, signMediaToken } from '../middleware/auth';
 import path from 'path';
 
@@ -28,8 +29,7 @@ export async function uploadPhoto(userId: number, filename: string) {
 
 export function deleteUpload(folder: string, filename: string) {
   const fs = require('fs');
-  const path = require('path');
-  const full = path.join(process.cwd(), 'uploads', folder, filename);
+  const full = uploadPath(folder, filename);
   fs.unlink(full, () => {});
 }
 
@@ -68,7 +68,7 @@ export async function getDocFilePath(docId: number) {
   const folder = doc && destinationFor(doc.name);
   if (!doc || !folder) throw new AppError('Document not found', 404);
   return {
-    filePath: path.join(process.cwd(), folder, path.basename(doc.filename)),
+    filePath: uploadPath(folder, path.basename(doc.filename)),
     filename: doc.filename,
   };
 }
