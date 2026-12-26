@@ -131,6 +131,12 @@ export const STEPS = [
   ['lead', 'PUT', (v) => `/performance/${v.review}/submit`, {}],
   ['lead', 'POST', '/offboarding', { employee_id: 5, exit_type: 'resignation', last_working_day: day(15), last_working_date: day(15), notice_date: day(0) }, { save: { offboarding: (r) => r.id } }],
 
+  // reports
+  ['lead', 'PUT', '/preferences/reports.starred', { value: ['headcount'] }],
+  ['lead', 'POST', '/report-requests', { title: 'Asset list', description: 'Laptops per person' }, { save: { reportRequest: (r) => r.id } }],
+  ['admin', 'PATCH', (v) => `/report-requests/${v.reportRequest}`, { status: 'planned' }],
+  ['admin', 'PUT', '/employees/5', { internship_days: 120, internship_status: 'active' }],
+
   // files on disk
   ['admin', 'POST', '/documents', file('file', 'handbook.pdf', 'application/pdf', '%PDF-1.4 test', { type: 'file', title: 'Handbook', category: 'policy' }), { save: { document: (r) => r.id } }],
   ['employee', 'POST', '/profile/photo', file('photo', 'me.png', 'image/png', 'photo of me'), { save: { photo: (r) => r.filename } }],
@@ -183,6 +189,7 @@ export const EXTRA_GETS = [
   `/holidays?year=${day(20).slice(0, 4)}`, `/analytics/leave-balance?year=${year}`,
   ...['headcount', 'attendance-summary', 'department-breakdown', 'tenure', 'hires-exits', 'appraisal-results', 'goal-status',
     'overtime', 'timesheet', 'intern-duration', 'salary-distribution', 'salary-sheet', 'tax-summary'].map((r) => `/analytics/${r}`),
+  '/preferences/reports.starred', '/report-requests',
   '/leave-balances/adjustments?employee_id=3', '/feedback?scope=received', '/feedback?scope=given',
   `/calendar-events?from=${day(0)}&to=${day(30)}`, `/calendar-events?start=${day(0)}&end=${day(30)}`,
 ];

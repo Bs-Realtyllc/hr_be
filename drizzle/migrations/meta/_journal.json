@@ -36,6 +36,13 @@
       "when": 1798189183493,
       "tag": "0004_leave_counting_rules",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "5",
+      "when": 1798270520358,
+      "tag": "0005_report_extras",
+      "breakpoints": true
     }
   ]
 }
