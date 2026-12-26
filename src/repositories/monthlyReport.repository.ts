@@ -38,7 +38,7 @@ export async function findWithEmployeeNames(
     toYear?: number | string;
     toMonth?: number | string;
   },
-  pagination: PaginationParams,
+  pagination: PaginationParams | null,
 ) {
   const conditions = [];
   if (employeeId) conditions.push(eq(monthlyReports.employeeId, Number(employeeId)));
@@ -56,24 +56,24 @@ export async function findWithEmployeeNames(
   }
 
   const where = conditions.length ? and(...conditions) : undefined;
-  const { limit, offset } = toOffset(pagination);
+  const query = db
+    .select({
+      ...monthlyReportsColumns,
+      employee_name: employees.name,
+      designation: designations.title,
+      department: departments.name,
+    })
+    .from(monthlyReports)
+    .innerJoin(employees, eq(monthlyReports.employeeId, employees.id))
+    .leftJoin(designations, eq(employees.designationId, designations.id))
+    .leftJoin(departments, eq(employees.departmentId, departments.id))
+    .where(where)
+    .orderBy(desc(monthlyReports.year), desc(monthlyReports.month), desc(monthlyReports.submittedAt));
+  if (!pagination) return query;
 
+  const { limit, offset } = toOffset(pagination);
   const [rows, [countRow]] = await Promise.all([
-    db
-      .select({
-        ...monthlyReportsColumns,
-        employee_name: employees.name,
-        designation: designations.title,
-        department: departments.name,
-      })
-      .from(monthlyReports)
-      .innerJoin(employees, eq(monthlyReports.employeeId, employees.id))
-      .leftJoin(designations, eq(employees.designationId, designations.id))
-      .leftJoin(departments, eq(employees.departmentId, departments.id))
-      .where(where)
-      .orderBy(desc(monthlyReports.year), desc(monthlyReports.month), desc(monthlyReports.submittedAt))
-      .limit(limit)
-      .offset(offset),
+    query.limit(limit).offset(offset),
     db.select({ count: sql`COUNT(*)` }).from(monthlyReports).where(where),
   ]);
   return paginatedResult(rows, Number((countRow as any).count), pagination);

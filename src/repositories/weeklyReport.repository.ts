@@ -29,7 +29,7 @@ export async function findWithEmployeeNames(
     weekStartDate?: string;
     year?: number | string;
   },
-  pagination: PaginationParams,
+  pagination: PaginationParams | null,
 ) {
   const conditions = [];
   if (employeeId) conditions.push(eq(weeklyReports.employeeId, Number(employeeId)));
@@ -37,24 +37,24 @@ export async function findWithEmployeeNames(
   if (year) conditions.push(sql`YEAR(${weeklyReports.weekStartDate}) = ${Number(year)}`);
 
   const where = conditions.length ? and(...conditions) : undefined;
-  const { limit, offset } = toOffset(pagination);
+  const query = db
+    .select({
+      ...weeklyReportsColumns,
+      employee_name: employees.name,
+      designation: designations.title,
+      department: departments.name,
+    })
+    .from(weeklyReports)
+    .innerJoin(employees, eq(weeklyReports.employeeId, employees.id))
+    .leftJoin(designations, eq(employees.designationId, designations.id))
+    .leftJoin(departments, eq(employees.departmentId, departments.id))
+    .where(where)
+    .orderBy(desc(weeklyReports.weekStartDate), desc(weeklyReports.submittedAt));
+  if (!pagination) return query;
 
+  const { limit, offset } = toOffset(pagination);
   const [rows, [countRow]] = await Promise.all([
-    db
-      .select({
-        ...weeklyReportsColumns,
-        employee_name: employees.name,
-        designation: designations.title,
-        department: departments.name,
-      })
-      .from(weeklyReports)
-      .innerJoin(employees, eq(weeklyReports.employeeId, employees.id))
-      .leftJoin(designations, eq(employees.designationId, designations.id))
-      .leftJoin(departments, eq(employees.departmentId, departments.id))
-      .where(where)
-      .orderBy(desc(weeklyReports.weekStartDate), desc(weeklyReports.submittedAt))
-      .limit(limit)
-      .offset(offset),
+    query.limit(limit).offset(offset),
     db.select({ count: sql`COUNT(*)` }).from(weeklyReports).where(where),
   ]);
   return paginatedResult(rows, Number((countRow as any).count), pagination);

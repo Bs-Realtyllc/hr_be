@@ -7,10 +7,10 @@ interface AuthUser {
   role: string;
 }
 
-export async function list(user: AuthUser, filters: Record<string, any>, pagination?: PaginationParams) {
+export async function list(user: AuthUser, filters: Record<string, any>, pagination: PaginationParams | null = null) {
   const privileged = ['admin', 'lead'].includes(user.role);
   const employeeId = privileged ? null : user.id;
-  return monthlyReportRepo.findWithEmployeeNames({ employeeId, ...filters }, pagination ?? { page: 1, pageSize: 20 });
+  return monthlyReportRepo.findWithEmployeeNames({ employeeId, ...filters }, pagination);
 }
 
 export async function submit(data: any) {
