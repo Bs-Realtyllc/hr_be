@@ -5,11 +5,11 @@ import * as weeklyReportService from '../services/weeklyReport.service';
 import * as weeklyReportDto from '../dtos/weeklyReport.dto';
 import asyncHandler from '../middleware/asyncHandler';
 import AppError from '../pkg/AppError';
-import { parsePaginationParams } from '../lib/pagination';
+import { parsePaginationParamsOptional } from '../lib/pagination';
 
 export const list = asyncHandler(async (req: any, res: Response) => {
   const { week_start_date, year } = req.query;
-  const pagination = parsePaginationParams(req.query);
+  const pagination = parsePaginationParamsOptional(req.query);
   const result = await weeklyReportService.list(req.user, week_start_date, year, pagination);
   res.json(result);
 });

@@ -7,10 +7,10 @@ interface AuthUser {
   role: string;
 }
 
-export async function list(user: AuthUser, weekStartDate?: string, year?: string, pagination?: PaginationParams) {
+export async function list(user: AuthUser, weekStartDate?: string, year?: string, pagination: PaginationParams | null = null) {
   const privileged = ['admin', 'lead'].includes(user.role);
   const employeeId = privileged ? null : user.id;
-  return weeklyReportRepo.findWithEmployeeNames({ employeeId, weekStartDate, year }, pagination ?? { page: 1, pageSize: 20 });
+  return weeklyReportRepo.findWithEmployeeNames({ employeeId, weekStartDate, year }, pagination);
 }
 
 export async function submit(data: any) {

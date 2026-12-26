@@ -1220,14 +1220,19 @@ const options = {
         PaginatedLoginHistory: {
           type: "object",
           properties: {
-            entries: {
+            data: {
               type: "array",
               items: { $ref: "#/components/schemas/LoginHistoryEntry" },
             },
-            total: { type: "integer" },
-            page: { type: "integer" },
-            limit: { type: "integer" },
-            totalPages: { type: "integer" },
+            meta: {
+              type: "object",
+              properties: {
+                total: { type: "integer" },
+                page: { type: "integer" },
+                pageSize: { type: "integer" },
+                totalPages: { type: "integer" },
+              },
+            },
           },
         },
 
@@ -3155,7 +3160,7 @@ const options = {
               schema: { type: "integer", default: 1, minimum: 1 },
             },
             {
-              name: "limit",
+              name: "pageSize",
               in: "query",
               schema: {
                 type: "integer",
@@ -3193,7 +3198,7 @@ const options = {
               schema: { type: "integer", default: 1, minimum: 1 },
             },
             {
-              name: "limit",
+              name: "pageSize",
               in: "query",
               schema: {
                 type: "integer",
