@@ -181,6 +181,8 @@ export const EXTRA_GETS = [
   `/clock/stats?startDate=${day(-7)}&endDate=${day(0)}`, `/clock/chart?startDate=${day(-7)}&endDate=${day(0)}`,
   `/payroll?month=${month}&year=${year}`, `/payroll/taxes?month=${month}&year=${year}`,
   `/holidays?year=${day(20).slice(0, 4)}`, `/analytics/leave-balance?year=${year}`,
+  ...['headcount', 'attendance-summary', 'department-breakdown', 'tenure', 'hires-exits', 'appraisal-results', 'goal-status',
+    'overtime', 'timesheet', 'intern-duration', 'salary-distribution', 'salary-sheet', 'tax-summary'].map((r) => `/analytics/${r}`),
   '/leave-balances/adjustments?employee_id=3', '/feedback?scope=received', '/feedback?scope=given',
   `/calendar-events?from=${day(0)}&to=${day(30)}`, `/calendar-events?start=${day(0)}&end=${day(30)}`,
 ];

@@ -1,7 +1,9 @@
 import * as leaveRepo from '../repositories/leave.repository';
 import * as leaveTypeRepo from '../repositories/leaveType.repository';
+import type { LeaveTypeRule } from '../repositories/leaveType.repository';
 import * as employeeRepo from '../repositories/employee.repository';
-import * as payrollAdjustmentRepo from '../repositories/payrollAdjustment.repository';
+import * as leaveBalanceRepo from '../repositories/leaveBalance.repository';
+import * as leaveBalanceService from './leaveBalance.service';
 import * as notificationPreferenceService from './notificationPreference.service';
 import AppError from '../pkg/AppError';
 import type { LeaveCreateInput, LeaveUpdateInput } from '../dtos/leave.dto';
@@ -9,6 +11,8 @@ import type { PaginationParams } from '../lib/pagination';
 import { toMonthlySalary, calculateLeaveDeduction } from '../lib/payroll';
 import { buildLeaveEmailSubject, buildLeaveEmailHtml } from './leaveEmailTemplate';
 import { sendPlatformMail } from '../pkg/mailer';
+import { availableIn, leaveDays, round1, unpaidDays, type StoredBalance } from '../pkg/leaveBalance';
+import { leaveTypeApplies } from '../pkg/leaveTypes';
 
 async function notifyLeaveStatusIfNeeded(employeeId: number, status: 'approved' | 'rejected', leaveType: string, startDate: string, endDate: string) {
   if (!process.env.MAIL_HOST) return;
@@ -115,16 +119,20 @@ export async function list(user: AuthUser, employeeIdFilter?: string, status?: s
 
 export async function balances(employeeId: string, actorId:string) {
   if(employeeId !== actorId) throw new AppError('Cannot view leave balance of other users', 403)
-  const year = new Date().getFullYear();
-  await ensureBalancesSeeded(employeeId, year);
-  return leaveRepo.findBalances(employeeId, year);
+  return leaveBalanceService.currentBalances(Number(employeeId));
 }
 
-// Lazily creates the year's default leave allotment the first time it's needed,
-// so balances don't go missing once the calendar rolls over to a new year.
-async function ensureBalancesSeeded(employeeId: number | string, year: number) {
-  const existing = await leaveRepo.findBalances(employeeId, year);
-  if (!existing.length) await employeeRepo.seedLeaveBalances(employeeId, year);
+const CHANGED = 'This leave request was just changed or reviewed by someone else. Refresh and try again.';
+
+// The type must be switched on and offered to the employee (e.g. maternity isn't for men).
+async function requireTypeFor(employeeId: number, key: string) {
+  const type = await leaveTypeRepo.findRule(key);
+  if (!type) throw new AppError(`Unknown leave type: ${key}`, 400);
+  if (!type.active) throw new AppError(`Leave type '${type.name}' is not currently active`, 400);
+  const emp = await employeeRepo.findById(employeeId);
+  if (emp && !leaveTypeApplies(type.appliesTo, emp.gender)) {
+    throw new AppError(`${type.name} is only for ${type.appliesTo === 'female' ? 'women' : 'men'}`, 400);
+  }
 }
 
 export async function outToday() {
@@ -159,9 +167,7 @@ export async function create(
     }
   }
 
-  const leaveType = await leaveTypeRepo.findByKey(data.leave_type);
-  if (!leaveType) throw new AppError(`Unknown leave type: ${data.leave_type}`, 400);
-  if (!leaveType.active) throw new AppError(`Leave type '${leaveType.name}' is not currently active`, 400);
+  await requireTypeFor(data.employee_id, data.leave_type);
 
   // validate notify ids first so a bad id doesn't leave an orphan leave row
   if (notify?.length) {
@@ -193,10 +199,17 @@ export async function update(id: string, updates: LeaveUpdateInput, user: AuthUs
   if (leave.employee_id !== user.id) throw new AppError('You can only edit your own leave requests', 403);
   if (leave.status !== 'pending') throw new AppError('Only pending leave requests can be edited', 400);
 
-  if (updates.leave_type) {
-    const leaveType = await leaveTypeRepo.findByKey(updates.leave_type);
-    if (!leaveType) throw new AppError(`Unknown leave type: ${updates.leave_type}`, 400);
-    if (!leaveType.active) throw new AppError(`Leave type '${leaveType.name}' is not currently active`, 400);
+  // Its own type may have been switched off since; keeping it is fine.
+  if (updates.leave_type && updates.leave_type !== leave.leave_type) await requireTypeFor(leave.employee_id, updates.leave_type);
+
+  const start = updates.start_date ?? leave.start_date;
+  const end = updates.end_date ?? leave.end_date;
+  if (end < start) throw new AppError('end_date cannot be before start_date', 400);
+  // A half day covers one date: asking for one on a longer request is an error,
+  // and stretching an existing half day over more dates makes it full days.
+  if (start !== end) {
+    if (updates.half_day) throw new AppError('A half day must start and end on the same date', 400);
+    if (leave.half_day) updates = { ...updates, half_day: false };
   }
 
   if (updates.start_date || updates.end_date) {
@@ -215,7 +228,7 @@ export async function update(id: string, updates: LeaveUpdateInput, user: AuthUs
     if (overlap) throw new AppError('You already have a leave request overlapping these dates', 400);
   }
 
-  await leaveRepo.update(id, updates, user.id);
+  if (!(await leaveRepo.update(id, updates, user.id))) throw new AppError(CHANGED, 409);
 }
 
 export async function cancel(id: string, user: AuthUser) {
@@ -223,7 +236,7 @@ export async function cancel(id: string, user: AuthUser) {
   if (!leave) throw new AppError('Not found', 404);
   if (leave.employee_id !== user.id) throw new AppError('You can only cancel your own leave requests', 403);
   if (leave.status !== 'pending') throw new AppError('Only pending leave requests can be cancelled', 400);
-  await leaveRepo.remove(id);
+  if (!(await leaveRepo.remove(id))) throw new AppError(CHANGED, 409);
 }
 
 export async function approve(id: string, user: AuthUser) {
@@ -246,15 +259,17 @@ export async function approve(id: string, user: AuthUser) {
     throw new AppError('Cannot approve a leave request whose dates have already passed.', 400);
   }
 
-  const start = new Date(leave.start_date);
-  const end = new Date(leave.end_date);
-  const days = Math.ceil((end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24)) + 1;
-  const year = start.getFullYear();
-
-  await ensureBalancesSeeded(leave.employee_id, year);
-  await applyLeaveDeductionIfNeeded(leave, days, year);
-  await leaveRepo.approve(id, user.id);
-  await leaveRepo.incrementBalanceTaken(leave.employee_id, leave.leave_type, year, days);
+  const year = Number(leave.start_date.slice(0, 4));
+  await leaveBalanceRepo.seed(leave.employee_id, year);
+  const [type, employee, payroll] = await Promise.all([
+    leaveTypeRepo.findRule(leave.leave_type),
+    employeeRepo.findById(leave.employee_id),
+    employeeRepo.findPayrollBaseById(leave.employee_id),
+  ]);
+  const approved = await leaveRepo.approvePending(leave, user.id, year, (balance) =>
+    settleLeave(leave, type, balance, year, employee?.start_date ?? null, payroll));
+  if (!approved) throw new AppError(CHANGED, 409);
+  await leaveBalanceRepo.refreshCarryOver(leave.employee_id, leave.leave_type, year);
   notifyLeaveStatusIfNeeded(leave.employee_id, 'approved', leave.leave_type, leave.start_date, leave.end_date);
 }
 
@@ -278,7 +293,7 @@ export async function reject(id: string, user: AuthUser) {
     throw new AppError('Cannot reject a leave request whose dates have already passed.', 400);
   }
 
-  await leaveRepo.reject(id, user.id);
+  if (!(await leaveRepo.reject(id, user.id))) throw new AppError(CHANGED, 409);
   notifyLeaveStatusIfNeeded(leave.employee_id, 'rejected', leave.leave_type, leave.start_date, leave.end_date);
 }
 
@@ -323,30 +338,54 @@ async function assertCanReview(leave: any, user: AuthUser) {
   }
 }
 
-async function applyLeaveDeductionIfNeeded(leave: any, days: number, year: number) {
-  const balance = await leaveRepo.findBalanceForType(leave.employee_id, leave.leave_type, year);
-  const remaining = balance ? (balance as any).remaining : 0;
-  const excessDays = days - remaining;
-  if (excessDays <= 0) return;
+/**
+ * How an approved leave's days are covered, by its type (Settings → Leave Policy):
+ * - unpaid type: every day is deducted from salary;
+ * - paid, no balance kept: nothing is deducted;
+ * - paid, each time (e.g. bereavement 3 days): days beyond that are deducted;
+ * - paid with a balance: days beyond what's available in the leave's month are deducted.
+ * Unpaid days don't come off the balance too, or the next leave would be charged for them again.
+ */
+function settleLeave(
+  leave: NonNullable<Awaited<ReturnType<typeof leaveRepo.findById>>>,
+  type: LeaveTypeRule | null,
+  balance: StoredBalance | null,
+  year: number,
+  startDate: string | null,
+  payroll: { salary: unknown; pay_frequency: any } | null,
+): leaveRepo.Settlement {
+  const days = leaveDays({ startDate: leave.start_date, endDate: leave.end_date, halfDay: leave.half_day });
+  if (!type) return { paid: days, unpaid: 0, payrollAdjustment: null };
 
-  const emp = await employeeRepo.findPayrollBaseById(leave.employee_id);
-  if (!emp?.salary) return;
+  const month = Number(leave.start_date.slice(5, 7));
+  const available = availableIn(type, balance ?? leaveBalanceService.newBalance(type, year, startDate), year, month, startDate);
+  const unpaid = unpaidDays(type, days, available);
+  const settled = { paid: round1(days - unpaid), unpaid, payrollAdjustment: null };
+  if (unpaid <= 0 || !payroll?.salary) return settled;
 
-  const monthlySalary = toMonthlySalary({ salary: emp.salary, payFrequency: emp.pay_frequency });
-  const { dailyRate, amount } = calculateLeaveDeduction({ monthlySalary, excessDays });
-  if (amount <= 0) return;
+  const monthlySalary = toMonthlySalary({ salary: payroll.salary as any, payFrequency: payroll.pay_frequency });
+  const { dailyRate, amount } = calculateLeaveDeduction({ monthlySalary, excessDays: unpaid });
+  if (amount <= 0) return settled;
 
-  await payrollAdjustmentRepo.create({
-    employee_id: leave.employee_id,
-    type: 'leave_deduction',
-    title: `Leave Deduction — ${excessDays} day(s) beyond ${leave.leave_type} balance`,
-    amount: -amount,
-    year,
-    month: new Date(leave.start_date).getMonth() + 1,
-    reference_type: 'leave_request',
-    reference_id: leave.id,
-    notes: `Daily rate Rs. ${dailyRate} × ${excessDays} day(s) over balance`,
-  });
+  const reason = !type.paid
+    ? `of unpaid ${type.name}`
+    : type.accrual === 'per_leave'
+      ? `beyond the ${type.days} day(s) of ${type.name} allowed each time`
+      : `beyond ${type.name} balance`;
+  return {
+    ...settled,
+    payrollAdjustment: {
+      employee_id: leave.employee_id,
+      type: 'leave_deduction',
+      title: `Leave Deduction — ${unpaid} day(s) ${reason}`,
+      amount: -amount,
+      year,
+      month,
+      reference_type: 'leave_request',
+      reference_id: leave.id,
+      notes: `Daily rate Rs. ${dailyRate} × ${unpaid} day(s) ${reason}`,
+    },
+  };
 }
 
 function daysTakenByEmployee(ranges: any[], rangeStart: Date, rangeEnd: Date) {
@@ -354,8 +393,8 @@ function daysTakenByEmployee(ranges: any[], rangeStart: Date, rangeEnd: Date) {
   for (const r of ranges) {
     const s = new Date(Math.max(new Date(r.start_date).getTime(), rangeStart.getTime()));
     const e = new Date(Math.min(new Date(r.end_date).getTime(), rangeEnd.getTime()));
-    const days = Math.floor((e.getTime() - s.getTime()) / (1000 * 60 * 60 * 24)) + 1;
-    map[r.employee_id] = (map[r.employee_id] || 0) + Math.max(days, 0);
+    const days = Math.max(Math.floor((e.getTime() - s.getTime()) / (1000 * 60 * 60 * 24)) + 1, 0);
+    map[r.employee_id] = (map[r.employee_id] || 0) + (r.half_day && days > 0 ? 0.5 : days);
   }
   return map;
 }

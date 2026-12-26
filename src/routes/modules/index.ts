@@ -41,6 +41,8 @@ import workPolicyRoutes from './workPolicy.routes'
 import signInDomainRoutes from './signInDomain.routes'
 import leaveBalanceRoutes from './leaveBalance.routes'
 import analyticsRoutes from './analytics.routes'
+import reportRequestRoutes from './reportRequest.routes'
+import userPreferenceRoutes from './userPreference.routes'
 
 const modules: Array<{ path: string; router: Router }> = [
   { path: '/auth', router: authRoutes },
@@ -85,6 +87,8 @@ const modules: Array<{ path: string; router: Router }> = [
   { path: '/sign-in-domains', router: signInDomainRoutes },
   { path: '/leave-balances', router: leaveBalanceRoutes },
   { path: '/analytics',      router: analyticsRoutes },
+  { path: '/report-requests', router: reportRequestRoutes },
+  { path: '/preferences',    router: userPreferenceRoutes },
 ];
 
 const router = Router();

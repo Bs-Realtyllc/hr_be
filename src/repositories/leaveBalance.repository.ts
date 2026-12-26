@@ -1,88 +1,105 @@
-import { and, eq, sql } from 'drizzle-orm';
-import { db, pool } from '../config/database';
-import { leaveBalances, leaveBalanceAdjustments, employees } from '../../drizzle/schema';
-import type { AdjustmentInput, ImportInput } from '../dtos/leaveBalance.dto';
+import { and, desc, eq, sql } from 'drizzle-orm';
+import { db } from '../config/database';
+import { employees, leaveBalanceAdjustments, leaveBalances } from '../../drizzle/schema';
+import { carryInto, keepsBalance, round1, yearAllotment, yearEndLeftover, type StoredBalance } from '../pkg/leaveBalance';
+import * as leaveTypeRepo from './leaveType.repository';
 
-export async function findAdjustments(employeeId: number) {
-  const rows: any = await db.execute(sql`
-    SELECT a.id, a.leave_type, a.days, a.reason, a.created_at,
-           e.name AS created_by
-    FROM leave_balance_adjustments a
-    LEFT JOIN employees e ON e.id = a.created_by
-    WHERE a.employee_id = ${employeeId}
-    ORDER BY a.created_at DESC
-  `);
-  return rows[0] as any[];
+type Reader = Pick<typeof db, 'select'>;
+
+const ofYear = (employeeId: number, year: number) => and(eq(leaveBalances.employeeId, employeeId), eq(leaveBalances.year, year));
+
+async function adjustedByType(employeeId: number, year: number, conn: Reader = db): Promise<Map<string, number>> {
+  const rows = await conn
+    .select({ leaveType: leaveBalanceAdjustments.leaveType, days: sql<string>`SUM(${leaveBalanceAdjustments.days})` })
+    .from(leaveBalanceAdjustments)
+    .where(and(eq(leaveBalanceAdjustments.employeeId, employeeId), eq(leaveBalanceAdjustments.year, year)))
+    .groupBy(leaveBalanceAdjustments.leaveType);
+  return new Map(rows.map((r) => [r.leaveType, Number(r.days)]));
 }
 
-export async function addAdjustment(data: AdjustmentInput, actorId: number | null) {
-  await db.insert(leaveBalanceAdjustments).values({
-    employeeId: data.employee_id,
-    leaveType: data.leave_type,
-    days: String(data.days),
-    reason: data.reason,
-    createdBy: actorId,
-  } as any);
+/** An employee's balances for a year, by leave type. */
+export async function findStored(employeeId: number, year: number, conn: Reader = db): Promise<Map<string, StoredBalance>> {
+  const rows = await conn.select().from(leaveBalances).where(ofYear(employeeId, year));
+  const adjusted = await adjustedByType(employeeId, year, conn);
+  return new Map(rows.map((r) => [r.leaveType, {
+    carriedOver: Number(r.carriedOver),
+    total: Number(r.total ?? 0),
+    taken: Number(r.taken ?? 0),
+    adjusted: adjusted.get(r.leaveType) ?? 0,
+  }]));
 }
 
-export async function getRemainingAfterAdjustment(employeeId: number, leaveType: string, year: number): Promise<number> {
-  const rows: any = await db.execute(sql`
-    SELECT
-      COALESCE(lb.total, 0) - COALESCE(lb.taken, 0) + COALESCE(adj.total_adj, 0) AS remaining
-    FROM (SELECT 1) dummy
-    LEFT JOIN leave_balances lb
-      ON lb.employee_id = ${employeeId} AND lb.leave_type = ${leaveType} AND lb.year = ${year}
-    LEFT JOIN (
-      SELECT SUM(days) AS total_adj
-      FROM leave_balance_adjustments
-      WHERE employee_id = ${employeeId} AND leave_type = ${leaveType}
-    ) adj ON 1=1
-  `);
-  return Number((rows[0] as any)[0]?.remaining ?? 0);
+/**
+ * Creates an employee's balances for a year: one per type that keeps a balance, with the days
+ * its rule gives and what carries over from last year. Safe to call again: existing rows are
+ * left alone, so a type added mid-year still reaches everyone.
+ */
+export async function seed(employeeId: number, year: number) {
+  const types = await leaveTypeRepo.findTracked();
+  if (!types.length) return;
+  const [emp] = await db.select({ startDate: employees.startDate }).from(employees).where(eq(employees.id, employeeId)).limit(1);
+  const have = await db.select({ leaveType: leaveBalances.leaveType }).from(leaveBalances).where(ofYear(employeeId, year));
+  const missing = types.filter((t) => !have.some((h) => h.leaveType === t.key));
+  if (!missing.length) return;
+
+  const lastYear = await findStored(employeeId, year - 1);
+  const rows = missing.map((t) => {
+    const prev = lastYear.get(t.key);
+    return sql`(${employeeId}, ${t.key}, ${yearAllotment(t, year, emp?.startDate)}, 0, ${prev ? carryInto(t, yearEndLeftover(prev)) : 0}, ${year})`;
+  });
+  // IGNORE: someone else may have created them a moment ago.
+  await db.execute(sql`INSERT IGNORE INTO leave_balances (employee_id, leave_type, total, taken, carried_over, year) VALUES ${sql.join(rows, sql`, `)}`);
 }
 
-export async function bulkImport(rows: ImportInput['rows'], year: number) {
-  let updated = 0;
-  let unchanged = 0;
+/**
+ * Unused days at the end of `year`, for the year-end bonus. Only types that keep a balance:
+ * unused maternity or bereavement days are not leave owed.
+ */
+export async function unusedDays(employeeId: number, year: number): Promise<number> {
+  const [stored, types] = await Promise.all([findStored(employeeId, year), leaveTypeRepo.findRules()]);
+  return round1(types.reduce((sum, t) => {
+    const b = keepsBalance(t.accrual) ? stored.get(t.key) : undefined;
+    return sum + (b ? Math.max(yearEndLeftover(b), 0) : 0);
+  }, 0));
+}
 
-  for (const row of rows) {
-    // Get current taken so we can back-calculate total = remaining + taken
-    const existing = await db.select({
-      taken: leaveBalances.taken,
-      total: leaveBalances.total,
-    }).from(leaveBalances)
-      .where(and(
-        eq(leaveBalances.employeeId, row.employee_id),
-        eq(leaveBalances.leaveType, row.leave_type),
-        eq(leaveBalances.year, year),
-      )).limit(1);
+/** After `year` changed: what carries into the next one, if its balance already exists. */
+export async function refreshCarryOver(employeeId: number, leaveType: string, year: number) {
+  const next = and(ofYear(employeeId, year + 1), eq(leaveBalances.leaveType, leaveType));
+  const [exists] = await db.select({ id: leaveBalances.id }).from(leaveBalances).where(next).limit(1);
+  if (!exists) return;
+  const type = await leaveTypeRepo.findRule(leaveType);
+  const stored = (await findStored(employeeId, year)).get(leaveType);
+  if (type && stored) await db.update(leaveBalances).set({ carriedOver: carryInto(type, yearEndLeftover(stored)) }).where(next);
+}
 
-    const taken = Number(existing[0]?.taken ?? 0);
-    const newTotal = row.remaining + taken;
-    const currentTotal = Number(existing[0]?.total ?? 0);
+export interface NewAdjustment {
+  employeeId: number;
+  leaveType: string;
+  year: number;
+  days: number;
+  reason: string;
+}
 
-    if (existing.length === 0) {
-      await db.insert(leaveBalances).values({
-        employeeId: row.employee_id,
-        leaveType: row.leave_type,
-        total: String(newTotal),
-        taken: '0',
-        year,
-      } as any);
-      updated++;
-    } else if (Math.round((newTotal - currentTotal) * 10) !== 0) {
-      await db.update(leaveBalances)
-        .set({ total: String(newTotal) } as any)
-        .where(and(
-          eq(leaveBalances.employeeId, row.employee_id),
-          eq(leaveBalances.leaveType, row.leave_type),
-          eq(leaveBalances.year, year),
-        ));
-      updated++;
-    } else {
-      unchanged++;
-    }
-  }
+/** Records adjustments, all or nothing. */
+export async function addAdjustments(items: NewAdjustment[], actorId: number | null) {
+  if (!items.length) return;
+  await db.insert(leaveBalanceAdjustments).values(items.map((a) => ({ ...a, days: String(a.days), createdBy: actorId })));
+}
 
-  return { updated, unchanged };
+/** An employee's adjustments for a year, newest first, with who made each. */
+export async function findAdjustments(employeeId: number, year: number) {
+  return db
+    .select({
+      id: leaveBalanceAdjustments.id,
+      leave_type: leaveBalanceAdjustments.leaveType,
+      days: leaveBalanceAdjustments.days,
+      reason: leaveBalanceAdjustments.reason,
+      created_at: leaveBalanceAdjustments.createdAt,
+      created_by: employees.name,
+    })
+    .from(leaveBalanceAdjustments)
+    .leftJoin(employees, eq(employees.id, leaveBalanceAdjustments.createdBy))
+    .where(and(eq(leaveBalanceAdjustments.employeeId, employeeId), eq(leaveBalanceAdjustments.year, year)))
+    .orderBy(desc(leaveBalanceAdjustments.createdAt), desc(leaveBalanceAdjustments.id));
 }

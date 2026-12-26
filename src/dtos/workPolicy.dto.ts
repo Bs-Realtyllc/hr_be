@@ -23,13 +23,11 @@ export function toInput(body: unknown): WorkPolicyInput {
   return bindAndValidate(updateSchema, body);
 }
 
-export function toResponse(row: Record<string, any>): WorkPolicyResponse {
-  const days = typeof row.weekly_off_days === 'string'
-    ? JSON.parse(row.weekly_off_days)
-    : row.weekly_off_days;
+export function toResponse(row: { weeklyOffDays: unknown; overtimeCapHours: number; attendanceThresholdPct: number }): WorkPolicyResponse {
+  const days = typeof row.weeklyOffDays === 'string' ? JSON.parse(row.weeklyOffDays) : row.weeklyOffDays;
   return {
     weekly_off_days: Array.isArray(days) ? days : [],
-    overtime_cap_hours: Number(row.overtime_cap_hours),
-    attendance_threshold_pct: Number(row.attendance_threshold_pct),
+    overtime_cap_hours: Number(row.overtimeCapHours),
+    attendance_threshold_pct: Number(row.attendanceThresholdPct),
   };
 }

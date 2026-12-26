@@ -29,6 +29,13 @@
       "when": 1797865457852,
       "tag": "0003_employee_type_and_code",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "5",
+      "when": 1798189183493,
+      "tag": "0004_leave_counting_rules",
+      "breakpoints": true
     }
   ]
 }

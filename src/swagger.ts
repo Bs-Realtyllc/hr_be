@@ -674,19 +674,11 @@ const options = {
             employee_id: { type: "integer" },
             employee_name: { type: "string" },
             designation: { type: "string" },
-            leave_type: {
-              type: "string",
-              enum: [
-                "sick",
-                "bereavement",
-                "maternity",
-                "paternity",
-                "casual",
-                "annual",
-              ],
-            },
+            leave_type: { type: "string", description: "Key of a leave type (see Settings → Leave Policy).", example: "sick" },
             start_date: { type: "string", format: "date" },
             end_date: { type: "string", format: "date" },
+            half_day: { type: "boolean", description: "Half a day off; only for a one-day request. Counts as 0.5 days." },
+            unpaid_days: { type: "number", description: "Set on approval: days not covered by the balance or allowance. They are deducted from salary." },
             reason: { type: "string" },
             status: {
               type: "string",
@@ -704,25 +696,23 @@ const options = {
         LeaveUpdateInput: {
           type: "object",
           properties: {
-            leave_type: {
-              type: "string",
-              enum: ["sick", "bereavement", "maternity", "paternity"],
-            },
+            leave_type: { type: "string", description: "Key of a leave type (see Settings → Leave Policy).", example: "sick" },
             start_date: { type: "string", format: "date" },
             end_date: { type: "string", format: "date" },
+            half_day: { type: "boolean", description: "Half a day off; only for a one-day request. Counts as 0.5 days." },
             reason: { type: "string" },
           },
         },
         LeaveBalance: {
           type: "object",
           properties: {
-            leave_type: {
-              type: "string",
-              enum: ["sick", "bereavement", "maternity", "paternity"],
-            },
-            total: { type: "integer" },
-            taken: { type: "integer" },
-            remaining: { type: "integer" },
+            leave_type: { type: "string", description: "Key of a leave type (see Settings → Leave Policy).", example: "sick" },
+            total: { type: "number", description: "Available so far: carried over + adjustments + earned to date." },
+            taken: { type: "number" },
+            remaining: { type: "number", description: "total − taken." },
+            carried_over: { type: "number", description: "Unused days brought from last year." },
+            adjusted: { type: "number", description: "Starting balance and manual corrections by an admin (can be negative)." },
+            year_total: { type: "number", description: "What it will be by December." },
             year: { type: "integer" },
           },
         },
@@ -4449,12 +4439,10 @@ const options = {
                   ],
                   properties: {
                     employee_id: { type: "integer" },
-                    leave_type: {
-                      type: "string",
-                      enum: ["sick", "bereavement", "maternity", "paternity"],
-                    },
+                    leave_type: { type: "string", description: "Key of a leave type (see Settings → Leave Policy).", example: "sick" },
                     start_date: { type: "string", format: "date" },
                     end_date: { type: "string", format: "date" },
+                    half_day: { type: "boolean", description: "Half a day off; only for a one-day request. Counts as 0.5 days." },
                     reason: { type: "string" },
                     to: {
                       type: "string",
@@ -4631,10 +4619,216 @@ const options = {
           },
         },
       },
+      "/api/analytics/leave-balance": {
+        get: {
+          tags: ["Leaves"],
+          summary: "Leave balance report",
+          description: "Admins see everyone, leads their team, anyone else only themselves.",
+          security: [{ bearerAuth: [] }],
+          parameters: [
+            { name: "year", in: "query", schema: { type: "integer" }, description: "Defaults to the current year." },
+            { name: "departmentId", in: "query", schema: { type: "integer" } },
+          ],
+          responses: { 200: { description: "Report" }, 400: { description: "Invalid query" } },
+        },
+      },
+      "/api/analytics/leave-monthly": {
+        get: {
+          tags: ["Leaves"],
+          summary: "Monthly leave sheet for one leave type",
+          description: "Days off per month, paid and unpaid, with the balance. Same visibility as the leave balance report.",
+          security: [{ bearerAuth: [] }],
+          parameters: [
+            { name: "year", in: "query", schema: { type: "integer" }, description: "Defaults to the current year." },
+            { name: "departmentId", in: "query", schema: { type: "integer" } },
+            { name: "leaveType", in: "query", schema: { type: "string" }, description: "Defaults to the first type that keeps a balance." },
+          ],
+          responses: { 200: { description: "Report" }, 400: { description: "Invalid query" } },
+        },
+      },
+      "/api/analytics/headcount": {
+        get: {
+          tags: ["Reports"],
+          summary: "Headcount now and per month",
+          description: "Admins see everyone, leads themselves and their direct reports.",
+          security: [{ bearerAuth: [] }],
+          parameters: [
+            { name: "months", in: "query", schema: { type: "integer", minimum: 3, maximum: 36 }, description: "Months of history, ending with the current one. Defaults to 12." },
+            { name: "departmentId", in: "query", schema: { type: "integer" } },
+          ],
+          responses: { 200: { description: "Report" }, 400: { description: "Invalid query" }, 403: { description: "Not allowed for this role" } },
+        },
+      },
+      "/api/analytics/attendance-summary": {
+        get: {
+          tags: ["Reports"],
+          summary: "Attendance per employee for a date range",
+          description: "Admins see everyone, leads themselves and their direct reports. Without from and to, the given year and month are used. Counted through yesterday at most.",
+          security: [{ bearerAuth: [] }],
+          parameters: [
+            { name: "from", in: "query", schema: { type: "string", format: "date" }, description: "First day; give it together with to." },
+            { name: "to", in: "query", schema: { type: "string", format: "date" }, description: "Last day." },
+            { name: "year", in: "query", schema: { type: "integer" }, description: "Defaults to the current year." },
+            { name: "month", in: "query", schema: { type: "integer", minimum: 1, maximum: 12 }, description: "Defaults to the current month." },
+            { name: "departmentId", in: "query", schema: { type: "integer" } },
+          ],
+          responses: { 200: { description: "Report" }, 400: { description: "Invalid query" }, 403: { description: "Not allowed for this role" } },
+        },
+      },
+      "/api/analytics/department-breakdown": {
+        get: {
+          tags: ["Reports"],
+          summary: "Headcount, joiners and leavers per department",
+          description: "Admins see everyone, leads themselves and their direct reports.",
+          security: [{ bearerAuth: [] }],
+          parameters: [
+            { name: "from", in: "query", schema: { type: "string", format: "date" }, description: "First day; give it together with to." },
+            { name: "to", in: "query", schema: { type: "string", format: "date" }, description: "Last day." },
+            { name: "months", in: "query", schema: { type: "integer", minimum: 3, maximum: 36 }, description: "Months of history, ending with the current one. Defaults to 12." },
+          ],
+          responses: { 200: { description: "Report" }, 400: { description: "Invalid query" }, 403: { description: "Not allowed for this role" } },
+        },
+      },
+      "/api/analytics/tenure": {
+        get: {
+          tags: ["Reports"],
+          summary: "How long people have been here",
+          description: "Admins see everyone, leads themselves and their direct reports.",
+          security: [{ bearerAuth: [] }],
+          parameters: [
+            { name: "departmentId", in: "query", schema: { type: "integer" } },
+          ],
+          responses: { 200: { description: "Report" }, 400: { description: "Invalid query" }, 403: { description: "Not allowed for this role" } },
+        },
+      },
+      "/api/analytics/hires-exits": {
+        get: {
+          tags: ["Reports"],
+          summary: "Joiners and leavers",
+          description: "Admins see everyone, leads themselves and their direct reports.",
+          security: [{ bearerAuth: [] }],
+          parameters: [
+            { name: "from", in: "query", schema: { type: "string", format: "date" }, description: "First day; give it together with to." },
+            { name: "to", in: "query", schema: { type: "string", format: "date" }, description: "Last day." },
+            { name: "months", in: "query", schema: { type: "integer", minimum: 3, maximum: 36 }, description: "Months of history, ending with the current one. Defaults to 12." },
+            { name: "departmentId", in: "query", schema: { type: "integer" } },
+          ],
+          responses: { 200: { description: "Report" }, 400: { description: "Invalid query" }, 403: { description: "Not allowed for this role" } },
+        },
+      },
+      "/api/analytics/appraisal-results": {
+        get: {
+          tags: ["Reports"],
+          summary: "Performance review results",
+          description: "Admins see everyone, leads themselves and their direct reports.",
+          security: [{ bearerAuth: [] }],
+          parameters: [
+            { name: "period", in: "query", schema: { type: "string" }, description: "Review period, e.g. 2026-H1. Every period when left out." },
+            { name: "includeDrafts", in: "query", schema: { type: "string", enum: ["true", "false"] }, description: "Defaults to false." },
+            { name: "departmentId", in: "query", schema: { type: "integer" } },
+          ],
+          responses: { 200: { description: "Report" }, 400: { description: "Invalid query" }, 403: { description: "Not allowed for this role" } },
+        },
+      },
+      "/api/analytics/goal-status": {
+        get: {
+          tags: ["Reports"],
+          summary: "Goals per half year by status",
+          description: "Admins see everyone, leads themselves and their direct reports.",
+          security: [{ bearerAuth: [] }],
+          parameters: [
+            { name: "category", in: "query", schema: { type: "string", enum: ["individual", "team", "company"] } },
+            { name: "departmentId", in: "query", schema: { type: "integer" } },
+          ],
+          responses: { 200: { description: "Report" }, 400: { description: "Invalid query" }, 403: { description: "Not allowed for this role" } },
+        },
+      },
+      "/api/analytics/overtime": {
+        get: {
+          tags: ["Reports"],
+          summary: "Overtime hours against the monthly cap",
+          description: "Admins see everyone, leads themselves and their direct reports.",
+          security: [{ bearerAuth: [] }],
+          parameters: [
+            { name: "year", in: "query", schema: { type: "integer" }, description: "Defaults to the current year." },
+            { name: "month", in: "query", schema: { type: "integer", minimum: 1, maximum: 12 }, description: "Defaults to the current month." },
+            { name: "departmentId", in: "query", schema: { type: "integer" } },
+          ],
+          responses: { 200: { description: "Report" }, 400: { description: "Invalid query" }, 403: { description: "Not allowed for this role" } },
+        },
+      },
+      "/api/analytics/timesheet": {
+        get: {
+          tags: ["Reports"],
+          summary: "Punches, hours and days off per employee",
+          description: "Admins see everyone, leads themselves and their direct reports. At most 62 days; defaults to the current month.",
+          security: [{ bearerAuth: [] }],
+          parameters: [
+            { name: "from", in: "query", schema: { type: "string", format: "date" }, description: "First day; give it together with to." },
+            { name: "to", in: "query", schema: { type: "string", format: "date" }, description: "Last day." },
+            { name: "departmentId", in: "query", schema: { type: "integer" } },
+          ],
+          responses: { 200: { description: "Report" }, 400: { description: "Invalid query" }, 403: { description: "Not allowed for this role" } },
+        },
+      },
+      "/api/analytics/intern-duration": {
+        get: {
+          tags: ["Reports"],
+          summary: "Days completed and remaining per intern",
+          description: "Admins see everyone, leads themselves and their direct reports.",
+          security: [{ bearerAuth: [] }],
+          parameters: [
+            { name: "departmentId", in: "query", schema: { type: "integer" } },
+          ],
+          responses: { 200: { description: "Report" }, 400: { description: "Invalid query" }, 403: { description: "Not allowed for this role" } },
+        },
+      },
+      "/api/analytics/salary-distribution": {
+        get: {
+          tags: ["Reports"],
+          summary: "Spread of monthly salaries",
+          description: "Admins only.",
+          security: [{ bearerAuth: [] }],
+          parameters: [
+            { name: "departmentId", in: "query", schema: { type: "integer" } },
+          ],
+          responses: { 200: { description: "Report" }, 400: { description: "Invalid query" }, 403: { description: "Not allowed for this role" } },
+        },
+      },
+      "/api/analytics/salary-sheet": {
+        get: {
+          tags: ["Reports"],
+          summary: "Salary, deductions and net pay for a month",
+          description: "Admins only.",
+          security: [{ bearerAuth: [] }],
+          parameters: [
+            { name: "year", in: "query", schema: { type: "integer" }, description: "Defaults to the current year." },
+            { name: "month", in: "query", schema: { type: "integer", minimum: 1, maximum: 12 }, description: "Defaults to the current month." },
+            { name: "departmentId", in: "query", schema: { type: "integer" } },
+            { name: "employmentType", in: "query", schema: { type: "string", enum: ["staff", "intern"] } },
+          ],
+          responses: { 200: { description: "Report" }, 400: { description: "Invalid query" }, 403: { description: "Not allowed for this role" } },
+        },
+      },
+      "/api/analytics/tax-summary": {
+        get: {
+          tags: ["Reports"],
+          summary: "TDS per employee for a month, with PAN",
+          description: "Admins only.",
+          security: [{ bearerAuth: [] }],
+          parameters: [
+            { name: "year", in: "query", schema: { type: "integer" }, description: "Defaults to the current year." },
+            { name: "month", in: "query", schema: { type: "integer", minimum: 1, maximum: 12 }, description: "Defaults to the current month." },
+            { name: "departmentId", in: "query", schema: { type: "integer" } },
+          ],
+          responses: { 200: { description: "Report" }, 400: { description: "Invalid query" }, 403: { description: "Not allowed for this role" } },
+        },
+      },
       "/api/leaves/balances/{employeeId}": {
         get: {
           tags: ["Leaves"],
-          summary: "Get leave balances for an employee (current year)",
+          summary: "Your own leave balances, as of today",
+          description: "One row per active type that keeps a balance (earned monthly or yearly).",
           parameters: [
             {
               name: "employeeId",

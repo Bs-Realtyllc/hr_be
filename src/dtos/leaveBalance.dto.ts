@@ -7,7 +7,7 @@ export const adjustmentSchema = z.object({
   days: z.number().refine((n) => n !== 0 && Number.isInteger(n * 2) && Math.abs(n) <= 366, {
     message: 'days must be a non-zero whole or half number, up to 366',
   }),
-  reason: z.string().trim().min(1, 'reason is required'),
+  reason: z.string().trim().min(1, 'reason is required').max(255, 'reason must be at most 255 characters'),
 });
 
 export const importRowSchema = z.object({

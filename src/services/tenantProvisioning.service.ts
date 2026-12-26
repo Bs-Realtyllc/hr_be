@@ -14,6 +14,7 @@ import { runAsTenant } from '../pkg/requestContext';
 import { bindAndValidate } from '../pkg/validation';
 import * as companySettingsRepo from '../repositories/companySettings.repository';
 import * as employeeRepo from '../repositories/employee.repository';
+import * as leaveBalanceRepo from '../repositories/leaveBalance.repository';
 import * as signInDomainRepo from '../repositories/signInDomain.repository';
 import * as tenantService from './tenant.service';
 
@@ -29,7 +30,7 @@ async function createAdmin(name: string, email: string, password: string) {
   const today = new Date().toISOString();
   const input = toCreateInput({ name, email, role: 'admin', status: 'active', start_date: today.slice(0, 10) });
   const { id } = await employeeRepo.create(input);
-  await employeeRepo.seedLeaveBalances(id, Number(today.slice(0, 4)));
+  await leaveBalanceRepo.seed(id, Number(today.slice(0, 4)));
   await employeeRepo.updatePasswordHash(id, await bcrypt.hash(password, 10));
 }
 

@@ -2,22 +2,19 @@ import { eq, and, sql, desc, inArray } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/mysql-core';
 import { db } from '../config/database';
 import { leaveRequests, leaveBalances, employees, designations, departments, employeeDocuments } from '../../drizzle/schema';
+import * as leaveBalanceRepo from './leaveBalance.repository';
+import * as payrollAdjustmentRepo from './payrollAdjustment.repository';
+import type { StoredBalance } from '../pkg/leaveBalance';
 import { paginatedResult, toOffset, type PaginationParams } from '../lib/pagination';
 
-const leaveBalancesColumns = {
-  id: leaveBalances.id,
-  employee_id: leaveBalances.employeeId,
-  leave_type: leaveBalances.leaveType,
-  total: leaveBalances.total,
-  taken: leaveBalances.taken,
-  year: leaveBalances.year,
-};
 const leaveRequestsColumns = {
   id: leaveRequests.id,
   employee_id: leaveRequests.employeeId,
   leave_type: leaveRequests.leaveType,
   start_date: leaveRequests.startDate,
   end_date: leaveRequests.endDate,
+  half_day: leaveRequests.halfDay,
+  unpaid_days: leaveRequests.unpaidDays,
   reason: leaveRequests.reason,
   status: leaveRequests.status,
   reviewed_by: leaveRequests.reviewedBy,
@@ -87,37 +84,19 @@ export async function findWithNames(
   return paginatedResult(rows, Number((countRow as any).count), pagination);
 }
 
-export async function findBalances(employeeId: number | string, year: number) {
-  const rows = await db
-    .select(leaveBalancesColumns)
-    .from(leaveBalances)
-    .where(and(eq(leaveBalances.employeeId, Number(employeeId)), eq(leaveBalances.year, year)));
-  return rows.map((r) => ({ ...r, remaining: Number(r.total ?? 0) - Number(r.taken ?? 0) }));
-}
-
-export async function findBalanceForType(employeeId: number | string, leaveType: string, year: number) {
-  const rows = await db
-    .select(leaveBalancesColumns)
-    .from(leaveBalances)
-    .where(
-      and(
-        eq(leaveBalances.employeeId, Number(employeeId)),
-        eq(leaveBalances.leaveType, leaveType as any),
-        eq(leaveBalances.year, year)
-      )
-    )
-    .limit(1);
-  const row = rows[0];
-  return row ? { ...row, remaining: Number(row.total ?? 0) - Number(row.taken ?? 0) } : null;
-}
-
+/** Everyone's whole-year days and days taken, over the types that keep a balance. */
 export async function findBalanceTotalsForYear(year: number) {
   const result: any = await db.execute(sql`
     SELECT e.id AS employee_id, e.name AS employee_name,
-           COALESCE(SUM(lb.total), 0) AS total_leaves,
+           COALESCE(SUM(lb.total + lb.carried_over), 0) + COALESCE((
+             SELECT SUM(a.days) FROM leave_balance_adjustments a
+             JOIN leave_types t ON t.\`key\` = a.leave_type AND t.active AND t.accrual IN ('monthly', 'yearly')
+             WHERE a.employee_id = e.id AND a.year = ${year}
+           ), 0) AS total_leaves,
            COALESCE(SUM(lb.taken), 0) AS total_taken
     FROM employees e
     LEFT JOIN leave_balances lb ON lb.employee_id = e.id AND lb.year = ${year}
+      AND lb.leave_type IN (SELECT \`key\` FROM leave_types WHERE active AND accrual IN ('monthly', 'yearly'))
     WHERE e.status NOT IN ('onboarding', 'terminated')
     GROUP BY e.id, e.name
     ORDER BY e.name
@@ -127,7 +106,7 @@ export async function findBalanceTotalsForYear(year: number) {
 
 export async function findApprovedRangesForAllInRange(rangeStart: string, rangeEnd: string) {
   return db
-    .select({ employee_id: leaveRequests.employeeId, start_date: leaveRequests.startDate, end_date: leaveRequests.endDate })
+    .select({ employee_id: leaveRequests.employeeId, start_date: leaveRequests.startDate, end_date: leaveRequests.endDate, half_day: leaveRequests.halfDay })
     .from(leaveRequests)
     .where(
       and(
@@ -199,7 +178,7 @@ export async function findOverlapping(
 }
 
 export async function create(
-  { employee_id, leave_type, start_date, end_date, reason }: any,
+  { employee_id, leave_type, start_date, end_date, half_day, reason }: any,
   actorId: number | null = null
 ) {
   const result = await db.insert(leaveRequests).values({
@@ -207,6 +186,7 @@ export async function create(
     leaveType: leave_type,
     startDate: start_date,
     endDate: end_date,
+    halfDay: Boolean(half_day),
     reason,
     createdBy: actorId,
     updatedBy: actorId,
@@ -237,28 +217,58 @@ export async function findWithEmployeeById(id: number | string) {
   return rows[0] || null;
 }
 
-export async function approve(id: number | string, reviewerId: number | null = null) {
-  const leaveId = Number(id);
+interface PendingLeave {
+  id: number;
+  employee_id: number;
+  leave_type: string;
+  start_date: string;
+  end_date: string;
+  half_day: boolean;
+}
 
+export interface Settlement {
+  /** Days that come off the balance. */
+  paid: number;
+  unpaid: number;
+  /** Salary deduction for the unpaid days. */
+  payrollAdjustment: Parameters<typeof payrollAdjustmentRepo.create>[0] | null;
+}
+
+/**
+ * Approves a pending request and settles its days in one step: all of it is saved, or none.
+ * `settle` gets the balance after any other approval has finished. Returns false when the
+ * request is no longer pending or was edited since `leave` was read.
+ */
+export async function approvePending(
+  leave: PendingLeave,
+  reviewerId: number,
+  year: number,
+  settle: (balance: StoredBalance | null) => Settlement,
+): Promise<boolean> {
   return db.transaction(async (tx) => {
-    const [result] = await tx
+    const [claimed] = await tx
       .update(leaveRequests)
-      .set({
-        status: 'approved',
-        reviewedBy: reviewerId,
-        reviewedAt: new Date(),
-        updatedBy: reviewerId,
-      })
-      .where(eq(leaveRequests.id, leaveId));
+      .set({ status: 'approved', reviewedBy: reviewerId, reviewedAt: new Date(), updatedBy: reviewerId })
+      .where(and(
+        eq(leaveRequests.id, leave.id),
+        eq(leaveRequests.status, 'pending'),
+        eq(leaveRequests.leaveType, leave.leave_type),
+        eq(leaveRequests.startDate, leave.start_date),
+        eq(leaveRequests.endDate, leave.end_date),
+        eq(leaveRequests.halfDay, leave.half_day),
+      ));
+    if (claimed.affectedRows === 0) return false;
 
-    if (result.affectedRows === 0) return null;
+    // Another leave of this person approved at the same moment waits here for its turn.
+    const balanceRow = and(eq(leaveBalances.employeeId, leave.employee_id), eq(leaveBalances.leaveType, leave.leave_type), eq(leaveBalances.year, year));
+    await tx.select({ id: leaveBalances.id }).from(leaveBalances).where(balanceRow).for('update');
+    const stored = await leaveBalanceRepo.findStored(leave.employee_id, year, tx);
 
-    const [row] = await tx
-      .select(leaveRequestsColumns)
-      .from(leaveRequests)
-      .where(eq(leaveRequests.id, leaveId));
-
-    return row ?? null;
+    const { paid, unpaid, payrollAdjustment } = settle(stored.get(leave.leave_type) ?? null);
+    if (unpaid > 0) await tx.update(leaveRequests).set({ unpaidDays: unpaid }).where(eq(leaveRequests.id, leave.id));
+    if (paid > 0) await tx.update(leaveBalances).set({ taken: sql`${leaveBalances.taken} + ${paid}` }).where(balanceRow);
+    if (payrollAdjustment) await payrollAdjustmentRepo.create(payrollAdjustment, tx);
+    return true;
   });
 }
 
@@ -282,11 +292,15 @@ export async function findApprovedForEmployeeInRange(employeeId: number | string
   return rows[0] || null;
 }
 
-export async function reject(id: number | string, reviewerId: number = null) {
-  await db
+const stillPending = (id: number | string) => and(eq(leaveRequests.id, Number(id)), eq(leaveRequests.status, 'pending'));
+
+/** This and the two below only touch a pending request, and return false when it no longer is. */
+export async function reject(id: number | string, reviewerId: number): Promise<boolean> {
+  const [result] = await db
     .update(leaveRequests)
     .set({ status: 'rejected', reviewedBy: reviewerId, reviewedAt: new Date(), updatedBy: reviewerId })
-    .where(eq(leaveRequests.id, Number(id)));
+    .where(stillPending(id));
+  return result.affectedRows > 0;
 }
 
 export async function incrementBalanceTaken(employeeId: number | string, leaveType: string, year: number, days: number) {
@@ -304,15 +318,17 @@ export async function incrementBalanceTaken(employeeId: number | string, leaveTy
 
 export async function update(
   id: number | string,
-  { leave_type, start_date, end_date, reason }: any,
+  { leave_type, start_date, end_date, half_day, reason }: any,
   actorId: number | null = null
-) {
-  await db
+): Promise<boolean> {
+  const [result] = await db
     .update(leaveRequests)
-    .set({ leaveType: leave_type, startDate: start_date, endDate: end_date, reason, updatedBy: actorId })
-    .where(eq(leaveRequests.id, Number(id)));
+    .set({ leaveType: leave_type, startDate: start_date, endDate: end_date, halfDay: half_day, reason, updatedBy: actorId })
+    .where(stillPending(id));
+  return result.affectedRows > 0;
 }
 
-export async function remove(id: number | string) {
-  await db.delete(leaveRequests).where(eq(leaveRequests.id, Number(id)));
+export async function remove(id: number | string): Promise<boolean> {
+  const [result] = await db.delete(leaveRequests).where(stillPending(id));
+  return result.affectedRows > 0;
 }

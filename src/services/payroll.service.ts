@@ -1,6 +1,6 @@
 import bcrypt from "bcryptjs";
 import * as employeeRepo from "../repositories/employee.repository";
-import * as leaveRepo from "../repositories/leave.repository";
+import * as leaveBalanceRepo from "../repositories/leaveBalance.repository";
 import * as payrollAdjustmentRepo from "../repositories/payrollAdjustment.repository";
 import * as employeeTaxRepo from "../repositories/employeeTax.repository";
 import * as notificationPreferenceService from "./notificationPreference.service";
@@ -195,19 +195,15 @@ export async function runYearEndBonus(year: number) {
   ).filter(Boolean) as any[];
 
   // Fetch leave balances for all eligible employees concurrently.
-  const balancesPerEmp = await Promise.all(
-    eligible.map((emp) => leaveRepo.findBalances(emp.id, year)),
+  const unusedDays = await Promise.all(
+    eligible.map((emp) => leaveBalanceRepo.unusedDays(emp.id, year)),
   );
 
   // Compute bonuses via the lib batch processor — all independent.
   const bonusInputs = eligible.map((emp, i) => {
-    const remainingDays = (balancesPerEmp[i] as any[]).reduce(
-      (sum: number, b: any) => sum + Math.max(Number(b.remaining) || 0, 0),
-      0,
-    );
     return {
       emp,
-      remainingDays,
+      remainingDays: unusedDays[i],
       monthlySalary: toMonthlySalary({ salary: emp.salary, payFrequency: emp.pay_frequency }),
     };
   }).filter(({ remainingDays }) => remainingDays > 0);

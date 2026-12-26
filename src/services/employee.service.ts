@@ -2,6 +2,7 @@ import crypto from "crypto";
 import bcrypt from "bcryptjs";
 import nodemailer from "nodemailer";
 import * as employeeRepo from "../repositories/employee.repository";
+import * as leaveBalanceRepo from "../repositories/leaveBalance.repository";
 import * as departmentRepo from "../repositories/department.repository";
 import * as designationRepo from "../repositories/designation.repository";
 import * as payrollAdjustmentRepo from "../repositories/payrollAdjustment.repository";
@@ -150,7 +151,7 @@ export async function create(
 
   // console.log(result)
   const year = new Date().getFullYear();
-  await employeeRepo.seedLeaveBalances(result.id, year);
+  await leaveBalanceRepo.seed(result.id, year);
 
   if (data.status === "terminated") return result; // added as inactive: can't log in, so no welcome mail
 
@@ -193,6 +194,10 @@ export async function update(
     if (actorRole !== "admin") {
       throw new AppError("Only an admin can change an employee's role", 403);
     }
+  }
+
+  if (("internship_days" in updates || "internship_status" in updates) && actorRole !== "admin") {
+    throw new AppError("Only an admin can change internship details", 403);
   }
 
   const before = await employeeRepo.findById(id);
@@ -419,7 +424,7 @@ export async function payrollSummary(id: string) {
       Math.min(new Date(lr.end_date).getTime(), new Date(monthEnd).getTime()),
     );
     for (const d = new Date(s); d <= e; d.setDate(d.getDate() + 1)) {
-      if (d.getDay() !== 0 && d.getDay() !== 6) leaveDays++;
+      if (d.getDay() !== 0 && d.getDay() !== 6) leaveDays += lr.half_day ? 0.5 : 1;
     }
   }
 
@@ -541,7 +546,7 @@ export async function createBulk(rows: BulkEmployeeRow[], actorId: number | null
   // console.log(result)
   const year = new Date().getFullYear();
   for (let r of result) {
-    await employeeRepo.seedLeaveBalances(r.id, year);
+    await leaveBalanceRepo.seed(r.id, year);
   }
 
   if (!emails.length) return result;

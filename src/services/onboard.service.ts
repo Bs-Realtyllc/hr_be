@@ -5,6 +5,7 @@ import { uploadPath } from "../pkg/uploads";
 import path from "path";
 import fs from "fs";
 import * as employeeRepo from "../repositories/employee.repository";
+import * as leaveBalanceRepo from "../repositories/leaveBalance.repository";
 import { assertCanAddWithRole } from "./employee.service";
 import * as notificationPreferenceService from "./notificationPreference.service";
 import nodemailer from "nodemailer";
@@ -92,7 +93,7 @@ export async function approve(onboardId: number, actorRole: string | null = null
   }
 
   const year = new Date().getFullYear();
-  await employeeRepo.seedLeaveBalances(employee.id, year);
+  await leaveBalanceRepo.seed(employee.id, year);
   return employee;
 }
 
