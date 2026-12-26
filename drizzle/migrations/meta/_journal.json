@@ -43,6 +43,13 @@
       "when": 1798270520358,
       "tag": "0005_report_extras",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "5",
+      "when": 1798280590226,
+      "tag": "0006_missing_columns",
+      "breakpoints": true
     }
   ]
 }
