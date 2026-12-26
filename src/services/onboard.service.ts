@@ -6,6 +6,7 @@ import path from "path";
 import fs from "fs";
 import * as employeeRepo from "../repositories/employee.repository";
 import * as leaveBalanceRepo from "../repositories/leaveBalance.repository";
+import { useCompanyOfDomain } from "./companySignIn.service";
 import { assertCanAddWithRole } from "./employee.service";
 import * as notificationPreferenceService from "./notificationPreference.service";
 import nodemailer from "nodemailer";
@@ -150,6 +151,7 @@ export async function getContractFilePath(id: number, type: string) {
 }
 
 export async function onboardAdmin(name: string, email:string, role: string, g:string) {
+  await useCompanyOfDomain(email);
   const id = await onboardRepo.addAdmin(name, email, role,g);
   return { id };
 }

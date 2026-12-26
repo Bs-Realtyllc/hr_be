@@ -1,5 +1,6 @@
 import { google } from 'googleapis';
-import { MULTI_TENANT } from '../config/tenancy';
+import { MULTI_TENANT, SHARED_SITE_URL } from '../config/tenancy';
+import { currentTenant } from '../config/tenantDb';
 import { apiBaseUrl } from '../config/urls';
 import { getContext } from '../pkg/requestContext';
 import * as googleSettingsRepo from '../repositories/googleSettings.repository';
@@ -208,9 +209,9 @@ export async function listUpcomingEvents(maxResults = 100) {
   return data.items || [];
 }
 
-/** Where Google reports calendar changes: at the company's own address, so we know whose they are. */
+/** Where Google reports calendar changes. The address has to tell us whose calendar it is. */
 const webhookUrl = () =>
-  `${MULTI_TENANT ? apiBaseUrl() : `${process.env.GOOGLE_WEBHOOK_URL}/api`}/google/webhook`;
+  `${MULTI_TENANT ? apiBaseUrl() : `${process.env.GOOGLE_WEBHOOK_URL}/api`}/google/webhook${SHARED_SITE_URL ? `?company=${currentTenant().slug}` : ''}`;
 
 export async function registerWebhookChannel() {
   const auth = await getAuthenticatedClient();

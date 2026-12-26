@@ -3,7 +3,7 @@ import bcrypt from 'bcryptjs';
 import mysql from 'mysql2/promise';
 import { z } from 'zod';
 import { masterDbConfig } from '../config/masterDb';
-import { MULTI_TENANT } from '../config/tenancy';
+import { MULTI_TENANT, TENANT_URL_PATTERN } from '../config/tenancy';
 import type { TenantConnection } from '../config/tenantDb';
 import { migrateDatabase } from '../db/migrateDatabase';
 import { DmMessage } from '../db/mongo/dmMessage';
@@ -42,8 +42,7 @@ async function createAdmin(name: string, email: string, password: string) {
  */
 export async function createCompany(input: CreateCompanyInput) {
   if (!MULTI_TENANT) throw new Error('Set MULTI_TENANT=true to create companies');
-  const pattern = process.env.TENANT_URL_PATTERN?.replace(/\/+$/, '');
-  if (!pattern?.includes('{slug}')) throw new Error('Set TENANT_URL_PATTERN, for example https://{slug}.example.com');
+  if (!TENANT_URL_PATTERN) throw new Error('Set TENANT_URL_PATTERN, for example https://{slug}.example.com');
   const { slug, name, adminName, adminEmail } = bindAndValidate(inputSchema, input);
   await tenantService.assertSlugAvailable(slug);
 
@@ -54,7 +53,7 @@ export async function createCompany(input: CreateCompanyInput) {
   const tenant: Omit<TenantConnection, 'id'> = {
     slug,
     name,
-    url: pattern.replace('{slug}', slug),
+    url: TENANT_URL_PATTERN.replace('{slug}', slug),
     host,
     port,
     database,

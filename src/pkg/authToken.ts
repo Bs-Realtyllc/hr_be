@@ -11,6 +11,12 @@ export function signToken(payload: object, expiresIn: SignOptions['expiresIn']):
   return jwt.sign(claims, process.env.JWT_SECRET as string, { expiresIn });
 }
 
+/** The company a token says it is for. Not checked: whoever uses the token must call verifyToken. */
+export function companyInToken(token: unknown): string | undefined {
+  const claims = typeof token === 'string' ? jwt.decode(token) : null;
+  return claims && typeof claims === 'object' ? claims.tenant : undefined;
+}
+
 /** Throws if the token is invalid, expired or from another company. */
 export function verifyToken<T = any>(token: string): T {
   const decoded = jwt.verify(token, process.env.JWT_SECRET as string) as any;

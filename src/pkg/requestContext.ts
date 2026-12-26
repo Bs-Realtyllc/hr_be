@@ -6,6 +6,8 @@ export interface RequestContext {
   employeeId?: number;
   /** The company this work belongs to. Only set when MULTI_TENANT is on. */
   tenant?: TenantConnection;
+  /** Nothing in the request said which company; `tenant` is only the default. */
+  tenantAssumed?: boolean;
 }
 
 export const requestContext = new AsyncLocalStorage<RequestContext>();

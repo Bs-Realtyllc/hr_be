@@ -8,12 +8,14 @@ import * as loginHistoryRepo from '../repositories/loginHistory.repository';
 import * as twoFactorService from './twoFactor.service';
 import * as notificationPreferenceService from './notificationPreference.service';
 import * as authDto from '../dtos/auth.dto';
-import { MULTI_TENANT } from '../config/tenancy';
+import { MULTI_TENANT, SHARED_SITE_URL } from '../config/tenancy';
+import { currentTenant } from '../config/tenantDb';
 import { frontendUrl } from '../config/urls';
 import * as signInDomainRepo from '../repositories/signInDomain.repository';
 import { domainNotAllowed, emailDomain } from '../dtos/auth.dto';
 import type { LoginInput, ChangePasswordInput, ForgotPasswordInput, ResetPasswordInput } from '../dtos/auth.dto';
 import AppError from '../pkg/AppError';
+import { escapeHtml } from '../pkg/escapeHtml';
 import { signToken, verifyToken } from '../pkg/authToken';
 import { parsePaginationParams } from '../lib/pagination';
 
@@ -22,7 +24,7 @@ function unauthorized(message: string): never {
   throw new AppError(message, 401);
 }
 
-export async function sendResetEmail(name: string, to: string, resetLink: string) {
+export async function sendResetEmail(name: string, to: string, resetLink: string, company?: string) {
   const transporter = nodemailer.createTransport({
     host: process.env.MAIL_HOST,
     port: Number(process.env.MAIL_PORT) || 587,
@@ -39,7 +41,7 @@ export async function sendResetEmail(name: string, to: string, resetLink: string
     subject: 'HR Platform — Password Reset',
     html: `
       <p>Hi ${name},</p>
-      <p>You requested a password reset. Click the link below to set a new password.
+      <p>You requested a password reset${company ? ` for your ${escapeHtml(company)} account` : ''}. Click the link below to set a new password.
          This link expires in <strong>1 hour</strong>.</p>
       <p><a href="${resetLink}" style="color:#4f46e5;font-weight:bold">Reset My Password</a></p>
       <p>If you didn't request this, you can safely ignore this email.</p>
@@ -306,7 +308,9 @@ export async function forgotPassword({ email }: ForgotPasswordInput) {
 
   if (!emp) throw new AppError('Email not registered ', 404);
 
-  const token = crypto.randomBytes(32).toString('hex');
+  const secret = crypto.randomBytes(32).toString('hex');
+  // When companies share one address, the link has to say whose account it is for.
+  const token = SHARED_SITE_URL ? `${currentTenant().slug}.${secret}` : secret;
   const expiresAt = new Date(Date.now() + 60 * 60 * 1000);
 
   await passwordResetTokenRepo.invalidateActiveForEmployee(emp.id);
@@ -316,7 +320,7 @@ export async function forgotPassword({ email }: ForgotPasswordInput) {
 
   if (process.env.MAIL_HOST) {
     try {
-      await sendResetEmail(emp.name, email, resetLink);
+      await sendResetEmail(emp.name, email, resetLink, SHARED_SITE_URL && currentTenant().name);
     } catch (mailErr: any) {
       console.error('[auth] Failed to send reset email:', mailErr.message);
     }

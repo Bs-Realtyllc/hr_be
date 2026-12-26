@@ -3,9 +3,10 @@ import { Server as SocketServer, Socket } from 'socket.io';
 import * as repo from '../repositories/inbox.repository';
 import * as inboxService from '../services/inbox.service';
 import { hydrateAudioUrl, getDmMessageById } from '../repositories/inbox.mongo.repository';
-import { MULTI_TENANT } from '../config/tenancy';
+import { MULTI_TENANT, SHARED_SITE_URL } from '../config/tenancy';
 import { corsOptions, TENANT_HEADER } from '../middleware/tenant';
 import { verifyLoginToken } from '../middleware/auth';
+import { companyInToken } from '../pkg/authToken';
 import { runAsTenant } from '../pkg/requestContext';
 import { initialRooms, roomName, tenantIo, type TenantIo } from './tenantRooms';
 import * as tenantService from '../services/tenant.service';
@@ -54,6 +55,8 @@ function resetHeartbeat(socketId: string, userId: number, io: TenantIo) {
   }, HEARTBEAT_TIMEOUT_MS));
 }
 
+const loginToken = ({ handshake }: Socket) => handshake.auth?.token ?? handshake.headers?.authorization?.split(' ')[1];
+
 /** Starts live chat. The result only ever reaches sockets of the current company. */
 export function attachInboxSocket(httpServer: HttpServer): TenantIo {
   const server = new SocketServer(httpServer, {
@@ -69,7 +72,8 @@ export function attachInboxSocket(httpServer: HttpServer): TenantIo {
   server.use(async (socket, next) => {
     if (!MULTI_TENANT) return next();
     try {
-      const tenant = await tenantService.resolve(String(socket.handshake.headers[TENANT_HEADER] ?? ''));
+      const slug = SHARED_SITE_URL ? companyInToken(loginToken(socket)) : socket.handshake.headers[TENANT_HEADER];
+      const tenant = await tenantService.resolve(String(slug ?? ''));
       socket.data.tenant = tenant;
       /* Every event this socket sends is handled in its own company's database */
       socket.use((_event, nextEvent) => runAsTenant(tenant, nextEvent));
@@ -81,7 +85,7 @@ export function attachInboxSocket(httpServer: HttpServer): TenantIo {
 
   /* ── Auth middleware ─────────────────────────────────────── */
   server.use((socket, next) => {
-    const token = socket.handshake.auth?.token ?? socket.handshake.headers?.authorization?.split(' ')[1];
+    const token = loginToken(socket);
     if (!token) return next(new Error('Authentication required'));
     try {
       const payload = runAsTenant(socket.data.tenant, () => verifyLoginToken(token) as AuthPayload);

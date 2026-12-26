@@ -8,6 +8,7 @@ import * as designationRepo from "../repositories/designation.repository";
 import * as payrollAdjustmentRepo from "../repositories/payrollAdjustment.repository";
 import * as notificationPreferenceService from "./notificationPreference.service";
 import { frontendUrl, welcomeSite } from "../config/urls";
+import { escapeHtml } from "../pkg/escapeHtml";
 import { sendPlatformMail } from "../pkg/mailer";
 import type { PaginationParams } from "../lib/pagination";
 import type {
@@ -240,15 +241,6 @@ const EMPLOYEE_UPDATE_FIELD_LABELS: Record<string, string> = {
 
 // designation/department are free-text and admin-settable — escape before
 // interpolating into email HTML so a value can't inject markup.
-function escapeHtml(value: unknown): string {
-  return String(value)
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
-}
-
 async function notifyEmployeeUpdatedIfNeeded(
   employee: { id: number; name: string; email: string },
   changedFields: readonly string[],

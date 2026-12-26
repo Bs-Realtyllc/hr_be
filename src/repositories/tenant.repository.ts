@@ -12,8 +12,9 @@ export async function findAllActive(): Promise<Tenant[]> {
 }
 
 /** The company that was here before MULTI_TENANT; see storageFolder in the schema. */
-export async function hasOriginal(): Promise<boolean> {
-  return (await masterDb.$count(tenants, eq(tenants.storageFolder, ''))) > 0;
+export async function findOriginal(): Promise<Tenant | null> {
+  const rows = await masterDb.select().from(tenants).where(eq(tenants.storageFolder, '')).limit(1);
+  return rows[0] ?? null;
 }
 
 export async function create(data: NewTenant): Promise<number> {

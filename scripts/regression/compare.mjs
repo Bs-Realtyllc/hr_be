@@ -9,6 +9,7 @@
  *
  * The current files run twice: normally, and with MULTI_TENANT on. The second time there is also
  * a decoy company: the check fails if any data, chat or file of one company reaches the other.
+ * Last, those companies are served from one shared address, where the login decides the company.
  *
  * Needs Docker. Both versions run from temporary copies with made-up settings: .env, your
  * databases, uploads/ and mail are never used. Exit code 0 = same behaviour.
@@ -226,7 +227,7 @@ function client(port, tenant = 'gitgi') {
     const text = await res.text();
     let data = text;
     try { data = JSON.parse(text); } catch { /* not JSON */ }
-    return { status: res.status, body: data, location: res.headers.get('location') };
+    return { status: res.status, body: data, location: res.headers.get('location'), cookie: res.headers.get('set-cookie')?.split(';')[0] };
   }
   return { call, tokens };
 }
@@ -255,6 +256,7 @@ async function tokenFlows(call, tokens, record) {
   const setup = await call('other', 'POST', '/auth/2fa/setup', {});
   record('2FA setup', setup, 200);
   const code = () => authenticator.generate(setup.body.secret);
+  tokens.twoFactorCode = code;
   record('2FA enable', await call('other', 'POST', '/auth/2fa/enable', { secret: setup.body.secret, code: code() }), 200);
   const { body: { tempToken } } = await login();
   record('2FA login with a wrong code', await call('nobody', 'POST', '/auth/2fa/verify', { tempToken, code: 'abcdef' }), 400);
@@ -548,6 +550,140 @@ async function checkNewCompany(port, connect, create, inbox, received) {
   return problems;
 }
 
+/**
+ * All companies at one address: the login decides the company. Runs after the checks above, so
+ * the decoy has the same people and passwords as gitgi.
+ */
+async function checkSharedAddress(port, site, connect, create, inbox, gitgiTokens) {
+  const problems = [];
+  const must = (ok, what) => { if (!ok) problems.push(`one address: ${what}`); };
+  const { call, tokens } = client(port, null);
+  const login = (email, password = PASSWORD, company) => call('nobody', 'POST', '/auth/login', { email, password, company });
+  const publicInfo = async (role, query = '') => JSON.stringify((await call(role, 'GET', `/company/public${query}`)).body);
+
+  // One after the other: both use the same address, which the list must allow.
+  const made = [await create('beta-one', 'Beta One', 'Bea Beta', 'bea@beta.com'), await create('beta-two', 'Beta Two', 'Bo Beta', 'bo@betatwo.com')];
+  const passwords = made.map((m) => m.log.match(/First password .*: (\S+)/)?.[1]);
+  if (made.some((m) => m.code !== 0)) return [`one address: creating a company failed: ${made.map((m) => m.log).join('')}`];
+  const decoyPassword = 'Decoy!pass123';
+  const db = await connect('hr_decoy');
+  await db.query('UPDATE employees SET password_hash = ? WHERE email = ?', [bcrypt.hashSync(decoyPassword, 4), USERS.lead]);
+
+  // Who gets in, and where.
+  must((await publicInfo('nobody')) === JSON.stringify({ name: null, is_gitgi: false, shared: true }), `the login page shows ${await publicInfo('nobody')}`);
+  const choice = await login(USERS.admin);
+  must(choice.status === 200 && choice.body.requiresCompany && !choice.body.token && choice.body.companies.map((c) => c.slug).join() === 'gitgi,decoy', `same email and password at two companies: ${short(choice.body)}`);
+  must((await login(USERS.admin, PASSWORD, 'beta-one')).status === 401, 'a company without this account can be picked');
+  const sessions = {
+    gitgi: await login(USERS.admin, PASSWORD, 'gitgi'),
+    decoy: await login(USERS.admin, PASSWORD, 'decoy'),
+    gitgiLead: await login(USERS.lead),
+    decoyLead: await login(USERS.lead, decoyPassword),
+    beta: await login('bea@beta.com', passwords[0]),
+  };
+  for (const [name, r] of Object.entries(sessions)) {
+    must(r.status === 200 && r.body.token, `${name} cannot log in: ${short(r.body)}`);
+    tokens[name] = r.body.token;
+    const slug = { gitgiLead: 'gitgi', decoyLead: 'decoy', beta: 'beta-one' }[name] ?? name;
+    must(r.cookie === `company=${slug}`, `${name} got the cookie ${r.cookie}`);
+    must(JSON.parse(await publicInfo(name)).slug === slug, `${name} is logged in at ${await publicInfo(name)}`);
+  }
+  must((await login(USERS.lead, 'wrong')).status === 401, 'a wrong password is not refused');
+  must((await login('nobody@beta.com', 'wrong')).status === 401, 'an unknown account is not refused');
+  must((await login('someone@unknown.com')).status === 403, 'an unknown email domain is not refused');
+  must((await login('bea@beta.com', passwords[1])).status === 401, "another company's password works");
+
+  // Nothing in a request can move a login to another company.
+  const names = async (role, query = '', headers) => JSON.stringify((await call(role, 'GET', `/employees${query}`, undefined, headers)).body);
+  const betaOnly = await names('beta');
+  must(betaOnly.includes('Bea Beta') && !betaOnly.includes('Asha Admin') && !betaOnly.includes('Bo Beta'), `beta-one sees the wrong people: ${short(betaOnly)}`);
+  must((await names('beta', '?company=gitgi', { 'x-tenant-slug': 'gitgi', cookie: 'company=gitgi' })) === betaOnly, 'a request can pick another company than its login');
+  tokens.forged = jwt.sign({ id: 1, role: 'admin', tenant: 'gitgi' }, 'guess');
+  tokens.gone = jwt.sign({ id: 1, role: 'admin', tenant: 'gone-co' }, 'regression');
+  tokens.old = jwt.sign({ id: 1, role: 'admin' }, 'regression');
+  tokens.elsewhere = gitgiTokens.admin; // from when each company had its own address
+  for (const [role, status] of [['forged', 401], ['gone', 401], ['old', 401], ['nobody', 401], ['elsewhere', 200]]) {
+    const got = (await call(role, 'GET', '/employees')).status;
+    must(got === status, `${role} token: got ${got}, expected ${status}`);
+  }
+
+  // 2FA: the code is checked at the company that asked for it.
+  const pending = await login(USERS.other, PASSWORD, 'gitgi');
+  must(pending.body.requiresTwoFactor, `2FA was not asked for: ${short(pending.body)}`);
+  const verified = await call('nobody', 'POST', '/auth/2fa/verify', { tempToken: pending.body.tempToken, code: gitgiTokens.twoFactorCode() });
+  must(verified.status === 200 && verified.cookie === 'company=gitgi', `2FA login failed: ${short(verified.body)}`);
+
+  // Forgotten password: one link per account, and each changes only its own.
+  inbox.length = 0;
+  must((await call('nobody', 'POST', '/auth/forgot-password', { email: USERS.lead })).status === 200, 'forgot password failed');
+  await sleep(500);
+  const links = inbox.map((m) => m.text.match(/password reset for your (.+?) account/)?.[1]).filter(Boolean);
+  must(links.sort().join() === 'Decoy,GITGI', `reset emails were sent for ${links.join()}`);
+  const [[reset]] = await db.query('SELECT token FROM password_reset_tokens WHERE used_at IS NULL ORDER BY id DESC LIMIT 1');
+  must(reset.token.startsWith('decoy.'), 'the reset link does not say its company');
+  must((await call('nobody', 'POST', '/auth/reset-password', { token: reset.token.replace('decoy.', 'gitgi.'), new_password: 'Changed!123' })).status === 400, 'a reset link works at another company');
+  must((await call('nobody', 'POST', '/auth/reset-password', { token: reset.token, new_password: 'Changed!123' })).status === 200, 'the reset link does not work');
+  must((await login(USERS.lead, 'Changed!123')).body.token && (await publicInfo('gitgiLead')).includes('"gitgi"'), 'the new password does not work');
+  must((await login(USERS.lead)).body.token, 'resetting one account changed the other');
+
+  // Files: photos by cookie, documents by login, voice messages by their signed link.
+  const up = (field, type, text, name) => ({ __file: { field, name, type, text } });
+  const pathOf = (url) => { const u = new URL(url); return u.pathname.replace(/^\/api/, '') + u.search; };
+  const photo = (await call('beta', 'POST', '/profile/photo', up('photo', 'image/png', 'beta only', 'p.png'))).body.filename;
+  const pan = (await call('beta', 'PATCH', '/profile/docs/pan', up('panFront', 'image/png', 'beta only', 'p.png'))).body.documents?.[0].filename;
+  const voice = (await call('beta', 'POST', '/inbox/dms/audio', up('audio', 'audio/webm', 'beta only', 'a.webm'))).body;
+  const open = async (role, url, cookie) => (await call(role, 'GET', url, undefined, cookie ? { cookie } : {})).body;
+  must((await open('nobody', `/uploads/profile/photo/${photo}`, 'x=1; company=beta-one')) === 'beta only', 'a photo does not open');
+  for (const c of ['company=gitgi', 'company=decoy', undefined]) must((await open('nobody', `/uploads/profile/photo/${photo}`, c)) !== 'beta only', `a photo opens with ${c}`);
+  must((await open('beta', `/uploads/profile/PAN/${pan}`)) === 'beta only', 'a document does not open');
+  must((await open('gitgi', `/uploads/profile/PAN/${pan}`, 'company=beta-one')) !== 'beta only', "another company's document opens");
+  must((await open('nobody', `/uploads/profile/PAN/${pan}`, 'company=beta-one')) !== 'beta only', 'a document opens without a login');
+  must(voice.presignedUrl?.startsWith(`${site}/api/`) && (await open('nobody', pathOf(voice.presignedUrl))) === 'beta only', `a voice message does not open: ${voice.presignedUrl}`);
+
+  // Pages without a login: the link or the email domain says which company.
+  must((await call('nobody', 'GET', '/form-layout/template?type=employee&company=decoy')).body === 'only for decoy', "the onboarding form shows another company's contract");
+  must((await call('nobody', 'GET', '/form-layout/template?type=employee')).body === 'only for gitgi', 'an onboarding link without a company should be for gitgi');
+  must((await publicInfo('nobody', '?company=beta-one')).includes('Beta One'), 'the onboarding form does not show its company');
+  await call('nobody', 'POST', '/onboard/request-access', { name: 'Cy New', email: 'cy@betatwo.com', role: 'admin' });
+  const two = await connect('hr_tenant_beta_two');
+  must((await two.query("SELECT 1 FROM employee_onboarding_profile WHERE email = 'cy@betatwo.com'"))[0].length === 1, 'an access request did not reach the company of its email domain');
+  await two.end();
+
+  // Outside services keep working for gitgi, and stay closed to the others.
+  const bot = (query, role = 'nobody') => call(role, 'POST', `/discord/standup-submit${query}`, BOT_STANDUP, { 'x-internal-token': 'bot-secret' });
+  must((await bot('')).status !== 404, "gitgi's Discord bot no longer works");
+  must((await bot('?company=decoy')).status === 404, "gitgi's Discord bot reaches another company");
+  const { url } = (await call('beta', 'GET', '/google/auth-url')).body;
+  const back = await call('nobody', 'GET', `/google/callback?error=access_denied&state=${new URL(url).searchParams.get('state')}`);
+  must(back.location === `${site}/profile?tab=integrations&google=cancelled`, `Google returns to ${back.location}`);
+  const cors = await fetch(`http://127.0.0.1:${port}/api/company`, { headers: { origin: 'https://evil.test' } });
+  must(cors.headers.get('access-control-allow-origin') !== 'https://evil.test', 'any website may call the API');
+
+  // Live chat.
+  const seen = { gitgiLead: [], decoyLead: [] };
+  const join = (role, token = tokens[role]) => new Promise((resolve) => {
+    const s = io(`http://127.0.0.1:${port}`, { path: '/ws/inbox', transports: ['websocket'], auth: { token }, reconnection: false, forceNew: true });
+    s.onAny((event, data) => { if (event === 'dm:new') seen[role]?.push(JSON.stringify(data)); });
+    s.on('connect', () => resolve(s));
+    s.on('connect_error', (e) => { s.refused = e.message; resolve(s); });
+  });
+  const open2 = await Promise.all([join('gitgiLead'), join('decoyLead'), join('forged'), join('old'), join('none', undefined)]);
+  must(open2.slice(0, 2).every((s) => s.connected) && open2.slice(2).every((s) => s.refused), `live chat let in: ${open2.map((s) => s.refused ?? 'connected').join(', ')}`);
+  await call('decoy', 'POST', '/inbox/dms/2/messages', { content: 'decoy live' });
+  await sleep(700);
+  must(seen.decoyLead.length === 1 && !seen.gitgiLead.length, `live message reached ${JSON.stringify(seen)}`);
+  open2.forEach((s) => s.close());
+
+  // One company's database going down must not lock out the others.
+  await sleep(1200); // request logs are written once a second
+  await db.query("ALTER USER 't_beta_two'@'%' ACCOUNT LOCK");
+  await db.query("SELECT CONCAT('KILL ', id) AS k FROM information_schema.processlist WHERE user = 't_beta_two'").then(([rows]) => Promise.all(rows.map((x) => db.query(x.k))));
+  must((await login('bea@beta.com', passwords[0])).body.token, 'a company that is down locks out the others');
+  must((await login('bo@betatwo.com', passwords[1])).status === 503, 'the people of a company that is down are not told to try again');
+  await db.end();
+  return problems;
+}
+
 async function drive(port, routes, inbox, received) {
   const { call, tokens } = client(port);
   const out = [];
@@ -714,6 +850,26 @@ async function main() {
     checkNewCompany(sides[2].port, connect, create, mail.on.inbox, outside.on.received),
   ]);
   leaks.push(...neighbours, ...newCompany);
+
+  // The other versions are done; stop them to make room for this one.
+  await sleep(1200); // their request logs are written once a second
+  for (const { app } of sides) app.p.kill();
+  const master = await connect('hr_master');
+  await master.query("DELETE FROM tenants WHERE slug = 'acme-corp'"); // its password was changed above, and the app checks every company at the start
+  await master.end();
+  const site = 'https://hr.example.test';
+  const sharedPort = await freePort();
+  const sharedEnv = { ...env('on', sharedPort), ...tenantEnv, TENANT_URL_PATTERN: site, FRONTEND_URL: site };
+  const shared = start(dirs.on, sharedEnv, 'index.ts');
+  await until('The app with one shared address', async () => {
+    if (shared.p.exitCode !== null) throw new Error(shared.log.join('').slice(-1500));
+    if (!(await fetch(`http://127.0.0.1:${sharedPort}/api/health`)).ok) throw new Error('not healthy');
+  }, 40_000);
+  const createShared = async (...a) => {
+    const s = start(dirs.on, sharedEnv, 'src/db/create-tenant.ts', a);
+    return { code: await s.exit, log: s.log.join('') };
+  };
+  leaks.push(...await checkSharedAddress(sharedPort, site, connect, createShared, mail.on.inbox, heads[1].tokens));
   await chat.close();
   say(`Compared ${base.length} answers (${routes.length} read routes × 4 users, ${STEPS.length} write actions, 2FA, file links, live chat, ${base.find((r) => r.mails).mails} emails, ${base.find((r) => r.sent).sent} messages to Discord and n8n)`);
 
@@ -745,7 +901,7 @@ async function main() {
   });
   const log = sides.slice(1).flatMap((s, i) => s.app.log.join('').split('\n').filter((l) => /No company selected|must_not_be_used|Failed to flush|Job failed|another run holds the lock/.test(l)).map((l) => `${i ? 'on' : 'off'}: ${l}`));
   if (log.length) { failed = true; console.log(`\n✘ Errors in the app's log:\n  ${[...new Set(log)].slice(0, 10).join('\n  ')}`); }
-  console.log(leaks.length ? `\n✘ Companies:\n  ${leaks.join('\n  ')}` : '✔ Two companies side by side: no data, chat or file reached the other one. A newly created company works.');
+  console.log(leaks.length ? `\n✘ Companies:\n  ${leaks.join('\n  ')}` : '✔ Two companies side by side: no data, chat or file reached the other one. A newly created company works. All of it also works at one shared address.');
   say('Done');
   return failed ? 1 : broken.length ? 2 : 0;
 }

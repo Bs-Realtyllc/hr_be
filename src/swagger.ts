@@ -1129,6 +1129,7 @@ const options = {
               description: "Must be on an allowed organization domain",
             },
             password: { type: "string", format: "password" },
+            company: { type: "string", description: "Only to answer a `requiresCompany` response: the slug that was picked" },
           },
         },
         UserSummary: {
@@ -2669,7 +2670,7 @@ const options = {
         get: {
           tags: ["Company"],
           summary: "Whose site this is",
-          description: "No login needed; the login page shows it. `is_gitgi` is false for companies added through multi-tenant.",
+          description: "No login needed; the login page shows it. `is_gitgi` is false for companies added through multi-tenant. When all companies share one address the company comes from the login token or `?company=`; without either, `name` is null and `shared` is true.",
           responses: {
             200: {
               description: "OK",
@@ -2680,6 +2681,8 @@ const options = {
                     properties: {
                       name: { type: "string", nullable: true, example: "Demo Company" },
                       is_gitgi: { type: "boolean" },
+                      slug: { type: "string", description: "Only when all companies share one address" },
+                      shared: { type: "boolean" },
                     },
                   },
                 },
@@ -2993,6 +2996,17 @@ const options = {
                       { $ref: "#/components/schemas/LoginResponse" },
                       {
                         $ref: "#/components/schemas/RequiresTwoFactorResponse",
+                      },
+                      {
+                        type: "object",
+                        description: "Several companies have this email and password: log in again with one of these as `company`.",
+                        properties: {
+                          requiresCompany: { type: "boolean" },
+                          companies: {
+                            type: "array",
+                            items: { type: "object", properties: { slug: { type: "string" }, name: { type: "string" } } },
+                          },
+                        },
                       },
                     ],
                   },

@@ -20,7 +20,7 @@ if (!slug || !name) {
 (async () => {
   const url = process.env.FRONTEND_URL?.replace(/\/+$/, '');
   if (!url) throw new Error('Set FRONTEND_URL to the address of the site');
-  if (await tenantRepo.hasOriginal()) throw new Error('The original company is already registered. Use npm run master:create for a new one.');
+  if (await tenantRepo.findOriginal()) throw new Error('The original company is already registered. Use npm run master:create for a new one.');
 
   const connection = {
     host: process.env.DB_HOST || 'localhost',
